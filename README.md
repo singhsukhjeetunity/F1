@@ -55,3 +55,21 @@ Fixed a transient-connection status bug that could block all subsequent live
 orders. Added concise realtime-only bar/signal/risk skip diagnostics in Output
 1 and key events in Control Center Log. **Does not alter historical trading
 signals or add session/account daily-loss settings.** See docs/SAFETY.md.
+
+
+## F2: Multi-window 1-minute FVG breakout (experimental)
+
+\`NinjaTrader/Strategies/F2MultiWindowFvgStrategy.cs\` is a **separate**
+strategy operating 12 independent 30-minute windows from 09:30–15:30 ET.
+Each window measures its first five minutes as a new opening range,
+then seeks a three-candle 1-minute FVG closing beyond the range.
+It enters after the breakout confirmation, risks to the confirmation
+candle's extreme with a one-tick buffer, and targets the editable
+\`TargetRR\` (default **2.0R**). Risk dollars and contract cap are editable.
+
+Only **one trade per window**, no overlapping trades, with a daily
+entry cap (default 5). See \`docs/F2_MULTI_WINDOW_FVG.md\` for exact
+assumptions and backtesting steps.
+
+This is research code **not yet NinjaTrader compiled or forward-tested**.
+The existing F1 opening-candle strategy, indicator and release are unchanged.
