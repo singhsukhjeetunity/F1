@@ -123,33 +123,24 @@ are validation gates, NOT verified results.** New F4 source has not
 been NinjaTrader-compiled or tested; F1, F2, F3 are unmodified.
 
 
-## F5 — Fair Price Theory (MNQ M1, research)
+## F5 — Fair Price Theory (MNQ M1, simplified rebuild)
 
-Independent source: `NinjaTrader/Strategies/F5FairPriceTheoryStrategy.cs`
+Source: `NinjaTrader/Strategies/F5FairPriceTheoryStrategy.cs`.
+**Rewritten from scratch**, with only MNQ M1 closed-bar signals,
+session-open fair-price reference, displacement / confirmed BOS,
+two independent setup switches, fixed/ATR stops and managed 1.5R
+target. No custom CSV, trade-accounting locks, multi-series
+dependencies, trailing exits or partial exits.
 
-F5 anchors **fair price to the first minute's OPEN** in each enabled
-Asian, London, New York AM or New York PM window (default NY AM+PM).
-It separately trades **initial continuation away** from fair price
-during the first 10 minutes and **later reversion toward** fair
-price after a 25-point excursion. Entry confirmation combines
-closed-candle **displacement and confirmed 2-left/2-right BOS**
-(default BOTH on the same candle), with selectable looser models.
-No look-ahead and no proprietary inputs.
+**Default confirmation = Either** displacement OR structure break.
+Continuation: first 30 minutes at least 5 points away from fair.
+Reversion: after minute 10 following a 10-point extension; no
+target-room restriction. Asia, London, NY AM and NY PM are enabled
+by default with editable EASTERN clock windows. Fixed risk = $100,
+stop = 25 MNQ points, max 10 contracts, 12/day, 6/session.
 
-Default stop **25 MNQ points**, target **1.5R**, risk **$100/trade**,
-12 entries/day and 4 per session. ATR-multiple and ATR-tier stop
-modes are configurable. No trailing stop or partial exit.
-Consecutive losing reversion trades are capped at 3 per session.
-Distinct entry IDs, Output signal events and optional run-isolated
-CSV trade exports include timestamps, execution P&L,
-commissions, MAE/MFE and initial risk.
-
-Rules/export/validation: `docs/F5_FAIR_PRICE_THEORY.md`.
-
-**Research only.** F5 has not been NinjaTrader-compiled or
-backtested; minimum 3 trades/day and >=1.00 after-cost profit
-factor remain unverified OUT-OF-SAMPLE acceptance gates.
-All four existing F1–F4 source files are preserved unchanged.
-
-
-**F5 frequency diagnostics:** Because the default BOTH confirmation and fair-price target-room gates can severely reduce M1 signals, `EnableFrequencyDiagnostics` is now ON by default. Inspect `[F5_DIAG]` lines in NinjaScript Output 1 to identify missing session opening bars, rejected confirmations, target-room skips, risk skips or latched order/CSV faults. See `docs/F5_FAIR_PRICE_THEORY.md`. No F5 trading rules were changed.
+Read `docs/F5_FAIR_PRICE_THEORY.md` for exact rules, session
+windows, standard Strategy Analyzer trade export, limitations and
+tests. **F5 has not been compiled or backtested in NinjaTrader.**
+The >=3 trades/day and PF>=1.00 after-cost thresholds are unverified.
+F1–F4 standalone source files remain unchanged.
