@@ -61,8 +61,8 @@ source-video rule.
 ## Backtesting
 
 1. On a Windows NinjaTrader machine, copy
-   \`NinjaTrader/Strategies/F2MultiWindowFvgStrategy.cs\` into
-   \`Documents/NinjaTrader 8/bin/Custom/Strategies/\`. Press **F5**
+   `NinjaTrader/Strategies/F2MultiWindowFvgStrategy.cs` into
+   `Documents/NinjaTrader 8/bin/Custom/Strategies/`. Press **F5**
    in NinjaScript Editor to compile.
 2. Open **Strategy Analyzer**; select **F2MultiWindowFvgStrategy**,
    **MNQ 1 Minute** standard price bars, and a trading-hours template
