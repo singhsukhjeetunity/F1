@@ -43,6 +43,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             public double FairPrice;
             public int FirstBias, Entries, ReversionLosses;
             public bool CompleteOpeningBar, LongExtension, ShortExtension;
+            // Debug-only counters, never consulted by signal or risk decisions.
+            public int ObservedBars, GateBlockedBars, GateReadyBars;
+            public int ContinuationBars, ContinuationDeparture, ContinuationPass;
+            public int ReversionBars, ReversionArmed, ReversionPass;
+            public int RoomSkipped, RiskSkipped, Submissions;
+            public bool DiagnosticWritten;
         }
 
         private sealed class SignalTrade
@@ -145,6 +151,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 MaxAdverseEntrySlippageTicks = 4;
                 MNQOnlyWhenLive = true;
                 EnableTradeCsv = true;
+                EnableFrequencyDiagnostics = true;
             }
             else if (State == State.DataLoaded)
             {
@@ -216,6 +223,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 // Historical performance records can become available at end.
                 DrainCompletedTrades();
+                if (EnableFrequencyDiagnostics)
+                    foreach (FairSession session in sessions.Values)
+                        PrintSessionDiagnostics(session);
             }
         }
 
@@ -316,10 +326,40 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
+        private void PrintSessionDiagnostics(FairSession session)
+        {
+            if (!EnableFrequencyDiagnostics || session == null
+                || session.DiagnosticWritten) return;
+            session.DiagnosticWritten = true;
+            Print("[F5_DIAG] session=" + session.Key
+                + " anchorValid=" + session.CompleteOpeningBar
+                + " fair=" + session.FairPrice
+                + " firstBias=" + session.FirstBias
+                + " observedBars=" + session.ObservedBars
+                + " gateReadyBars=" + session.GateReadyBars
+                + " gateBlockedBars=" + session.GateBlockedBars
+                + " contBars=" + session.ContinuationBars
+                + " contDeparture=" + session.ContinuationDeparture
+                + " contConfirm=" + session.ContinuationPass
+                + " revBars=" + session.ReversionBars
+                + " revArmed=" + session.ReversionArmed
+                + " revConfirm=" + session.ReversionPass
+                + " revRoomSkipped=" + session.RoomSkipped
+                + " riskSkipped=" + session.RiskSkipped
+                + " submissions=" + session.Submissions
+                + " revLossStreak=" + session.ReversionLosses
+                + " STATE orderFault=" + orderFault
+                + " csvFault=" + csvFault
+                + " entryPending=" + entryPending
+                + " exitPending=" + exitPending
+                + " accountingPending=" + pendingReversionAccounting);
+        }
+
         private void ActivateSession(string key, string label,
             DateTime localStart, DateTime startET, DateTime endET,
             DateTime barStart)
         {
+            PrintSessionDiagnostics(activeSession);
             currentSessionKey = key;
             activeSession = new FairSession
             {
@@ -491,7 +531,10 @@ namespace NinjaTrader.NinjaScript.Strategies
                 double room = direction == 1
                     ? session.FairPrice - entry : entry - session.FairPrice;
                 if (room + 1e-9 < Math.Abs(target - entry))
+                {
+                    if (session != null) session.RoomSkipped++;
                     return;
+                }
             }
 
             double costPerContract = risk
@@ -503,6 +546,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 FixedRiskDollars / costPerContract));
             if (contracts < 1)
             {
+                if (session != null) session.RiskSkipped++;
                 if (State == State.Realtime)
                     Print("[F5] SKIP risk budget cannot cover one MNQ contract: "
                         + costPerContract);
@@ -540,6 +584,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             entryPending = true;
             entriesToday++;
             session.Entries++;
+            session.Submissions++;
             Print("[F5_SIGNAL] state=SUBMITTED id=" + signal
                 + " session=" + session.Key + " setup=" + setup
                 + " model=" + model + " dir=" + direction
@@ -553,33 +598,62 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void EvaluateSignals(FairSession session, DateTime barStartET)
         {
-            if (session == null || !session.CompleteOpeningBar ||
-                !CanSubmit(session, "Continuation")) return;
+            if (session == null) return;
+            session.ObservedBars++;
+
+            if (!session.CompleteOpeningBar ||
+                !CanSubmit(session, "Continuation"))
+            {
+                session.GateBlockedBars++;
+                return;
+            }
+            session.GateReadyBars++;
 
             double minutes = (barStartET - session.StartET).TotalMinutes;
             if (minutes < 1) return; // First session candle only anchors fair price.
 
             if (minutes < ContinuationMinutes)
             {
+                session.ContinuationBars++;
                 int direction = session.FirstBias;
                 if (!EnableContinuation || direction == 0) return;
                 double departure = direction * (Close[0] - session.FairPrice);
-                if (departure + 1e-9 >= MomentumATRMultiple * atr[0] &&
-                    ConfirmEntry(direction, ContinuationConfirmation))
-                    Submit(session, "Continuation", direction, ContinuationConfirmation);
+                if (departure + 1e-9 >= MomentumATRMultiple * atr[0])
+                {
+                    session.ContinuationDeparture++;
+                    if (ConfirmEntry(direction, ContinuationConfirmation))
+                    {
+                        session.ContinuationPass++;
+                        Submit(session, "Continuation", direction,
+                            ContinuationConfirmation);
+                    }
+                }
                 return;
             }
 
+            session.ReversionBars++;
             if (!EnableReversion) return;
             // Extensions are armed using already completed OHLC data.
             int reversionDirection = Close[0] < session.FairPrice ? 1
                 : Close[0] > session.FairPrice ? -1 : 0;
-            if (reversionDirection == 1 && session.ShortExtension &&
-                ConfirmEntry(1, ReversionConfirmation))
-                Submit(session, "Reversion", 1, ReversionConfirmation);
-            else if (reversionDirection == -1 && session.LongExtension &&
-                ConfirmEntry(-1, ReversionConfirmation))
-                Submit(session, "Reversion", -1, ReversionConfirmation);
+            if (reversionDirection == 1 && session.ShortExtension)
+            {
+                session.ReversionArmed++;
+                if (ConfirmEntry(1, ReversionConfirmation))
+                {
+                    session.ReversionPass++;
+                    Submit(session, "Reversion", 1, ReversionConfirmation);
+                }
+            }
+            else if (reversionDirection == -1 && session.LongExtension)
+            {
+                session.ReversionArmed++;
+                if (ConfirmEntry(-1, ReversionConfirmation))
+                {
+                    session.ReversionPass++;
+                    Submit(session, "Reversion", -1, ReversionConfirmation);
+                }
+            }
         }
 
         private void RequestExit(string label)
@@ -616,6 +690,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (!inSession)
             {
+                PrintSessionDiagnostics(activeSession);
                 if (activeTrade != null &&
                     Position.MarketPosition != MarketPosition.Flat)
                     RequestExit("F5SessionExit");
@@ -645,6 +720,7 @@ namespace NinjaTrader.NinjaScript.Strategies
             // End-stamped final M1 session bar can only flatten; never enter.
             if (Time[0] >= sessionEndET)
             {
+                PrintSessionDiagnostics(activeSession);
                 RequestExit("F5SessionExit");
                 UpdateConfirmedSwings();
                 return;
@@ -1085,5 +1161,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         [NinjaScriptProperty]
         [Display(Name = "Export one row per closed trade to CSV", GroupName = "06 Export", Order = 1)]
         public bool EnableTradeCsv { get; set; }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Print per-session frequency funnel diagnostics", GroupName = "07 Diagnostics", Order = 1)]
+        public bool EnableFrequencyDiagnostics { get; set; }
     }
 }
