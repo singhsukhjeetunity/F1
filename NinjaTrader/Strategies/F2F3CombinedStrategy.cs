@@ -810,6 +810,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             // ALL be within the SAME London/NY session.
             for (int k = 0; k <= 2 * n; k++)
             {
+                // Incomplete historical minute intervals cannot confirm pivots.
+                if (k > 0 && Time[k - 1] - Time[k] != TimeSpan.FromMinutes(1))
+                    return;
                 string key; int code;
                 if (!F3SessionForBar(Time[k].AddMinutes(-1), out key, out code)
                     || key != f3CurrentSession)
@@ -905,6 +908,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             }
             if (elapsed < 1) return;
+            if (Time[0] - Time[1] != TimeSpan.FromMinutes(1))
+            {
+                f3Pending = null; // Do not stretch a 3-minute expiry over data gaps.
+                return;
+            }
 
             // Invalidated by closing outside the swept level again.
             if ((s.Direction == 1 && Close[0] < s.Level)
