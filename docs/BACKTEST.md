@@ -2,7 +2,7 @@
 
 1. Ensure NinjaTrader timezone is **Eastern/New York**, and select a trading-hours template containing the NY 09:30 opening candle. A chart that suppresses NY session hours cannot reproduce the stated rules.
 2. Place source files in the `Custom/Indicators` and `Custom/Strategies` folders, respectively, and press **F5** in NinjaScript Editor.
-3. In **Control Center → New → Strategy Analyzer → Backtest**, select `NQSessionBreakoutStrategy`. Select an **NQ or MNQ** contract and **5 Minute** bars; set start/end dates within your downloaded data.
+3. In **Control Center → New → Strategy Analyzer → Backtest**, select `F1opening_5min_breakout`. Select an **NQ or MNQ** contract and **5 Minute** bars; set start/end dates within your downloaded data.
 4. Start with **1 contract**, `LastEntryTime = 153000`, `FlattenTime = 155500`, `MaxStopPoints = 0` (disabled). Do not optimize before obtaining the unmodified baseline.
 5. Turn on commission inclusion and choose a realistic NQ/MNQ commission schedule. Set a nonzero slippage assumption. Use **High** order fill resolution with **Tick, 1** if supported and actual tick data is available.
 6. Inspect **Trades**, **Executions**, **Analysis**, **Drawdown** and the **equity curve**. Confirm max two entries/day, second only opposite direction, and exits tied to stop/target prices. Export trades for independent analysis.
