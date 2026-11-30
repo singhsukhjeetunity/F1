@@ -1,6 +1,10 @@
 // F2VolumeProfileRejectionStrategy.cs
 // MNQ M2: completed tick-volume profiles, rejection, confirmed pivot MSS.
-// Independent from F1. Research only: compile and validate on Sim101.
+// Single strategy hosting original F1 and F2 signal engines.
+// Research only: compile and validate on Sim101.
+// Primary MNQ 2-minute and added MNQ 5-minute + tick series.
+// Route all managed entry/exit orders to primary BIP 0 to satisfy
+// same-instrument SetStopLoss/SetProfitTarget order handling rules.
 // Run on standard 2-minute MNQ bars with the full ETH trading-hours
 // template and NinjaTrader clock/timezone set to Eastern Time.
 
@@ -958,9 +962,9 @@ namespace NinjaTrader.NinjaScript.Strategies
             if (clock >= F1FlattenTime)
             {
                 if (sharedOwner == "F1" && Position.MarketPosition == MarketPosition.Long)
-                    ExitLong("ResearchTimeExit", "Long1");
+                    ExitLong(0, Position.Quantity, "ResearchTimeExit", "Long1");
                 else if (sharedOwner == "F1" && Position.MarketPosition == MarketPosition.Short)
-                    ExitShort("ResearchTimeExit", "Short1");
+                    ExitShort(0, Position.Quantity, "ResearchTimeExit", "Short1");
                 return;
             }
 
@@ -1058,9 +1062,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                     true);
 
             if (direction == 1)
-                EnterLong(1, quantity, entryName);
+                EnterLong(0, quantity, entryName);
             else
-                EnterShort(1, quantity, entryName);
+                EnterShort(0, quantity, entryName);
         }
 
 
