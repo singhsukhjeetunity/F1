@@ -196,40 +196,41 @@ net PF ≥1.00 after commissions/slippage, measured on the same
 untouched holdout. Source article PF numbers are not F7 results.
 
 
-## F8 — EMA Pullback & Fade (MNQ M1 + M3; rebuilt)
+## F8 — EMA Pullback & Fade (simple MNQ M1 rebuild)
 
-Code: `NinjaTrader/Strategies/F8EMAPullbackFade.cs`. Complete
-specification/diagnostics: `docs/F8_EMA_PULLBACK_FADE.md`.
+Source: `NinjaTrader/Strategies/F8EMAPullbackFade.cs`.
+Full implementation notes: `docs/F8_EMA_PULLBACK_FADE.md`.
 
-Two independent EMA-crossing models, **same original entries**:
+**Rewritten from scratch** after the previous multi-series F8 produced
+only one or two trades and no useful Output diagnostics. It now uses
+**one MNQ M1 data series** and builds each completed M3 candle directly
+from three consecutive RTH M1 candles. All managed orders are
+submitted on this single series; there is no secondary NinjaTrader
+data series, custom order-state machinery or extra data feed.
 
-- **M1 EMA Pullback:** EMA20 > EMA100 + close crosses **above**
-  EMA20 → long; EMA20 < EMA100 + close crosses **below** EMA20 →
-  short. Stop 4× Wilder ATR(14); target 6×.
-- **M3 EMA Fade:** EMA8 > EMA21 + close crosses **below**
-  EMA8 → long; EMA8 < EMA21 + close crosses **above** EMA8 →
-  short. Stop 2.5× Wilder ATR(14); target 3.75×.
+Original signals remain:
 
-Primary chart/data must be **MNQ M1**; the strategy adds M3.
-Only 09:30–16:00 Eastern completed RTH candles feed the respective
-indicators. Both models route managed entries to MNQ M1 and share
-a strict pending/order/position lock; no simultaneous positions
-within one strategy instance. Fixed-dollar sizing always rounds down;
-unaffordable one-contract signals are skipped.
+- **Pullback M1:** EMA20 above EMA100 + close crosses **above** EMA20
+  → long; opposite trend/cross → short. Stop 4× Wilder ATR14,
+  target 6× ATR14.
+- **Fade M3:** EMA8 above EMA21 + close crosses **below** EMA8
+  → long; opposite trend/cross → short. Stop 2.5× Wilder ATR14,
+  target 3.75× ATR14.
 
-**Frequency rebuild:**
+Both independently enabled, based on completed RTH candles only
+(09:30–16:00 Eastern). No overlapping positions within this
+strategy instance. Entries use next-bar market orders, fill-relative
+stop/target offsets, fixed-dollar risk sizing, and a 15:58 ET
+time-flatten request plus native session-close handling.
 
-- Risk budgets now default to **$200 per model** (up from $100).
-- **30-minute max holding exit** per model, configurable;
-  set both max holds to `0` to use stop/target-only exits.
-- Excludes overnight gaps from the first RTH candle's ATR by default.
-- Daily `[F8_DAY]` Output summary differentiates **raw EMA signals**
-  from order submissions, fills, risk skips and position-blocked
-  signals. See the documentation for a controlled A/B test.
+Defaults reflect the most recently tested settings: **$1,000 planned
+risk per model**, **30-minute maximum holding time**, max **10 MNQ**
+contracts. All configurable. Maximum hold 0 disables that extra
+exit. The source emits concise `[F8_INIT]`, `[F8_RTH]`,
+`[F8_ENTRY]` and `[F8_SKIP]` lines for diagnosis.
 
-These changes can increase trade opportunities but **may worsen PF**
-and **do not guarantee ≥3 trades per day**. Signal conditions and
-ATR stop/target multiples are unchanged. This rebuild is **not
-NinjaTrader-compiled or backtested**; use Strategy Analyzer and
-Sim101 with commissions, slippage, and verified RTH data before
-funded-account use. F1–F7 remain unchanged.
+**Not NinjaTrader-compiled or backtested**. No verified ≥3
+completed trades/day or PF≥1.00 after costs. Recompile and
+re-add/reset the saved Strategy Analyzer template; use realistic
+commissions/slippage and Sim101 before evaluation/funded deployment.
+F1–F7 source files are unchanged.
