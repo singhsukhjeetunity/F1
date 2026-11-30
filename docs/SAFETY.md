@@ -2,8 +2,8 @@
 
 The existing strategy has a new **fail-closed real-time entry mode**. Its original
 09:30 opening-range/VWAP signals, fixed planned dollar-risk position sizing,
-0.5R target and maximum-two-trades logic are preserved. The indicator is separate
-and unchanged; no strategy drawings were added.
+0.5R target and maximum-two-trades logic are preserved. No strategy drawings
+were added.
 
 ## Added protections
 
@@ -93,8 +93,8 @@ strategy does not re-enable itself following recovery.
   diagnosis recoverable even when Output isn't open.
 
 The opening-range logic, 5m VWAP approximation, 0.5R stop/target rules,
-two-trades-per-day logic, per-trade planned risk sizing, and separate indicator
-remain unchanged. No additional entry-eligibility conditions were introduced.
+two-trades-per-day logic and per-trade planned risk sizing remain unchanged.
+No additional entry-eligibility conditions were introduced.
 
 **For Monday 2026-11-30:** install the latest strategy, compile with F5,
 open Output 1, connect market data, enable the strategy on Sim101 **before

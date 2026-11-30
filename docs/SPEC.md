@@ -26,11 +26,11 @@ Source: user-provided transcript of https://youtu.be/EBF2seUrWHI (independent im
 ## Verification gates before any VPS deployment
 
 - Compile in NinjaTrader 8 and fix any compiler/runtime errors.
-- Compare several indicator/strategy signal dates manually on **identical chart and data series**.
+- Compare several strategy signal dates to **completed 5-minute OHLC bars** and the 09:35 ET opening range.
 - Acquire actual 1-tick NQ/MNQ history; use Strategy Analyzer **High** order fill resolution / Tick where compatible.
 - Add realistic commissions, exchange fees, and slippage.
 - Compare monthly/annual out-of-sample results and drawdown measured against **actual prop-firm loss limits**, not nominal account size.
 - Implement robust exchange/account timezone handling, tick VWAP, live position reconciliation, disconnect/reject recovery, time-flatten enforcement, and account-level risk guard.
 - Forward test on Sim101 or equivalent before placing live/evaluation orders.
 
-The chart indicator's stop/target hits are **virtual OHLC estimates**, and may disagree with historical or live strategy fills.
+The standalone strategy's planned signal-close stop and target can differ from realized fills; independently verify order execution with high-resolution or playback testing.

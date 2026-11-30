@@ -4,18 +4,16 @@ Fresh research repository for independently implemented **NQ/MNQ** automated str
 
 ## Contents
 
-- `NinjaTrader/Indicators/NQSessionBreakout.cs` — original working chart indicator from the prior conversation, unchanged.
-- `NinjaTrader/Strategies/F1opening_5min_breakout.cs` — **research-only** executable NinjaScript strategy for Strategy Analyzer; this uses actual strategy positions and managed orders rather than the indicator's virtual position tracking.
+- `NinjaTrader/Strategies/F1opening_5min_breakout.cs` — **research-only** executable NinjaScript strategy for Strategy Analyzer, using actual managed orders and positions.
 - `docs/BACKTEST.md` — installation and baseline test procedure.
 - `docs/SPEC.md` — rules, interpretation assumptions and material limitations.
 
 ## Fast start
 
 1. Set **Tools → Options → General → Time zone** to **Eastern Time** in NinjaTrader.
-2. Copy the indicator to `Documents/NinjaTrader 8/bin/Custom/Indicators/`.
-3. Copy the strategy to `Documents/NinjaTrader 8/bin/Custom/Strategies/`.
-4. In **New → NinjaScript Editor**, press **F5** to compile. The supplied indicator previously compiled on the user's machine; the newly authored strategy has **not** been compiled or executed on that machine.
-5. Open **New → Strategy Analyzer** → **Backtest**, select `F1opening_5min_breakout`, choose an **NQ/MNQ 5-minute** series with 09:30 New York data, and run the baseline test.
+2. Copy the strategy to `Documents/NinjaTrader 8/bin/Custom/Strategies/`.
+3. In **New → NinjaScript Editor**, press **F5** to compile. Compilation and runtime execution must be verified on your machine.
+4. Open **New → Strategy Analyzer** → **Backtest**, select `F1opening_5min_breakout`, choose an **NQ/MNQ 5-minute** series with 09:30 New York data, and run the baseline test.
 
 **Do not enable this research strategy on a funded or evaluation account yet.** Historical order-fills, session VWAP anchoring, real-time handling, broker rejection/reconnect behavior, slippage, risk limits and shutdown compliance require validation.
 
@@ -29,7 +27,7 @@ candle's stop distance and the instrument's point value. Default
 `FixedRiskDollars = 100`, `MaxContracts = 20`,
 `CostReservePerContract = 0`. It rounds down to the nearest whole contract,
 skips trades too large for the risk budget, and preserves the original
-strategy/indicator separation. Details: `docs/BACKTEST.md`.
+standalone strategy implementation. Details: `docs/BACKTEST.md`.
 
 **Important:** This caps only *planned* stop risk, not actual market-executed
 losses. It has not been compiled or live-tested in NinjaTrader. Do not deploy
@@ -77,8 +75,8 @@ daily cap, level rearm, and real-time order safeguards are included.
 **Rules / backtest setup:** `docs/F2_VOLUME_PROFILE_REJECTION.md`
 
 The previous F2 FVG Scalper/multi-window files have been removed.
-The original F1 opening-candle strategy and chart indicator remain
-unchanged. F2 is uncompiled research code and requires NinjaTrader
+The original F1 opening-candle strategy remains unchanged. F2 is
+uncompiled research code and requires NinjaTrader
 tick history and simulation validation before live use.
 
 
