@@ -2,8 +2,8 @@
 
 **Status: research code; NOT NinjaTrader-compiled or forward-tested.**
 
-File: \`NinjaTrader/Strategies/F2F3CombinedStrategy.cs\`
-Strategy Analyzer name: \`F2F3CombinedStrategy\`
+File: `NinjaTrader/Strategies/F2F3CombinedStrategy.cs`
+Strategy Analyzer name: `F2F3CombinedStrategy`
 
 The file contains BOTH independent signal engines but only **one
 strategy-managed account position**. Neither standalone strategy is
@@ -57,16 +57,16 @@ https://ninjatrader.com/support/helpguides/nt8/setstoploss.htm
 - Own maximum 10 submissions/day, fixed-dollar sizing, contract cap.
 
 For the exact standalone rules and research assumptions see:
-\`docs/F2_VOLUME_PROFILE_REJECTION.md\` and
-\`docs/F3_LIQUIDITY_SWEEP_REVERSAL.md\`.
+`docs/F2_VOLUME_PROFILE_REJECTION.md` and
+`docs/F3_LIQUIDITY_SWEEP_REVERSAL.md`.
 
 ## Shared position and risk controls
 
-- Independent module switches \`EnableF2\`, \`EnableF3\` (both true
+- Independent module switches `EnableF2`, `EnableF3` (both true
   by default).
 - Independent F2/F3 dollar-risk budgets, contract caps, and targets.
   These are **per-trade**, not a shared daily cash loss limit.
-- \`CombinedMaxTradesPerDay\` default **10** is a GLOBAL limit across
+- `CombinedMaxTradesPerDay` default **10** is a GLOBAL limit across
   both modules. F2 retains its own max 5 and F3 its own max 10.
 - A pending market entry, active position, or latched order error
   blocks both engines from submitting any further entry.
@@ -102,9 +102,9 @@ resolution/playback where the source data supports it.
 
 ## How to test
 
-1. Pull new \`main\`, leave existing F1, F2 and F1+F2 files alone.
-2. Add the new \`F3LiquiditySweepReversal.cs\` and
-   \`F2F3CombinedStrategy.cs\` to NinjaTrader Custom/Strategies.
+1. Pull new `main`, leave existing F1, F2 and F1+F2 files alone.
+2. Add the new `F3LiquiditySweepReversal.cs` and
+   `F2F3CombinedStrategy.cs` to NinjaTrader Custom/Strategies.
 3. NinjaScript Editor **F5** compile. Resolve errors before any live use.
 4. Backtest F3-only with **MNQ 1 Minute** and full ETH.
 5. Backtest F2+F3 with **MNQ 1 Minute**, with F2 disabled and F3
