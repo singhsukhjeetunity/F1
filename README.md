@@ -144,3 +144,24 @@ windows, standard Strategy Analyzer trade export, limitations and
 tests. **F5 has not been compiled or backtested in NinjaTrader.**
 The >=3 trades/day and PF>=1.00 after-cost thresholds are unverified.
 F1–F4 standalone source files remain unchanged.
+
+
+## F6 — NQ/MNQ Super Scalper (MNQ M1 OHLCV research port)
+
+Source: `NinjaTrader/Strategies/F6NQMNQSuperScalper.cs`.
+Rules and test instructions: `docs/F6_NQ_MNQ_SUPER_SCALPER.md`.
+
+An independent NinjaTrader interpretation of Crispigino's open-source
+[TradingView NQ/MNQ Super Scalper](https://www.tradingview.com/script/6ve1ax1D-NQ-MNQ-Super-Scalper-BACKTEST/)
+with six entry paths: MAIN, BOS, OB, RE, TRAP and Opening Drive.
+Uses standard MNQ 1-minute OHLCV and automatic same-instrument
+5/15/60/240-minute series, eight-factor approximate confidence scoring,
+session-aware structural ATR stops and targets, planned fixed-dollar risk,
+and one open position maximum. No footprint, external TICK/VIX/ES/QQQ feeds,
+volume-profile reconstruction or original pyramiding.
+
+**Not a signal-equivalent port of the original 3,292-line Pine script.**
+Original author performance (2,934 trades/year, PF 1.23) does not transfer
+to F6. **Uncompiled, unbacktested, and not suitable for live funded accounts
+until validated.** Minimum holdout gates: >=3 trades/eligible trading day and
+PF>=1.00 after commissions and slippage. F1–F5 are unchanged.
