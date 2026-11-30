@@ -299,3 +299,58 @@ establish measured F5 performance.
    stops, manual positions and connection recovery.
 
 **No backtest evidence has been produced by this repository change.**
+
+
+## Frequency-diagnostic build (two trades/year investigation)
+
+The approved entry and exit filters are **unchanged**. The strategy
+now offers `EnableFrequencyDiagnostics` (default ON). At each
+enabled session end it prints **one** `[F5_DIAG]` line in
+NinjaScript Output 1, e.g.:
+
+`session=NYAM_... anchorValid=True observedBars=... gateReadyBars=...
+gateBlockedBars=... contBars=... contDeparture=... contConfirm=...
+revBars=... revArmed=... revConfirm=... revRoomSkipped=...
+riskSkipped=... submissions=... STATE orderFault=... csvFault=...
+entryPending=... exitPending=... accountingPending=...`
+
+Interpretation:
+- `anchorValid=False`: first M1 session bar was missing.
+  Verify the exact session window, NinjaTrader timezone and
+  CME ETH historical data.
+- `contDeparture` much larger than `contConfirm`: strict
+  same-candle BOTH displacement + BOS is eliminating setups.
+- `revArmed` much larger than `revConfirm`: same problem
+  for countertrend reversion entries.
+- `revConfirm` positive, `revRoomSkipped` positive:
+  target must fit between the M1 close and fair price.
+  With 25-point stop and 1.5R, this needs at least **37.5
+  points** of remaining distance.
+- `riskSkipped` positive: `FixedRiskDollars` cannot cover
+  one MNQ contract at the configured stop and cost reserve.
+- `gateBlockedBars` high with `orderFault=True`,
+  `csvFault=True`, `entryPending=True`, or
+  `accountingPending=True`: order/accounting gates are
+  suppressing subsequent entries. Check earlier Output
+  lines with `ORDER ERROR`, `FATAL CSV`, `CSV unmatched`
+  or `CANCELLED ENTRY` before changing signal logic.
+
+Suggested A/B verification after an unchanged baseline:
+1. Keep session, instrument, fixed risk and cost settings identical.
+   Record count and a sample of diagnostic lines.
+2. Change only ContinuationConfirmation and
+   ReversionConfirmation from BOTH to **Either**. Run the
+   SAME date period and compare entries, gross/net PF.
+3. As a separate test, set RequireTargetRoomToFair=false
+   and compare. Do not combine all parameter changes at once.
+4. Only then consider enabling Asia or London; those are
+   **disabled by default**, and require full historical
+   electronic trading hours data.
+5. Neither increasing frequency nor loosening filters
+   proves a positive after-cost profit factor or prop ROI.
+
+The new diagnostics only count bars evaluated while entry
+gates are active. They do **not** count every candidate in
+a time window when the strategy is already holding a trade.
+Output lines are performance diagnostics, not a substitute
+for inspecting order and fill records.
