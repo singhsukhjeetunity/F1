@@ -57,19 +57,26 @@ orders. Added concise realtime-only bar/signal/risk skip diagnostics in Output
 signals or add session/account daily-loss settings.** See docs/SAFETY.md.
 
 
-## F2: Multi-window 1-minute FVG breakout (experimental)
+## F2 — Volume Profile Rejection (experimental)
 
-`NinjaTrader/Strategies/F2MultiWindowFvgStrategy.cs` is a **separate**
-strategy operating 12 independent 30-minute windows from 09:30–15:30 ET.
-Each window measures its first five minutes as a new opening range,
-then seeks a three-candle 1-minute FVG closing beyond the range.
-It enters after the breakout confirmation, risks to the confirmation
-candle's extreme with a one-tick buffer, and targets the editable
-`TargetRR` (default **2.0R**). Risk dollars and contract cap are editable.
+Independent **MNQ M2** strategy using actual **1-tick volume-at-price**
+inputs to build frozen **VAH, VAL and POC** levels from the previous
+completed RTH session, completed overnight session, and latest
+confirmed 2/2 swing-leg profile.
 
-Only **one trade per window**, no overlapping trades, with a daily
-entry cap (default 5). See `docs/F2_MULTI_WINDOW_FVG.md` for exact
-assumptions and backtesting steps.
+A bullish/bearish M2 candle must sweep a profile zone by at least
+two ticks and close back across by at least one tick. After a rejection,
+a completed M2 candle must confirm a market structure shift through
+the last confirmed opposite swing within eight bars. Stops sit one tick
+beyond the rejection-to-MSS extreme; `TargetRR` defaults to **2.0R**
+and is editable in Strategy Analyzer. Fixed-dollar sizing, a five-trade
+daily cap, level rearm, and real-time order safeguards are included.
 
-This is research code **not yet NinjaTrader compiled or forward-tested**.
-The existing F1 opening-candle strategy, indicator and release are unchanged.
+**Source:** `NinjaTrader/Strategies/F2VolumeProfileRejectionStrategy.cs`
+
+**Rules / backtest setup:** `docs/F2_VOLUME_PROFILE_REJECTION.md`
+
+The previous F2 FVG Scalper/multi-window files have been removed.
+The original F1 opening-candle strategy and chart indicator remain
+unchanged. F2 is uncompiled research code and requires NinjaTrader
+tick history and simulation validation before live use.
