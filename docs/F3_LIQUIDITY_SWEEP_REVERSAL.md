@@ -32,13 +32,13 @@ claim that its signals or reported performance match the video.
 
 ## Eligible swings (no look-ahead)
 
-- Editable \`F3SwingStrength\` (default 3): choose a pivot high whose
+- Editable `F3SwingStrength` (default 3): choose a pivot high whose
   high is strictly greater than the preceding **3** highs and at least
   as high as the following **3** completed highs; invert for pivot lows.
 - The swing becomes **confirmed only after all 3 right-hand bars close**.
   It is eligible for a sweep starting **the following** M1 candle,
   never retrospectively on the pivot bar or its confirmation bar.
-- Editable \`F3SwingLookbackBars\` (default 90): reject a pivot older
+- Editable `F3SwingLookbackBars` (default 90): reject a pivot older
   than 90 completed one-minute bars.
 - Use only the latest eligible confirmed swing high and swing low.
   An outside bar qualifying as both pivot high and pivot low is skipped.
@@ -77,13 +77,13 @@ Exact inverse:
 - Long stop: **1 tick below lowest low** from sweep bar through
   confirmation bar, inclusive.
 - Short stop: **1 tick above highest high** over that interval.
-- Editable \`F3TargetRR\` **default 1.5R**.
+- Editable `F3TargetRR` **default 1.5R**.
 - Target calculated from planned signal-close entry and stop; after
   complete fill, attempts to update target using **actual fill-to-stop**
   distance. Price gaps and market mechanics may change realized R.
 - Fixed planned dollar-risk sizing:
-  \`floor(F3FixedRiskDollars / (stopPoints × MNQ dollar-per-point
-  + F3CostReservePerContract))\`; capped by \`F3MaxContracts\`.
+  `floor(F3FixedRiskDollars / (stopPoints × MNQ dollar-per-point
+  + F3CostReservePerContract))`; capped by `F3MaxContracts`.
   Skip entries when 1 contract would exceed risk budget.
 - Max **10 submitted entries per NY calendar day** by default; a cap,
   not a prediction that 5–10 signals will occur.
