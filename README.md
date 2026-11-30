@@ -82,15 +82,6 @@ unchanged. F2 is uncompiled research code and requires NinjaTrader
 tick history and simulation validation before live use.
 
 
-## F1 + F2 Combined Strategy
-
-`NinjaTrader/Strategies/F1F2CombinedStrategy.cs` runs **both** opening-breakout (F1, 5-minute) and volume-profile (F2, M2 + tick) signal engines within **one MNQ strategy instance**. Primary data series: **MNQ 2-minute**; adds 5-minute and tick series internally.
-
-Each engine retains its original setup rules and independent sizing parameters. **Shared position/order gate prevents overlapping trades**. `EnableF1` and `EnableF2` are both on by default and configurable. When signals coincide, the earlier accepted entry takes priority. Combined execution and fills are not guaranteed to match simply adding the two standalone backtests.
-
-See `docs/F1_F2_COMBINED.md` for migration, session setup, order-routing differences and validation steps. **Research only—compile and test in Sim101 before live use.**
-
-
 ## F3 — Liquidity Sweep Reversal (MNQ M1)
 
 `NinjaTrader/Strategies/F3LiquiditySweepReversal.cs` is a separate,
@@ -105,20 +96,5 @@ use timezone-aware UK/US daylight-saving conversion.
 
 Rules: `docs/F3_LIQUIDITY_SWEEP_REVERSAL.md`.
 
-## Combined F2 + F3 (MNQ M1 + M2 + tick data)
 
-`NinjaTrader/Strategies/F2F3CombinedStrategy.cs` hosts the existing
-F2 tick-volume-at-price rejection engine plus F3's OHLC sweep engine.
-Use **MNQ 1-minute as the primary series**; the code automatically
-adds **2-minute** and **1-tick** series. Separate F2/F3 risk and target
-settings are retained. A **shared position/order gate** prevents
-overlap; maximum combined entries default to **10 per day**.
-F2's default target is 2R; F3's default target is 1.5R.
-
-Setup: `docs/F2_F3_COMBINED.md`.
-
-**F3 and F2+F3 have not been compiled in NinjaTrader or replay tested.**
-The original F1, F2 and F1+F2 strategies remain in the repo.
-Avoid automated paid-account deployment until compile and Sim101 tests
-pass. Trades/day, performance and prop-account ROI must be established
-from independent historical and out-of-sample testing.
+**F3 remains research-only and has not yet been compiled or replay-tested in NinjaTrader.** All three strategies are standalone; the former combined strategy scripts and documentation have been removed. Validate in Strategy Analyzer and Sim101 before paid-account execution.
