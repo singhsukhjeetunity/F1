@@ -22,7 +22,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         private const string FadeLong = "F8FDLong";
         private const string FadeShort = "F8FDShort";
 
-        // EMA is SMA seeded, then EMA(k = 2/(period+1)).
+        // EMA begins at first eligible RTH close, then EMA(k = 2/(period+1)).
         // Wilder ATR is SMA seeded, then (ATR*(n-1)+TR)/n.
         // Both ignore every non-RTH bar instead of using built-in
         // indicators on an ETH data series (which would pollute signals).
@@ -31,7 +31,6 @@ namespace NinjaTrader.NinjaScript.Strategies
             private readonly int period;
             private readonly double alpha;
             private int samples;
-            private double seedSum;
             public double Value { get; private set; }
             public bool Ready { get { return samples >= period; } }
             public FilteredEMA(int n)
@@ -43,20 +42,15 @@ namespace NinjaTrader.NinjaScript.Strategies
             public void Reset()
             {
                 samples = 0;
-                seedSum = 0;
                 Value = double.NaN;
             }
             public void Update(double close)
             {
-                if (samples < period)
-                {
-                    seedSum += close;
-                    samples++;
-                    if (samples == period)
-                        Value = seedSum / period;
-                }
+                if (samples == 0)
+                    Value = close;
                 else
                     Value = alpha * close + (1.0 - alpha) * Value;
+                samples++;
             }
         }
 
