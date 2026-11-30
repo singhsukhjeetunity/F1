@@ -55,3 +55,19 @@ Fixed a transient-connection status bug that could block all subsequent live
 orders. Added concise realtime-only bar/signal/risk skip diagnostics in Output
 1 and key events in Control Center Log. **Does not alter historical trading
 signals or add session/account daily-loss settings.** See docs/SAFETY.md.
+
+
+## Alternate research strategy: Jesse Rogers 1-minute FVG
+
+`NinjaTrader/Strategies/JesseRogersFvgScalper.cs` is a **separate**
+opening-range/FVG scalper based on
+https://www.youtube.com/watch?v=8v-Z5oyKVG0. It uses the first
+5-minute candle's range, three 1-minute candles forming a wick gap,
+a retest and an engulfing entry. Its planned target multiple is
+editable in Strategy Analyzer via `TargetRR` (default **3.0**).
+
+Install this strategy on a **standard 1-minute MNQ** series and see
+`docs/JESSE_ROGERS_FVG.md` for precise mechanization decisions,
+risk sizing and testing limitations. The existing F1 NQ Opening Candle
+indicator and strategy have **not been changed**. This new strategy is
+uncompiled research code, not validated for paid evaluation deployment.
