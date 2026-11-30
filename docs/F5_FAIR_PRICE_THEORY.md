@@ -1,356 +1,182 @@
-# F5 — Fair Price Theory (MNQ M1)
+# F5 — Fair Price Theory (CLEAN REBUILD)
 
-**Source implementation status:** Independent NinjaTrader 8 research code.
-**Not** compiled in NinjaTrader, Strategy Analyzer-tested, Sim101-tested,
-or approved for VPS/evaluation/funded deployment.
+Source: `NinjaTrader/Strategies/F5FairPriceTheoryStrategy.cs`
 
-Reference methodology:
+**Status:** Independently rewritten research code; **NOT compiled in
+NinjaTrader 8, backtested, or validated for unattended VPS or prop
+evaluation use**. Neither the historical 3 trades/day minimum nor
+net-after-cost PF >=1.00 has been verified.
+
+Reference ideas:
 - https://www.youtube.com/watch?v=3L8xdh3oPm4
 - https://www.chartfanatics.com/strategies/fair-pricing-theory-strategy
 - https://fxreplay.com/strategies/jj-simons-fair-value-theory-nq-strategy
 
-These sources motivate fair price from session opens, early
-continuation away from fair price, later mean reversion toward it,
-and discretionary displacement / break-of-structure entries. This F5
-uses the **approved mechanical definitions** instead of implying
-that those sources disclosed every programmable threshold. The
-developer did not copy any proprietary implementation.
+This script is a simplified, objective **approximation** of
+session-opening fair-price continuation and reversion concepts. The
+5-point/10-point thresholds and displacement definition are research
+choices. This is NOT claimed to reproduce the creator's exact rules.
 
-## Instrument and series
+## How to run
 
-- Primary: **MNQ standard 1-minute OHLCV**.
-- No market depth, tick series, volume-at-price or third-party indicators.
-- Native NinjaTrader ATR(14) is the only calculated indicator input.
-- Require a trading-hours template covering all chosen sessions,
-  e.g., the full CME US Index Futures ETH template.
-- Set NinjaTrader application timezone to **Eastern/New York**.
-  The code treats Time[0] and all historical executions as ET.
-- Signals are evaluated only after a 1-minute candle closes.
-  Historical market order fills normally occur on a later candle;
-  the signal-close price is not assumed to be the fill price.
-- MNQ is hard-restricted for the signal engine, including backtests.
-- If the session's FIRST minute of data is missing, that session
-  remains blocked instead of inferring a fair price mid-session.
+1. NinjaTrader -> Tools -> Options -> General -> timezone:
+   **Eastern Time / America-New_York**.
+2. Use **MNQ 1-minute** data with the
+   **CME US Index Futures ETH** trading-hours template.
+3. Replace the previous F5 source with the new
+   `F5FairPriceTheoryStrategy.cs`; ensure only ONE F5 class exists.
+4. In NinjaScript Editor press **F5** to compile.
+5. In Strategy Analyzer run a ONE-WEEK sanity backtest before
+   attempting a full year. Choose realistic commissions and
+   non-zero slippage. Then verify full-history and OOS results.
+6. Export trades through the built-in **Strategy Analyzer ->
+   Trades -> Export CSV**. This version deliberately does NOT
+   write additional CSV files or depend on trade-accounting locks.
+7. Sim101 test before any evaluation, funded account or VPS.
 
-## Sessions, individually editable
+## Simplified sessions (all ON by default)
 
-| Session | Default window | Clock | Enabled |
-|---|---|---|---|
-| Asia | 20:00–21:30 | Eastern Time | No |
-| London | 08:00–09:30 | UK / Europe-London local time | No |
-| NY AM | 09:30–11:00 | Eastern Time | Yes |
-| NY PM | 14:00–15:00 | Eastern Time | Yes |
+| Session | ET window | Fair price |
+|---|---|---|
+| Asia | 20:00–23:00 | First available minute bar OPEN after 20:00 ET |
+| London | 03:00–06:00 | First available minute bar OPEN after 03:00 ET |
+| NY AM | 09:30–11:30 | First available minute bar OPEN after 09:30 ET |
+| NY PM | 14:00–16:00 | First available minute bar OPEN after 14:00 ET |
 
-Use independent EnableAsia, EnableLondon, EnableNYAM, EnableNYPM
-switches and matching start/end time inputs (HHmmss, whole-minute
-boundaries). Session windows crossing midnight are supported. London
-is converted to ET using historical Windows timezone rules:
-"GMT Standard Time" and "Eastern Standard Time"; this accounts
-for the weeks when US and UK daylight saving transitions do not
-match. When user settings create overlapping sessions, priority is
-**NY AM, NY PM, London, Asia**, and only one fair-price anchor is active.
+All session windows can be edited via start/end **Eastern clock**
+HHmmss inputs. Times are treated as bar END timestamps, so the
+09:30–09:31 minute (labeled 09:31) initializes the NY fair price.
 
-At the close of the FIRST complete session M1 bar, freeze its
-**OPEN** as the fair-price anchor for that entire session. Trades
-are not permitted on the first bar itself. First bar Close > Open
-sets bullish initial momentum bias; Close < Open sets bearish bias;
-a doji sets zero bias and disables continuation for that session.
-A new session has an independent fair price, entry cap, and
-reversion-loss streak.
+Unlike the previous implementation, London uses a **configured ET
+window**, not automatic London-local conversion. The user may need
+to adjust London ET hours during the weeks when UK and US DST
+switch on different dates. Overlapping and midnight-crossing
+session windows are NOT intended. If a first M1 bar is missing,
+F5 uses the first bar available *inside* the configured window
+as its reference (rather than disabling that entire session);
+this is a data-quality approximation.
 
-**Important:** Bar timestamps are end labels. The 09:30–09:31
-candle is used to establish the 09:30 fair price and continuation
-trades may only start from the following candle.
+Every session starts a NEW, frozen fair price and entry counter.
+At session end a market exit is REQUESTED; a close-based market
+order may fill at the NEXT bar. Exact session-end flatness is
+not guaranteed. Native NinjaTrader exit-on-session-close remains on.
 
-## Closed-candle displacement confirmation
+## Mechanical entries
 
-A displacement candle requires a STRICTLY larger real body than
-the preceding candle's real body.
+F5 processes ONLY **completed M1 candles**.
 
-**Bullish displacement**:
-- Current M1 candle bullish, preceding M1 candle bearish.
-- Current M1 close >= previous M1 high + 1 MNQ tick.
-- Current candle's lower wick / full range <= 0.20 (editable
-  DisplacementMaxWickFraction).
-- Zero-range candles are never displacement.
+Two confirmation models are available:
 
-**Bearish displacement**: exact inverse, with a bearish current
-candle, bullish preceding candle, close <= previous M1 low - 1
-tick, and upper wick / full range <= 0.20.
+- **Displacement**: current candle closes >=1 MNQ tick above
+  prior M1 HIGH for longs (below prior M1 LOW for shorts).
+  Candle body is directional and >=50% of its total range
+  (editable MinBodyFraction). The previous candle need not
+  be opposite-colored.
+- **Break of Structure (BOS)**: a completed candle CLOSES
+  at least 1 tick through the most recently **confirmed**
+  pivot high/low, after the previous close was still on
+  the opposite side. Pivot strength defaults to two M1
+  candles on each side. A pivot is usable only AFTER all
+  right-side candles close, and the NEXT bar begins.
+  No future bars are read for prior entries.
 
-## Confirmed break of structure (BOS)
+Default confirmation is **Either** (Displacement OR BOS).
+Other inputs: DisplacementOnly, StructureBreakOnly, Both.
+Confirmed swing lookback defaults to 90 M1 candles.
 
-- Use latest confirmed M1 pivot high/low, with
-  `SwingStrength=2` bars left and 2 bars right by default
-  (editable, range 1–10).
-- Pivot high exceeds both earlier highs STRICTLY and is >= the
-  two subsequent completed highs; invert for lows.
-- A pivot is first usable from the bar **AFTER** its final
-  right-hand bar closes; code evaluates signals BEFORE
-  processing any pivot confirmed on that candle.
-- An outside bar that qualifies as both pivot directions is
-  rejected as ambiguous. Gaps within the pivot confirmation
-  window invalidate the pivot.
-- A level is eligible only for `SwingLookbackBars` (default 90)
-  after its pivot candle. It may originate from a previous
-  session, but it must already be confirmed.
-- Bullish BOS: previous M1 close <= eligible confirmed pivot
-  high, current M1 close >= pivot high + 1 tick.
-- Bearish BOS: previous M1 close >= eligible confirmed pivot
-  low, current M1 close <= pivot low - 1 tick.
-- A mere wick touch is never BOS.
+### Continuation — separately enabled (ON)
 
-**Entry model options**, independently configurable for
-ContinuationConfirmation and ReversionConfirmation:
+For the first 30 eligible minutes of each session (editable),
+if completed M1 close is at least **5 MNQ points ABOVE fair
+price**, an eligible bullish displacement/BOS initiates LONG.
+At least 5 points BELOW fair price plus bearish confirmation
+initiates SHORT. Direction is determined from price versus
+fair price; **no first-candle directional bias** is required.
 
-1. Both — displacement AND BOS on SAME completed candle (default).
-2. Either — displacement OR BOS.
-3. DisplacementOnly — just the displacement candle.
-4. BosOnly — just the confirmed swing break.
+### Reversion — separately enabled (ON)
 
-No higher-timeframe discretionary bias or look-ahead projection.
+From minute 10 onward (editable), a completed bar HIGH that
+ever travels at least **10 points ABOVE fair price** arms
+SHORT-reversion signals. A completed bar LOW at least 10
+points BELOW fair price arms LONG reversions.
 
-## Continuation engine
+A bearish displacement/BOS that closes ABOVE fair price
+initiates a SHORT back toward fair price. A bullish
+displacement/BOS that closes BELOW fair price initiates
+a LONG back toward fair price.
 
-EnableContinuation = true by default.
+The full 1.5R target need **not** fit before the fair price
+(the move may continue past the reference). There is NO
+three-loss lock, no target-room gate, and no session-bar
+diagnostic or trade-performance accounting dependency.
+When both continuation and reversion would qualify on
+the same candle, continuation has priority.
 
-- Eligible ONLY from the SECOND bar through minute 10 of the
-  active session: `1 <= minutes since open < ContinuationMinutes`,
-  default `ContinuationMinutes=10`.
-- Direction follows the FIRST completed session candle body.
-  Doji first bar -> no continuation in that session.
-- Require a completed M1 close at least
-  `MomentumATRMultiple * ATR(14)` away from fair price
-  **in the same direction** (default multiple 0.5).
-- Require the selected continuation entry-confirmation mode.
-- Submit market entry after that completed confirmation bar,
-  only if the strategy/account is flat and risk gates permit.
+## Risk and execution defaults
 
-0.5 ATR departure and first-bar directional bias are mechanical
-research assumptions, not guaranteed details of the videos.
+| Setting | Default |
+|---|---|
+| Fixed stop | 25 MNQ points |
+| ATR stop option | OFF; if ON ATR(14) x 1.5 |
+| Reward:risk | 1.5R |
+| Fixed planned-dollar risk | $100/trade |
+| Max MNQ contracts | 10 |
+| Max submitted entries/day | 12 |
+| Max submitted entries/session | 6 |
+| Positions at once | 1 |
+| Trailing/partial exits | None |
 
-## Reversion engine
+Order size = floor(FixedRiskDollars /
+((stop points × MNQ point value) + CostReservePerContract)),
+limited by MaxContracts. Unaffordable signals are skipped.
+The initial price stop and target use the **signal candle
+CLOSE** and are sent as managed NinjaTrader orders.
+Market entry executes later (often next M1 bar): adverse
+entry slippage/gaps/fees can create realized cash loss
+above budget. This code does NOT impose firm DLL or
+a separate net-liquidation guard.
 
-EnableReversion = true by default.
+To reduce duplicate submissions, after an order submission
+F5 skips the next M1 bar and requires Position.Flat to
+submit another order. Native NinjaTrader
+StopCancelClose handles rejected orders; connection loss
+stops the strategy. F5 does NOT coordinate positions with
+other strategy instances on the same real account.
 
-- Only after the first 10 session minutes (i.e. no overlap
-  with the continuation eligibility window).
-- Track actual OHLC extremes since the session opened:
-  a HIGH >= fair price + `ReversionExtensionPoints` (default
-  25 MNQ points) arms a later **short** toward fair price;
-  a LOW <= fair price - 25 points arms a later **long**.
-- A reversion signal close must remain on the corresponding
-  extreme side of fair price; no crossing it first.
-- The selected ReversionConfirmation must pass for the
-  proposed counter-move, with the SAME closed candle.
-- Default `RequireTargetRoomToFair=true`: the remaining
-  distance between the planned entry close and fair price
-  must allow the full current TargetRR profit target.
-  The program SKIPS an insufficient-room setup; it never
-  silently reduces R:R.
-- After **three consecutive LOSING completed reversion
-  positions** within the same session, no more reversion
-  entries that session. A non-loss resets the streak.
-  Continuation has no comparable streak filter.
-- The reversion streak is based on actual trade gross execution
-  economics less recorded `Trade.Commission`; NinjaTrader
-  performance trades may be available on the following bar.
-  The next entry is blocked while that accounting is pending,
-  so the streak cannot be bypassed due to reporting latency.
-- Partial fill components can create several NinjaTrader
-  Trade objects. All are aggregated by the unique F5 entry
-  signal, and the streak increments at most ONCE per
-  fully closed reversion position.
+## Export and future account rotation
 
-The extension value, target-room test and confirmation thresholds
-are approved programmable interpretations of a discretionary setup.
+The only strategy output is one concise `[F5_ENTRY]` line
+per submitted entry, including signal timestamp, session,
+direction, quantity, fair price, stop/target and planned risk.
+This can be parsed by a future centralized account manager,
+but it is **not** a dependable account-rotation protocol and
+is not itself an order router.
 
-## Risk management
+The previous custom CSV export and its accounting machinery
+were removed intentionally to simplify and isolate execution.
+Use Strategy Analyzer's native trade CSV to export completed
+entry/exit timestamps, quantities, realized performance,
+and available commissions, MAE and MFE columns.
 
-- Default stop mode: FixedPoints = **25 MNQ index points**.
-- Default target: **1.5R** (editable `TargetRR`).
-- Other stop modes:
-  - ATRMultiple: `ATR(14) x ATRStopMultiplier`, default 1.5.
-  - ATRTiers: ATR < 7 -> 16.5 points;
-    7 <= ATR <= 20 -> 25 points;
-    ATR > 20 -> 50 points.
-  - ATR periods, multipliers, thresholds and tier stop
-    lengths are editable.
-- Stops are rounded to MNQ tick size. Initial stop is
-  the signal close +/- stop distance; target is the signal
-  close +/- TargetRR x actual rounded stop distance.
-- Fixed-dollar risk default **$100**; max contracts default
-  **20**. `floor(FixedRiskDollars /
-  (stopPoints x instrument point value + CostReservePerContract))`.
-  Zero affordable contracts -> SKIP, not forced size.
-- No trailing stop, no scaling, no partial profit taking.
-  Only stop-loss, fixed target, session-end market exit,
-  and realtime emergency-risk exit.
-- Only one active/pending strategy position; global default
-  **12 submitted entries per ET calendar date** and
-  **4 submitted entries per session**.
-- Submissions reserve trade slots even if subsequently
-  canceled/rejected. A trade with entry fill slippage
-  that breaches the allowed adverse ticks or cash budget
-  triggers an emergency exit request.
-- Market/stop slippage and future fills may cause realized
-  loss to exceed the pre-trade risk budget. Managed stop/target
-  orders do not guarantee exact fill or time.
+**Initial risk isn't separately included in the native trade
+CSV** by this F5 version; use the configured stop inputs
+and `[F5_ENTRY]` signal log to reconstruct planned initial
+risk if needed. A richer machine-readable export can be
+added later only after the strategy reliably trades.
 
-## Exit time behavior
+## Acceptance gates — NOT MET OR VERIFIED YET
 
-At the LAST completed 1-minute candle of the active configured
-session, request a market close if a position is still open.
-If a position remains when no session is eligible, request an
-exit as a safety fallback. Note that an OnBarClose market
-order normally fills AFTER the signaling candle close; an
-account may not be flat at the exact closing timestamp.
+- Average >=3 trades per eligible trading day (including
+  zero-trade days) on an untouched historical holdout.
+- PF >=1.00 **net of commissions and slippage** on the same
+  holdout, using representative MNQ costs and at least
+  two ticks of adverse entry/exit slippage where supported.
+- Validate setup frequency and PF **separately** for
+  continuation/reversion, then both enabled.
+- Validate weekends, holidays, UK/US DST difference,
+  session boundaries, real stop fills, restart, rejected
+  orders, and actual account contract limits in Sim101.
 
-NinjaTrader's native ExitOnSessionClose setting is enabled
-as another boundary guard, but its trading-hours template may
-not align with these four custom fair-pricing windows.
-
-## Per-trade CSV exports and rotation integration
-
-By default, `EnableTradeCsv=true` writes a unique CSV for
-EACH strategy-run instance at:
-
-`Documents/NinjaTrader 8/F5_TradeExports/F5_trades_<run-id>.csv`
-
-The path uses NinjaTrader's actual UserDataDir, so it follows
-the user's installed data folder even if not in Documents.
-Each separate historical Analyzer run, optimization iteration
-or live instance can create its own CSV; multi-run exports
-MUST be reconciled for date range and duplicate orders.
-
-The export uses NinjaTrader `SystemPerformance.AllTrades`,
-with `IncludeTradeHistoryInBacktest=true`. It waits until
-complete `Trade` records are available (often after an
-execution callback), and flushes again on State.Terminated.
-
-A CSV row is written for each NinjaTrader completed **Trade**
-record. On partial fills/exits, a position may generate
-multiple records with the SAME unique signal ID. Group the
-SignalId and RunId to recover a single logical position.
-
-**Fields:**
-RunId, Strategy, SignalId, SessionKey, Session, Setup,
-EntryModel, Direction, EntryTimeET, ExitTimeET, EntryTimeUTC,
-ExitTimeUTC, Quantity, EntryPrice, ExitPrice, FairPrice,
-InitialStop, InitialRiskPoints, InitialRiskDollars, TargetRR,
-PlannedTarget, GrossPnL, Commission, NetPnL, RealizedR,
-MAEPoints, MFEPoints, MAECurrency, MFECurrency,
-NinjaTraderProfitCurrency, ExitReason.
-
-Gross = direction * (exit price - entry price) * trade quantity
-* instrument point value. `NetPnL=GrossPnL-abs(Trade.Commission)`.
-`RealizedR=NetPnL/initial actual fill-to-fixed-stop dollar risk`.
-The native `NinjaTraderProfitCurrency` is exported separately
-to audit any broker/platform commission calculation differences.
-If commissions aren't configured, Commission may be **zero**
-and NetPnL is NOT an after-cost benchmark.
-
-**MAE/MFE** are NinjaTrader's own trade-history values.
-For historical M1 bars they rely on bar OHLC ranges, and
-cannot resolve true intrabar execution sequencing;
-realtime values may reflect separate bid/ask updates.
-
-Every accepted entry also emits a standardized Output message:
-`[F5_SIGNAL] state=SUBMITTED id=... session=...
-setup=Continuation|Reversion model=... dir=... timeET=...
-fair=... close=... stop=... target=... qty=... risk=...`
-
-Entry-fills and flat events carry the same unique SignalId;
-Output lines and CSV are suitable for parsing by a FUTURE
-centralized rotation manager. F5 **does not itself rotate,
-copy, allocate or manage other funded/evaluation accounts**.
-
-CSV errors and unmatched NinjaTrader trade records latch a
-fail-closed entry fault by default. Disabling CSV recording
-removes file writing but **does not disable trade-history
-accounting or the 3-loss reversion rule**.
-
-## Minimum performance validation gates
-
-Neither reported creator returns nor these mechanical rules
-establish measured F5 performance.
-
-1. In Strategy Analyzer run MNQ 1-minute across representative
-   years, with the full ETH template and sufficient data.
-2. Use realistic MNQ fees/commission and >=2 ticks of adverse
-   fill slippage. Verify commission actually appears in CSV.
-3. Hold the final 30% of history out of parameter tuning;
-   only tune on the preceding 70% (chronological).
-4. **Trade frequency >=3 per eligible trading day**, counting
-   zero-entry trading days, on the unaltered out-of-sample
-   period. Calculate separately for continuation, reversion
-   and their combination.
-5. **Net profit factor >=1.00 after all trading costs**
-   on the same OOS period. Profit factor 1.00 is roughly
-   breakeven before evaluation account fees.
-6. Audit a sample of first session open, first M1 bias,
-   UK/US DST mismatch weeks, displacement wick/body tests,
-   2+2 pivot confirmation timing, BOS close, session
-   exits, 3-loss streak, undercapitalized skips, and
-   trade CSV vs Strategy Analyzer P&L.
-7. Forward-test in Sim101 on a Windows NinjaTrader 8
-   installation before considering unattended VPS or
-   paid prop account use. Test disconnects, rejected
-   stops, manual positions and connection recovery.
-
-**No backtest evidence has been produced by this repository change.**
-
-
-## Frequency-diagnostic build (two trades/year investigation)
-
-The approved entry and exit filters are **unchanged**. The strategy
-now offers `EnableFrequencyDiagnostics` (default ON). At each
-enabled session end it prints **one** `[F5_DIAG]` line in
-NinjaScript Output 1, e.g.:
-
-`session=NYAM_... anchorValid=True observedBars=... gateReadyBars=...
-gateBlockedBars=... contBars=... contDeparture=... contConfirm=...
-revBars=... revArmed=... revConfirm=... revRoomSkipped=...
-riskSkipped=... submissions=... STATE orderFault=... csvFault=...
-entryPending=... exitPending=... accountingPending=...`
-
-Interpretation:
-- `anchorValid=False`: first M1 session bar was missing.
-  Verify the exact session window, NinjaTrader timezone and
-  CME ETH historical data.
-- `contDeparture` much larger than `contConfirm`: strict
-  same-candle BOTH displacement + BOS is eliminating setups.
-- `revArmed` much larger than `revConfirm`: same problem
-  for countertrend reversion entries.
-- `revConfirm` positive, `revRoomSkipped` positive:
-  target must fit between the M1 close and fair price.
-  With 25-point stop and 1.5R, this needs at least **37.5
-  points** of remaining distance.
-- `riskSkipped` positive: `FixedRiskDollars` cannot cover
-  one MNQ contract at the configured stop and cost reserve.
-- `gateBlockedBars` high with `orderFault=True`,
-  `csvFault=True`, `entryPending=True`, or
-  `accountingPending=True`: order/accounting gates are
-  suppressing subsequent entries. Check earlier Output
-  lines with `ORDER ERROR`, `FATAL CSV`, `CSV unmatched`
-  or `CANCELLED ENTRY` before changing signal logic.
-
-Suggested A/B verification after an unchanged baseline:
-1. Keep session, instrument, fixed risk and cost settings identical.
-   Record count and a sample of diagnostic lines.
-2. Change only ContinuationConfirmation and
-   ReversionConfirmation from BOTH to **Either**. Run the
-   SAME date period and compare entries, gross/net PF.
-3. As a separate test, set RequireTargetRoomToFair=false
-   and compare. Do not combine all parameter changes at once.
-4. Only then consider enabling Asia or London; those are
-   **disabled by default**, and require full historical
-   electronic trading hours data.
-5. Neither increasing frequency nor loosening filters
-   proves a positive after-cost profit factor or prop ROI.
-
-The new diagnostics only count bars evaluated while entry
-gates are active. They do **not** count every candidate in
-a time window when the strategy is already holding a trade.
-Output lines are performance diagnostics, not a substitute
-for inspecting order and fill records.
+Default thresholds were deliberately relaxed to improve
+testable signal opportunity; this does NOT establish
+profitability, frequency or positive prop-evaluation ROI.
