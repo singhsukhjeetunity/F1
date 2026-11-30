@@ -1,221 +1,106 @@
-# F8 — EMA Pullback & Fade (MNQ M1 + M3)
+# F8 — EMA Pullback & Fade (REBUILT)
 
 Source: `NinjaTrader/Strategies/F8EMAPullbackFade.cs`
 
-**Status: research implementation only. No NinjaTrader 8 compilation,
-Strategy Analyzer backtest, market replay, Sim101 validation, or
-live-account approval has been performed.** No actual strategy
-profitability, trade frequency or prop-firm rule compliance is claimed.
+**Research only. Not NT8-compiled, not backtested, not validated on Sim101, and no verified profit factor or daily trade count.** The user observed only two trades with the earlier F8 implementation; that observation has not been independently reproduced, and this rebuild does **not guarantee** ≥3 trades per day or PF ≥1.00 after costs.
 
-F1–F7 source files are preserved without modification.
+The original entry signals, primary instrument, and ATR stops/targets are preserved. The default risk budget, holding-time exit and RTH gap treatment have changed **explicitly** to address plausible causes of low executed-trade frequency.
 
-## Setup
+## Quick setup
 
-1. Set **NinjaTrader 8 → Tools → Options → General → Time zone →
-   Eastern Time (New York)**. This strategy uses end-stamped ET
-   `Time[0]` clock values, not UTC conversion.
-2. Copy `F8EMAPullbackFade.cs` into
-   `Documents/NinjaTrader 8/bin/Custom/Strategies/`.
-3. Compile in NinjaScript Editor (F5). Verify **zero errors**.
-4. Strategy Analyzer: **MNQ 1-minute PRIMARY series**. The strategy
-   automatically adds an MNQ **3-minute SECONDARY series**.
-   Prefer `CME US Index Futures RTH` or the provider's equivalent
-   RTH 09:30–16:00 ET template. Load at least several full days.
-   RTH-only indicator updates are ALSO enforced by source even if
-   overnight market data is loaded.
-5. Run first a one-week structural smoke test, then a commission-
-   and slippage-inclusive full backtest, then untouched out-of-sample
-   testing. Export trades from native Strategy Analyzer.
-6. In Sim101 test live order submission, long/short stop/target
-   protection, session-end exits, a reconnect, and rejection handling
-   before any evaluation, funded account or unattended VPS use.
+1. NinjaTrader 8 application timezone: **Eastern / America-New_York**. The source interprets bar-close timestamps as ET, does not convert them internally.
+2. Replace only `F8EMAPullbackFade.cs` under `Documents/NinjaTrader 8/bin/Custom/Strategies/`; do not leave an earlier duplicate F8 class anywhere in Custom. F1–F7 files remain unchanged.
+3. Compile with **NinjaScript Editor → F5**. Resolve compilation errors before enabling.
+4. Strategy Analyzer: **MNQ primary M1**; the script automatically adds **same-instrument M3**. Prefer CME US Index Futures **RTH template**. The strategy also filters its own indicator updates to 09:30–16:00 ET even if ETH bars exist.
+5. Test a week first, then a year or longer, then untouched holdout with **realistic commissions and nonzero slippage**. Use Strategy Analyzer's Trades CSV and Output window.
 
-## Indicators and RTH-only definition
+If upgrading an existing F8 Strategy Analyzer or chart template, **verify every input**; NinjaTrader may retain old saved settings instead of adopting new default values.
 
-Every strategy instance has two **independent** indicator states:
+## Mechanically unchanged entry rules
 
-| Model | Bar series | EMA fast | EMA slow | Wilder ATR |
-| --- | --- | --- | --- | --- |
-| EMA Pullback | MNQ 1 minute, `BarsInProgress=0` | 20 | 100 | 14 |
-| EMA Fade | MNQ 3 minute, `BarsInProgress=1` | 8 | 21 | 14 |
+All rules use **completed candle closing prices**, never an unfinished candle or a future value. A market entry is submitted once a valid completed candle is available, with NinjaTrader's next-available-primary-bar fill semantics.
 
-- **No ETH bar** updates either model's EMA or ATR.
-- `09:31` closes the first 09:30–09:31 RTH M1 candle;
-  `09:33` closes the first 09:30–09:33 RTH M3 candle.
-- Every EMA starts at its **first eligible RTH close**, then
-  `EMA_now = EMA_prev + 2/(period+1) × (close - EMA_prev)`.
-  The model waits for at least its slow EMA period of RTH bars,
-  its fast period, and ATR period before enabling signals.
-- True range = maximum of `high-low`, `abs(high-lastEligibleRTHClose)`,
-  and `abs(low-lastEligibleRTHClose)`. First eligible RTH bar in the
-  loaded series uses `high-low`.
-- Wilder ATR: seed using the average of its first **14 eligible RTH
-  true ranges** (editable), then update
-  `ATR_now = (ATR_prev × (period−1) + TR_now)/period`.
-- **Default: carry indicator state across RTH sessions** but do not
-  insert any overnight candles. The first RTH bar may incorporate
-  the **overnight gap** relative to the preceding RTH close, as with
-  a normal RTH-only bar series.
-- An optional `ResetRTHIndicatorsEachDay=true` reinitializes EMAs
-  and ATR from that session's first eligible bar. This changes
-  warmup/trade frequency substantially (M3 EMA21 must warm up again).
-- No chart indicator objects, external symbols, footprint, custom
-  data, tick replay, or look-ahead functions are required.
-
-## Model 1 — EMA Pullback (M1)
-
-Evaluate **on the close of each completed M1 RTH bar**, once
-EMAs and ATR are warmed:
-
-**LONG** if both:
-1. `EMA20_now > EMA100_now`
-2. `priorM1Close <= priorEMA20` AND
-   `currentM1Close > currentEMA20`
-
-**SHORT** if both:
-1. `EMA20_now < EMA100_now`
-2. `priorM1Close >= priorEMA20` AND
-   `currentM1Close < currentEMA20`
-
-On signal, submit a **M1 market entry**. With `Calculate.OnBarClose`
-and standard historical processing, its fill is usually modeled
-at the **next M1 bar open**.
-
-- Stop-loss = **4.0 × signal-bar Wilder ATR(14)**.
-- Take-profit = **6.0 × signal-bar Wilder ATR(14)**.
-- Both distances are tick-rounded at submission and applied relative
-  to the **actual filled entry price** using managed NT stop/target
-  brackets. They do not trail after the entry.
-
-All inputs and model enablement are independent from Model 2.
-
-## Model 2 — EMA Fade (M3)
-
-Evaluate **on the close of each completed M3 RTH bar**, once
-EMAs and ATR are warmed:
-
-**LONG** if both:
-1. `EMA8_now > EMA21_now`
-2. `priorM3Close >= priorEMA8` AND
-   `currentM3Close < currentEMA8`
-
-**SHORT** if both:
-1. `EMA8_now < EMA21_now`
-2. `priorM3Close <= priorEMA8` AND
-   `currentM3Close > currentEMA8`
-
-On signal, submit a **market entry routed through M1
-(`EnterLong/EnterShort(0,...)`)** so that the next available M1
-bar can fill the trade after the completed M3 signal. This is
-intentional. NinjaTrader's multi-series guide recommends routing
-managed Set()-bracket orders through the first Bars context of the
-same instrument. The M3 bar is NEVER traded while still forming.
-
-- Stop-loss = **2.5 × M3 signal-bar Wilder ATR(14)**.
-- Take-profit = **3.75 × M3 signal-bar Wilder ATR(14)**.
-- Both distances are tick-rounded and fill-relative. No trailing.
-
-These are **fade entries in an EMA-confirmed trend**. They are not
-EMA8/EMA21 crossovers or a reversal of the entire M3 trend.
-
-## Shared account-wide order arbitration
-
-Each model calculates its signal independently, including while the
-other model is holding a trade. However, **only one total MNQ position
-may be active across both models**, NOT one position per model
-simultaneously.
-
-- An entry is allowed only if `Position.Flat`, no entry pending,
-  no exit pending, and the order-fault latch is clear.
-- The successful order submission immediately sets a shared pending
-  flag; market fills clear it. This avoids dual entries awaiting fills.
-- When M1 and M3 signals share the same close timestamp, NinjaTrader's
-  historical primary-first processing lets the **M1 Pullback signal
-  take priority** if it qualifies; the M3 Fade is ignored if an entry
-  has already been submitted.
-- No pyramiding, overlapping positions, reverse-on-signal, or copier/
-  rotation logic. Both models use distinct entry signal names in NT8
-  executions: `F8PBLong`, `F8PBShort`, `F8FDLong`, `F8FDShort`.
-- Entry rejections or unexpected cancellations latch an order fault
-  and halt new submissions. Native
-  `RealtimeErrorHandling.StopCancelClose` and
-  `ConnectionLossHandling.StopStrategy` are enabled.
-
-## Risk sizing and timing defaults
-
-| Parameter | Pullback | Fade |
-| --- | ---: | ---: |
-| Enabled | Yes | Yes |
+| Feature | Model 1 — EMA Pullback | Model 2 — EMA Fade |
+| --- | --- | --- |
+| Source data | MNQ 1-minute | MNQ 3-minute |
 | Fast EMA | 20 | 8 |
 | Slow EMA | 100 | 21 |
-| ATR period | 14 | 14 |
-| Stop (ATR multiple) | 4.0 | 2.5 |
-| Target (ATR multiple) | 6.0 | 3.75 |
-| Nominal target/stop ratio | 1.5 | 1.5 |
-| Planned risk | $100 | $100 |
-| Latest eligible SIGNAL close ET | 15:56 | 15:51 |
+| ATR | Wilder(14) | Wilder(14) |
+| Long | Fast > Slow AND prior close ≤ prior fast EMA AND new close > new fast EMA | Fast > Slow AND prior close ≥ prior fast EMA AND new close < new fast EMA |
+| Short | Fast < Slow AND prior close ≥ prior fast EMA AND new close < new fast EMA | Fast < Slow AND prior close ≤ prior fast EMA AND new close > new fast EMA |
+| Stop-loss | 4.0 × signal-bar ATR | 2.5 × signal-bar ATR |
+| Take-profit | 6.0 × signal-bar ATR | 3.75 × signal-bar ATR |
+| Enabled | Yes | Yes |
 
-Common default settings:
+The M3 model observes real, completed M3 bars. Its market entry is **explicitly routed to the M1 first Bars object** with `EnterLong(0,...)` / `EnterShort(0,...)`. All ATR brackets are set as **fill-relative tick distances**, using `SetStopLoss` and `SetProfitTarget` before submission. The tick distances are frozen for that entry.
 
-| Setting | Default |
-| --- | --- |
-| Instrument | MNQ |
-| Primary / added series | M1 / M3 |
-| RTH filter (bar close ET) | after 09:30 through 16:00 |
-| Flatten request at M1 bar close | 15:58 ET |
-| Built-in session close handler | Enabled, 60s before session end |
-| Maximum contracts | 10 |
-| Position sizing | Fixed dollar, round down to full contract |
-| Dollar cost reserve per contract | $1.24 |
-| Max entries per ET day | 0 (unlimited) |
-| Minimum ATR filter | 0 (disabled apart from >0 sanity floor) |
-| Bars-after-exit cooldown | 0 |
-| RTH indicator reset each day | Off (carry history) |
+This is **not** a reversal-on-opposite-signal system. There is at most one submitted/open position across both models in one strategy instance. A valid signal while occupied is **counted as a blocked raw signal**, not queued for a stale later fill.
 
-Formula for model-specific quantity:
+## What changed, and why
 
-`floor(ModelRiskDollars / (stopTicks × 0.25 × $2 + reserve))`,
+| Input | Before | Rebuilt default | Why |
+| --- | --- | --- | --- |
+| Pullback planned risk | $100 | **$200** | One-contract affordability for 4×ATR stops |
+| Fade planned risk | $100 | **$200** | One-contract affordability for 2.5×ATR stops |
+| Max hold per model | No time exit | **30 minutes** | Frees shared position when wide brackets hold too long |
+| Overnight-gap impact on ATR | Included | **Excluded** | RTH-only volatility uses first RTH candle's own high–low, not prior day's closing gap |
+| Per-model daily diagnostics | Minimal | **Enabled** | Separates actual signals from risk, position, and time skips |
 
-subject to `MaxContracts`. One MNQ index point = $2/contract;
-tick size = 0.25 and tick value = $0.50.
+**The $200 default doubles planned per-trade risk versus prior F8.** It does *not* override fixed-dollar risk or force one MNQ contract when unaffordable. For original risk, set each `*RiskDollars = 100`. For original stop/target-only exits, set each `*MaxHoldMinutes = 0`. For original overnight-gap treatment, set `ExcludeOvernightGapFromATR = false`. Set **all three** to recover the earlier parameters without using the earlier code.
 
-Signals which cannot afford a single contract are **skipped**;
-contracts are never rounded up. The reserve does not actually
-charge commission. **Configure commissions in Strategy Analyzer**.
-Fill gaps, stop slippage and commissions can create actual realized
-losses larger than the planned budget.
+The extra **30-minute maximum hold** is a materially different exit model and can change profit factor and win rate. It does not guarantee that extra signals will occur. A max-hold market exit is requested after 30 completed primary one-minute bars following entry and ordinarily fills on the next primary bar; not precisely at a real-time second.
 
-### Session-close operational note
+## RTH-only EMA / ATR calculations
 
-The strategy requests liquidation at the **15:58 ET completed M1
-bar** (usually fills on the next M1 bar), and native
-`IsExitOnSessionCloseStrategy=true` is a separate fallback.
-A standard OHLCV backtest or OnBarClose execution **cannot guarantee
-a fill at a particular second**. The 15:56/15:51 last-signal
-cutoffs leave an entry/exit buffer before the 16:00 RTH close.
+- **Both models have independent** EMA and ATR states. No ETH close, high or low is fed into either model.
+- EMA starts from the first eligible RTH close in loaded history, then updates with `2/(period+1)`. It waits at least the full configured slow EMA period before signaling.
+- ATR seeds at the arithmetic mean of the first `ATRPeriod` eligible RTH true ranges, then uses Wilder: `ATR_new=(ATR_old*(N-1)+TR)/N`.
+- In each model, true range usually uses the prior **eligible RTH close**. At the first RTH bar of a new ET date, the default `ExcludeOvernightGapFromATR=true` takes `high-low` only.
+- Carry RTH state from one RTH session to the next by default. `ResetRTHIndicatorsEachDay=true` is available, but independently resets indicators each date and will delay new signals until that day's warmup completes.
+- Earliest eligible M1 bar closes at 09:31 ET and first M3 bar closes at 09:33 ET. Indicator warmup may postpone actual signals substantially on a short loaded history.
+- The strategy doesn't create synthetic higher-timeframe values or access `Close[-1]` / future data.
 
-For early-close holidays, use an appropriate RTH Trading Hours
-template; native session-close handling will follow that template.
-The fixed 15:58 fallback is for normal full RTH sessions and cannot
-identify early-close calendars by itself.
+## Shared safety and session handling
 
-## Verification / acceptance
+- **RTH:** 09:30–16:00 ET only; other bars are ignored for signals and RTH indicator calculations.
+- Default latest signal close: M1 15:56 ET; M3 15:51 ET.
+- At 15:58 ET on the primary M1 series, request exit for the open position. `IsExitOnSessionCloseStrategy=true` is also enabled with 60-second lead. RTH templates with early-close calendars should be used; no guarantee of an exit at an exact second from OHLCV OnBarClose alone.
+- Fixed-dollar sizing: `floor(RiskDollars / (stopTicks * TickSize * MNQPointValue + PerContractCostReserve))`, capped by `MaxContracts=10`. Actual fill gap/slippage may exceed planned stop risk.
+- Optional daily submission cap defaults to 0 (unlimited). No fabricated minimum quantity. No independent daily-loss or account drawdown guard.
+- An order rejection or unexpected entry cancellation latches a fault and stops new submissions until inspection/restart.
+- Stops and targets are managed NinjaTrader bracket orders associated with entry-specific names. All four signals are distinct. Multiple F8 instances on the **same account** are **not** coordinated by this strategy; the one-position lock applies within this instance only.
 
-At minimum inspect:
-- M1 vs M3 bar-time alignment around 09:30, 15:58 and 16:00 ET;
-  same-timestamp signal priority; holiday/half-day sessions.
-- Exact RTH EMA / ATR values versus an independently reconstructed
-  reference (including first loaded bar and overnight-gap rule).
-- Cross rules where prior close == prior EMA, and no signals until
-  slow EMA and ATR warmup.
-- All 4 combinations of enabling/disabling two models.
-- No overlapping positions, pending entries or duplicate orders.
-- Fill-relative stop/target with nonzero slippage, rejected orders,
-  reconnection, restart and partial fills.
-- Trade count, win/loss, gross and net profit factor, max intraday
-  drawdown, and after-cost performance **separately per model
-  and in combination**.
-- Cross-check max permitted MNQ contracts on the selected prop firm.
+## New diagnostics — the key to diagnosing two trades
 
-This implementation has not been compiled or profit-tested. Neither
-model has an established expectancy, passing rate or payout ROI.
+With `PrintDailySummary=true`, the NinjaScript Output window prints a line per ET trading day, for example:
+
+`[F8_DAY] 2026-11-30 ... PB raw=12 ordered=4 filled=4 risk=3 occupied=5 ... | FD raw=8 ordered=2 filled=2 risk=1 occupied=5 ...`
+
+These example counts are illustrative, **not backtest results**.
+
+- `raw`: completed-bar EMA-cross signals satisfying model trend and indicator readiness, regardless of whether already holding a position.
+- `ordered`: entry market submissions.
+- `filled`: entry orders with at least one execution; partial fills of one order count once.
+- `risk`: valid raw signals skipped because the full stop risk of **one MNQ contract** exceeded the model's dollar budget.
+- `occupied`: valid raw signals blocked by another open position, pending entry, or pending flatten.
+- `time`: signal after the last-entry cutoff or during the flatten window.
+- `cooldown`: daily-cap or after-exit cooldown.
+- `fault`: order-rejection/cancellation latch blocks.
+- `maxHoldExit`: requests to close after model-specific maximum holding time.
+- `lastOneContractRisk`: modeled stop + reserve per contract of most recent entry candidate (only where the risk calculation was reached).
+
+For more granular logs enable `PrintEachSignal`; `PrintRiskSkips` is ON by default. Counters diagnose why an entry was prevented; the **actual** complete-trade count and P&L must still be taken from NinjaTrader Analyzer Trades/Performance, not these order counters.
+
+## Recommended comparison to determine whether rebuild helps
+
+Run **three tests on the same MNQ M1 history and transaction costs**:
+
+A. **Earlier-equivalent parameters**: $100 risk, `MaxHoldMinutes=0`, `ExcludeOvernightGapFromATR=false`.
+
+B. **Rebuilt defaults**: $200 risk, `MaxHoldMinutes=30`, `ExcludeOvernightGapFromATR=true`.
+
+C. **Attribution**: use $200 and gap exclusion, but `MaxHoldMinutes=0` to isolate whether opportunity count or holding time limits fills.
+
+Then run each model separately and both together. Compare `[F8_DAY]` raw/ordered/risk/occupied by date and actual trades, PF net of costs, average hold and drawdown. The target gates remain **≥3 completed trades per eligible day (including zero-trade days)** and **PF ≥1.00 after commissions/slippage on the SAME untouched OOS holdout**. Do **not** optimize parameters on that holdout.
+
+**All gates remain unverified.** Sim101 and compile testing are mandatory before any funded evaluation/VPS use.
