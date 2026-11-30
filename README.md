@@ -194,3 +194,39 @@ are available. Prior F1–F6 source files have not been changed.
 Minimum acceptance: average ≥3 trades per eligible day and
 net PF ≥1.00 after commissions/slippage, measured on the same
 untouched holdout. Source article PF numbers are not F7 results.
+
+
+## F8 — EMA Pullback & Fade (MNQ M1 + M3)
+
+Source: `NinjaTrader/Strategies/F8EMAPullbackFade.cs`.
+Mechanical rules, options and validation:
+`docs/F8_EMA_PULLBACK_FADE.md`.
+
+Two independently enabled models in one standalone strategy:
+
+- **M1 EMA Pullback:** EMA20 > EMA100 and confirmed M1
+  close crosses **above** EMA20 → LONG; EMA20 < EMA100 and
+  close crosses **below** EMA20 → SHORT.
+  Stop = 4 × Wilder ATR(14); target = 6 × ATR.
+- **M3 EMA Fade:** EMA8 > EMA21 and confirmed M3 close crosses
+  **below** EMA8 → LONG; EMA8 < EMA21 and close crosses
+  **above** EMA8 → SHORT.
+  Stop = 2.5 × Wilder ATR(14); target = 3.75 × ATR.
+
+**Primary input must be MNQ M1**. M3 is automatically added.
+All EMA/ATR calculations update **only on completed RTH candles**
+(09:30–16:00 ET), independently of overnight data being loaded.
+All market entries are routed through the M1 series for next-bar
+fills and managed fill-relative ATR stops/targets. One shared
+entry/position lock prevents both models trading simultaneously.
+Each model uses its own editable planned-dollar risk; positions are
+whole-contract sized, capped at 10 MNQ by default, and skip if
+unaffordable.
+
+A timed M1 exit is requested at 15:58 ET, with native session-close
+handling enabled. Install using Eastern NinjaTrader application time
+and an RTH trading-hours template. All historical fills, session
+boundaries, actual losses and prop-firm constraints require testing.
+
+**F8 has NOT been compiled, backtested, or live-validated.**
+F1–F7 source files remain unchanged.
