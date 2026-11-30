@@ -234,3 +234,32 @@ completed trades/day or PF≥1.00 after costs. Recompile and
 re-add/reset the saved Strategy Analyzer template; use realistic
 commissions/slippage and Sim101 before evaluation/funded deployment.
 F1–F7 source files are unchanged.
+
+
+## F9 — Donchian Breakout (MNQ M1)
+
+Source: `NinjaTrader/Strategies/F9DonchianBreakout.cs`.
+Specification and testing: `docs/F9_DONCHIAN_BREAKOUT.md`.
+
+Independent, minimal NinjaTrader strategy. On a **completed M1 candle**:
+
+- **Long** if close > highest HIGH of previous **8** bars.
+- **Short** if close < lowest LOW of previous **8** bars.
+- Built-in **Wilder ATR(14)**: stop **2.5×ATR**, target
+  **3.75×ATR**, applied as fill-relative managed bracket orders.
+- Signals from **03:00 to 16:00 ET**, with latest entry signal
+  **15:56** and timed market flatten **15:58**; native session
+  closing exit remains enabled.
+- **Fixed dollar risk $200**, max **10 MNQ** contracts, one
+  position at a time, no extra series or custom order machinery.
+  All parameters editable in Strategy Analyzer.
+
+**Reference (user-supplied; unverified for F9):** net PF **1.121**,
+**22.15 trades/day**, realized R:R **1.45:1**, $1.50
+round-trip commission per MNQ, 1 tick slippage each side. NinjaTrader
+Strategy Analyzer must separately apply commission and slippage;
+the $2.50/contract sizing reserve is not an actual fee.
+
+**Not compiled or backtested in NinjaTrader.** F1–F8 source files
+were not modified. Verify real frequency, after-cost PF, session
+boundaries, and sim execution before any funded account use.
