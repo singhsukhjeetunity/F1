@@ -33,9 +33,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         // Previous completed RTH daily candle, reconstructed causally
         // from M5 OHLCV. No daily/security request or future bar use.
         private DateTime rthDate = DateTime.MinValue;
-        private bool rthObserved, priorRthAvailable, priorRthBearish;
+        private bool rthObserved, rthStartedAtOpen, priorRthAvailable, priorRthBearish;
         private double rthDayOpen, rthDayClose;
-        private int lastLongFillBar = -1, lastShortExitBar = -1;
+        private int lastLongExitBar = -1, lastShortExitBar = -1;
+        private string countedLongOrder = null;
 
         protected override void OnStateChange()
         {
@@ -64,6 +65,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 UpperWickToBodyMinimum = 2.0;
                 LowerWickToUpperMaximum = 0.10;
                 MinimumShortBodyTicks = 1;
+                ShortHoldingBars = 1;
                 RequirePreviousRthBearish = false;
                 UseShortEmergencyStop = false;       // source-original, historical ONLY
                 ShortEmergencyStopAtrMultiplier = 3.0;
@@ -153,11 +155,12 @@ namespace NinjaTrader.NinjaScript.Strategies
             {
                 if (rthObserved)
                 {
-                    priorRthAvailable = true;
+                    priorRthAvailable = rthStartedAtOpen;
                     priorRthBearish = rthDayClose < rthDayOpen;
                 }
                 rthDate = Time[0].Date;
                 rthObserved = false;
+                rthStartedAtOpen = false;
             }
 
             // The 09:30-09:35 bar is end-stamped 09:35.
@@ -167,6 +170,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 {
                     rthDayOpen = Open[0];
                     rthObserved = true;
+                    rthStartedAtOpen = clock == 93500;
                 }
                 rthDayClose = Close[0];
             }
@@ -311,18 +315,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             if (BarsInProgress != 0 || !IsMNQM5() || TickSize <= 0)
                 return;
-            if (CurrentBar < Math.Max(BarsRequiredToTrade, AtrPeriod + 2))
-                return;
-
             int clock = ToTime(Time[0]);
             UpdateCalendar(clock);
+            if (CurrentBar < Math.Max(BarsRequiredToTrade, AtrPeriod + 2))
+                return;
 
             if (Position.MarketPosition == MarketPosition.Short)
             {
                 // Signal on bar N close -> market fill at bar N+1 open
                 // -> market exit submitted at bar N+1 close
                 // -> normally fills at N+2 open (~5 minutes after entry).
-                if (shortSignalBar >= 0 && CurrentBar > shortSignalBar)
+                if (shortSignalBar >= 0 && CurrentBar >= shortSignalBar + ShortHoldingBars)
                 {
                     ExitShort("F7ShortOneBarExit", ShortSignal);
                     return;
@@ -369,7 +372,7 @@ namespace NinjaTrader.NinjaScript.Strategies
                 return;
             }
             if (CooldownBarsAfterExit > 0 &&
-                CurrentBar - Math.Max(lastLongFillBar, lastShortExitBar)
+                CurrentBar - Math.Max(lastLongExitBar, lastShortExitBar)
                     <= CooldownBarsAfterExit)
             {
                 CancelLongLimit("cooldown");
@@ -468,8 +471,12 @@ namespace NinjaTrader.NinjaScript.Strategies
                 execution.Order.OrderAction == OrderAction.Buy)
             {
                 shortQueued = false;
-                lastLongFillBar = CurrentBar;
-                entriesToday++;
+                // Count one entry/order, not every partial fill.
+                if (countedLongOrder != execution.Order.OrderId)
+                {
+                    countedLongOrder = execution.Order.OrderId;
+                    entriesToday++;
+                }
                 if (PrintDiagnostics)
                     Print("[F7_LONG_FILL] " + time + " qty=" + quantity
                         + " at=" + price);
@@ -485,6 +492,8 @@ namespace NinjaTrader.NinjaScript.Strategies
 
             if (marketPosition == MarketPosition.Flat)
             {
+                if (execution.Order.OrderAction == OrderAction.Sell)
+                    lastLongExitBar = CurrentBar;
                 if (execution.Order.OrderAction == OrderAction.BuyToCover)
                 {
                     lastShortExitBar = CurrentBar;
@@ -528,6 +537,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         [Range(0,100)]
         [Display(Name="Minimum short candle body ticks", GroupName="02 Shorts", Order=3)]
         public int MinimumShortBodyTicks { get; set; }
+        [NinjaScriptProperty]
+        [Range(1,20)]
+        [Display(Name="Hold short for N M5 bars", GroupName="02 Shorts", Order=4)]
+        public int ShortHoldingBars { get; set; }
         [NinjaScriptProperty]
         [Display(Name="Prior completed RTH day must be bearish", GroupName="02 Shorts", Order=4)]
         public bool RequirePreviousRthBearish { get; set; }
