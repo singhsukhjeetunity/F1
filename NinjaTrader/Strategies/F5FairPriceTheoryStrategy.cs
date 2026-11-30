@@ -149,6 +149,11 @@ namespace NinjaTrader.NinjaScript.Strategies
             else if (State == State.DataLoaded)
             {
                 atr = ATR(StopATRPeriod);
+                if (ATRTierLowThreshold > ATRTierHighThreshold)
+                {
+                    orderFault = true;
+                    Print("[F5] FATAL ATR tier boundaries out of order.");
+                }
                 try
                 {
                     eastern = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
@@ -592,7 +597,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         protected override void OnBarUpdate()
         {
             if (BarsInProgress != 0 || BarsPeriod.BarsPeriodType != BarsPeriodType.Minute
-                || BarsPeriod.Value != 1 || TickSize <= 0) return;
+                || BarsPeriod.Value != 1 || TickSize <= 0
+                || Instrument.MasterInstrument.Name != "MNQ") return;
 
             // Trade collection updates may lag exit execution callbacks.
             DrainCompletedTrades();
@@ -787,7 +793,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
         private void DrainCompletedTrades()
         {
-            if (!EnableTradeCsv || csvFault || string.IsNullOrEmpty(exportFile))
+            // Loss-streak accounting runs even when file export is disabled.
+            // If export is enabled, a missing CSV file must fail closed.
+            if (csvFault || (EnableTradeCsv && string.IsNullOrEmpty(exportFile)))
                 return;
 
             try
@@ -839,8 +847,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                         N(t.ProfitCurrency), Csv(t.Exit.Name)
                     });
 
-                    File.AppendAllText(exportFile,
-                        line + Environment.NewLine, Encoding.UTF8);
+                    if (EnableTradeCsv)
+                        File.AppendAllText(exportFile,
+                            line + Environment.NewLine, Encoding.UTF8);
 
                     lastExportedTradeIndex++;
                     meta.ExportedQuantity += t.Quantity;
