@@ -96,3 +96,28 @@ Rules: `docs/F3_LIQUIDITY_SWEEP_REVERSAL.md`.
 
 
 **F3 remains research-only and has not yet been compiled or replay-tested in NinjaTrader.** All three strategies are standalone; the former combined strategy scripts and documentation have been removed. Validate in Strategy Analyzer and Sim101 before paid-account execution.
+
+
+## F4 — QC Trend (experimental, independent)
+
+Source: `NinjaTrader/Strategies/F4QCTrendStrategy.cs`
+
+Independent **MNQ 3-minute** strategy, using only standard
+OHLCV data and built-in NinjaTrader ATR/MAX/MIN. A closed M3
+bar triggers a trend flip when it crosses the **previously established**
+Chandelier-style, one-way ATR trend trail. This approximates, but does
+**not reproduce**, the proprietary Smart Trail formula.
+
+Defaults: 10-bar high/low, Wilder ATR(10), trail multiplier 2.0,
+initial stop 1.5 × Wilder ATR(14), editable **TargetRR = 1.0R**,
+fixed risk **$100/trade**, 20-contract maximum, 10-entry daily cap,
+New York 09:30–15:30 entries and 15:55 flatten signal.
+Opposite flips exit first and optionally enter the reverse when flat.
+Optional ATR trailing stop and breakeven start **disabled**.
+
+Complete rules, deviations and backtest acceptance criteria:
+`docs/F4_QC_TREND.md`.
+
+**The >=3 trades/day and >=1.00 after-cost profit factor requirements
+are validation gates, NOT verified results.** New F4 source has not
+been NinjaTrader-compiled or tested; F1, F2, F3 are unmodified.
