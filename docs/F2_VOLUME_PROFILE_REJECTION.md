@@ -136,7 +136,7 @@ are mechanical implementation decisions.
 
 1. Remove the obsolete F2MultiWindowFvgStrategy.cs file from your local
    NinjaTrader Custom/Strategies folder if it was installed before.
-   Leave NQSessionBreakoutStrategy.cs and the existing indicator alone.
+   Leave F1opening_5min_breakout.cs and the existing indicator alone.
 2. Copy NinjaTrader/Strategies/F2VolumeProfileRejectionStrategy.cs to
    Documents/NinjaTrader 8/bin/Custom/Strategies/ and compile (F5).
 3. In Strategy Analyzer, choose F2VolumeProfileRejectionStrategy,
