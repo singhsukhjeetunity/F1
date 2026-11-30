@@ -59,16 +59,16 @@ signals or add session/account daily-loss settings.** See docs/SAFETY.md.
 
 ## F2: Multi-window 1-minute FVG breakout (experimental)
 
-\`NinjaTrader/Strategies/F2MultiWindowFvgStrategy.cs\` is a **separate**
+`NinjaTrader/Strategies/F2MultiWindowFvgStrategy.cs` is a **separate**
 strategy operating 12 independent 30-minute windows from 09:30–15:30 ET.
 Each window measures its first five minutes as a new opening range,
 then seeks a three-candle 1-minute FVG closing beyond the range.
 It enters after the breakout confirmation, risks to the confirmation
 candle's extreme with a one-tick buffer, and targets the editable
-\`TargetRR\` (default **2.0R**). Risk dollars and contract cap are editable.
+`TargetRR` (default **2.0R**). Risk dollars and contract cap are editable.
 
 Only **one trade per window**, no overlapping trades, with a daily
-entry cap (default 5). See \`docs/F2_MULTI_WINDOW_FVG.md\` for exact
+entry cap (default 5). See `docs/F2_MULTI_WINDOW_FVG.md` for exact
 assumptions and backtesting steps.
 
 This is research code **not yet NinjaTrader compiled or forward-tested**.
