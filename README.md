@@ -121,3 +121,32 @@ Complete rules, deviations and backtest acceptance criteria:
 **The >=3 trades/day and >=1.00 after-cost profit factor requirements
 are validation gates, NOT verified results.** New F4 source has not
 been NinjaTrader-compiled or tested; F1, F2, F3 are unmodified.
+
+
+## F5 — Fair Price Theory (MNQ M1, research)
+
+Independent source: `NinjaTrader/Strategies/F5FairPriceTheoryStrategy.cs`
+
+F5 anchors **fair price to the first minute's OPEN** in each enabled
+Asian, London, New York AM or New York PM window (default NY AM+PM).
+It separately trades **initial continuation away** from fair price
+during the first 10 minutes and **later reversion toward** fair
+price after a 25-point excursion. Entry confirmation combines
+closed-candle **displacement and confirmed 2-left/2-right BOS**
+(default BOTH on the same candle), with selectable looser models.
+No look-ahead and no proprietary inputs.
+
+Default stop **25 MNQ points**, target **1.5R**, risk **$100/trade**,
+12 entries/day and 4 per session. ATR-multiple and ATR-tier stop
+modes are configurable. No trailing stop or partial exit.
+Consecutive losing reversion trades are capped at 3 per session.
+Distinct entry IDs, Output signal events and optional run-isolated
+CSV trade exports include timestamps, execution P&L,
+commissions, MAE/MFE and initial risk.
+
+Rules/export/validation: `docs/F5_FAIR_PRICE_THEORY.md`.
+
+**Research only.** F5 has not been NinjaTrader-compiled or
+backtested; minimum 3 trades/day and >=1.00 after-cost profit
+factor remain unverified OUT-OF-SAMPLE acceptance gates.
+All four existing F1–F4 source files are preserved unchanged.
