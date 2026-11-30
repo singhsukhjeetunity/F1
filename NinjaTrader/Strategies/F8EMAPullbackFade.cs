@@ -1,13 +1,11 @@
-// F8EMAPullbackFade.cs — F8 REBUILD / frequency diagnostics.
-// MNQ M1 EMA20/100 pullback + MNQ M3 EMA8/21 fade.
-// SAME mechanical entry definitions; Wilder ATR + completed RTH candles.
-// One shared position/pending-order lock; both entries route to M1.
-// NEW: max hold (30min default; 0 disables), gap-free RTH ATR default,
-// per-model DAILY SIGNAL / SKIP counters, independently editable risk.
-// Research-only; NOT compiled or backtested in NT8. Use Eastern clock.
+// F8EMAPullbackFade.cs
+// CLEAN REBUILD: one MNQ 1-minute data series, with completed M3 candles
+// assembled from consecutive RTH M1 candles. No extra AddDataSeries,
+// no custom order/event state machine, no external data, no lookahead.
+// Apply to MNQ 1-minute data; set NinjaTrader time zone to EASTERN.
+// Research only: compile and verify in NinjaTrader 8 + Sim101 before live use.
+
 using System;
-using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using NinjaTrader.Cbi;
 using NinjaTrader.Data;
@@ -17,20 +15,17 @@ namespace NinjaTrader.NinjaScript.Strategies
 {
     public class F8EMAPullbackFade : Strategy
     {
-        private const string PbLong = "F8PBLong";
-        private const string PbShort = "F8PBShort";
-        private const string FdLong = "F8FDLong";
-        private const string FdShort = "F8FDShort";
-
-        private sealed class RthEma
+        // EMA seeded at first completed RTH close; Wilder ATR initialized
+        // with mean of first N RTH true ranges. ETH bars are never supplied.
+        private class Ema
         {
-            private readonly int length;
+            private readonly int period;
             private readonly double alpha;
             private int seen;
             public double Value { get; private set; }
-            public bool Ready { get { return seen >= length; } }
-            public RthEma(int n) { length = n; alpha = 2.0 / (n + 1.0); Reset(); }
-            public void Reset() { seen = 0; Value = double.NaN; }
+            public bool Ready { get { return seen >= period; } }
+
+            public Ema(int n) { period = n; alpha = 2.0 / (n + 1.0); }
             public void Add(double close)
             {
                 Value = seen == 0 ? close : Value + alpha * (close - Value);
@@ -38,135 +33,101 @@ namespace NinjaTrader.NinjaScript.Strategies
             }
         }
 
-        private sealed class RthAtr
+        private class WilderAtr
         {
-            private readonly int length;
-            private int count;
-            private double trSum;
+            private readonly int period;
+            private int seen;
+            private double seed;
             public double Value { get; private set; }
-            public bool Ready { get { return count >= length; } }
-            public RthAtr(int n) { length = n; Reset(); }
-            public void Reset() { count = 0; trSum = 0; Value = double.NaN; }
-            public void Add(double trueRange)
+            public bool Ready { get { return seen >= period; } }
+
+            public WilderAtr(int n) { period = n; }
+            public void Add(double tr)
             {
-                if (count < length)
+                if (seen < period)
                 {
-                    trSum += trueRange;
-                    count++;
-                    if (count == length) Value = trSum / length;
+                    seed += tr;
+                    seen++;
+                    if (seen == period) Value = seed / period;
                 }
-                else Value = ((length - 1.0) * Value + trueRange) / length;
+                else Value = (Value * (period - 1) + tr) / period;
             }
         }
 
-        private sealed class Model
+        private class Model
         {
-            private readonly RthEma fast;
-            private readonly RthEma slow;
-            private readonly RthAtr atr;
-            private DateTime lastRthDate = DateTime.MinValue;
-            private double priorClose;
-            private bool hasPriorClose;
+            public readonly Ema Fast;
+            public readonly Ema Slow;
+            public readonly WilderAtr Atr;
+            private bool hasPrevious;
+            private double previousClose;
+            private DateTime previousDate;
 
-            public bool Ready { get; private set; }
-            public bool UpCross { get; private set; }
-            public bool DownCross { get; private set; }
-            public double Fast { get { return fast.Value; } }
-            public double Slow { get { return slow.Value; } }
-            public double Atr { get { return atr.Value; } }
+            public bool CrossAbove { get; private set; }
+            public bool CrossBelow { get; private set; }
+            public bool Ready { get { return Fast.Ready && Slow.Ready && Atr.Ready; } }
 
-            // A model emits a signal before any shared position/risk gate.
-            public int RawSignals, Submitted, Filled, RiskSkips, BusySkips;
-            public int SessionSkips, CooldownSkips, FaultSkips, TimeExits;
-            public double LastOneContractRisk;
-
-            public Model(int fastLength, int slowLength, int atrLength)
+            public Model(int fast, int slow, int atr)
             {
-                fast = new RthEma(fastLength);
-                slow = new RthEma(slowLength);
-                atr = new RthAtr(atrLength);
+                Fast = new Ema(fast);
+                Slow = new Ema(slow);
+                Atr = new WilderAtr(atr);
             }
 
-            public void ResetCounts()
+            public void Add(DateTime date, double high, double low, double close,
+                bool includeOvernightGap)
             {
-                RawSignals = 0; Submitted = 0; Filled = 0;
-                RiskSkips = 0; BusySkips = 0; SessionSkips = 0;
-                CooldownSkips = 0; FaultSkips = 0; TimeExits = 0;
-                LastOneContractRisk = 0;
-            }
+                // First RTH candle of the day: high-low only by default.
+                // Subsequent TR uses previous completed candle close.
+                double tr = high - low;
+                if (hasPrevious && (date.Date == previousDate || includeOvernightGap))
+                    tr = Math.Max(tr, Math.Max(Math.Abs(high - previousClose),
+                                                Math.Abs(low - previousClose)));
 
-            public void Add(DateTime timestamp, double hi, double lo, double close,
-                bool resetEachSession, bool removeOvernightGap)
-            {
-                bool newDate = timestamp.Date != lastRthDate;
-                if (newDate)
-                {
-                    lastRthDate = timestamp.Date;
-                    if (resetEachSession)
-                    {
-                        fast.Reset(); slow.Reset(); atr.Reset();
-                        hasPriorClose = false;
-                    }
-                }
+                double oldFast = Fast.Value;
+                double oldClose = previousClose;
+                bool oldReady = Fast.Ready;
 
-                // RTH-only ATR with configurable treatment of the overnight
-                // gap. No overnight bars ever enter the EMA/ATR recurrence.
-                double tr = Math.Max(0.0, hi - lo);
-                if (hasPriorClose && (!newDate || !removeOvernightGap))
-                {
-                    tr = Math.Max(tr, Math.Max(Math.Abs(hi - priorClose),
-                                               Math.Abs(lo - priorClose)));
-                }
-
-                double previousFast = fast.Value;
-                double previousClose = priorClose;
-                bool previousReady = fast.Ready;
-
-                fast.Add(close);
-                slow.Add(close);
-                atr.Add(tr);
-                Ready = fast.Ready && slow.Ready && atr.Ready;
-                // Strict completed-close crosses. No prior/future bar reads.
-                UpCross = Ready && previousReady
-                    && previousClose <= previousFast && close > fast.Value;
-                DownCross = Ready && previousReady
-                    && previousClose >= previousFast && close < fast.Value;
-
-                priorClose = close;
-                hasPriorClose = true;
+                Fast.Add(close);
+                Slow.Add(close);
+                Atr.Add(tr);
+                CrossAbove = oldReady && oldClose <= oldFast && close > Fast.Value;
+                CrossBelow = oldReady && oldClose >= oldFast && close < Fast.Value;
+                previousClose = close;
+                previousDate = date.Date;
+                hasPrevious = true;
             }
         }
 
-        private Model pullback, fade;
-        private bool entryPending, exitPending, orderFault;
-        private string activeEntry = "";
-        private string pendingEntry = "";
-        private int activeModel; // 1 = pullback, 2 = fade
-        private int primaryEntryBar = -1;
-        private int lastExitPrimaryBar = -1000000;
-        private DateTime activeEntryDate = DateTime.MinValue;
-        private DateTime lastRthDate = DateTime.MinValue;
-        private bool summaryPrinted;
-        private int entriesToday;
-        private readonly HashSet<string> countedEntryOrders = new HashSet<string>();
+        private Model pullback;
+        private Model fade;
+        private DateTime currentRthDay = DateTime.MinValue;
+        private int fadeBucket = -1, fadeBarCount;
+        private double fadeHigh, fadeLow, fadeClose;
+
+        private int entriesToday, lastEntryBar = -1000000;
+        private int lastExitRequestBar = -1000000;
+        private int activeModel, activeOrderBar = -1000000;
+        private string activeSignal = "";
+        private bool printedFirstRthBar;
 
         protected override void OnStateChange()
         {
             if (State == State.SetDefaults)
             {
                 Name = "F8 EMA Pullback & Fade";
-                Description = "F8 rebuild: RTH-only M1 pullback and M3 fade, same EMA crosses, shared position, turnover controls and per-model diagnostics.";
+                Description = "Simple RTH-only EMA20/100 M1 pullback + EMA8/21 M3 fade, built entirely from one MNQ M1 feed.";
                 Calculate = Calculate.OnBarClose;
-                BarsRequiredToTrade = 0; // allow RTH-only indicator warmup from first bar
+                BarsRequiredToTrade = 0;
                 EntriesPerDirection = 1;
                 EntryHandling = EntryHandling.AllEntries;
-                IsInstantiatedOnEachOptimizationIteration = true;
                 IsExitOnSessionCloseStrategy = true;
                 ExitOnSessionCloseSeconds = 60;
                 StartBehavior = StartBehavior.WaitUntilFlat;
                 RealtimeErrorHandling = RealtimeErrorHandling.StopCancelClose;
                 ConnectionLossHandling = ConnectionLossHandling.StopStrategy;
                 NumberRestartAttempts = 0;
+                IsInstantiatedOnEachOptimizationIteration = true;
 
                 EnablePullback = true;
                 PullbackFastPeriod = 20;
@@ -174,8 +135,8 @@ namespace NinjaTrader.NinjaScript.Strategies
                 PullbackATRPeriod = 14;
                 PullbackStopATR = 4.0;
                 PullbackTargetATR = 6.0;
-                PullbackRiskDollars = 200.0; // prior F8 used $100
-                PullbackMaxHoldMinutes = 30; // new turnover exit; set 0 for original exits
+                PullbackRiskDollars = 1000.0;
+                PullbackMaxHoldMinutes = 30;
 
                 EnableFade = true;
                 FadeFastPeriod = 8;
@@ -183,351 +144,228 @@ namespace NinjaTrader.NinjaScript.Strategies
                 FadeATRPeriod = 14;
                 FadeStopATR = 2.5;
                 FadeTargetATR = 3.75;
-                FadeRiskDollars = 200.0; // prior F8 used $100
-                FadeMaxHoldMinutes = 30; // new turnover exit; set 0 for original exits
+                FadeRiskDollars = 1000.0;
+                FadeMaxHoldMinutes = 30;
 
                 RTHStart = 93000;
                 RTHEnd = 160000;
                 LastPullbackSignal = 155600;
                 LastFadeSignal = 155100;
                 FlattenAt = 155800;
-                ResetRTHIndicatorsEachDay = false;
-                ExcludeOvernightGapFromATR = true; // change from prior F8
+                IncludeOvernightGapInATR = false;
 
                 MaxContracts = 10;
                 PerContractCostReserve = 1.24;
-                MaxEntriesPerDay = 0;
-                BarsAfterExit = 0;
-                MinATRPoints = 0;
-                PrintDailySummary = true;
-                PrintEachSignal = false;
-                PrintRiskSkips = true;
-            }
-            else if (State == State.Configure)
-            {
-                AddDataSeries(BarsPeriodType.Minute, 3);
+                MaxEntriesPerDay = 0; // 0 = no additional cap
+                PrintDiagnostics = true;
             }
             else if (State == State.DataLoaded)
             {
                 pullback = new Model(PullbackFastPeriod, PullbackSlowPeriod,
                     PullbackATRPeriod);
-                fade = new Model(FadeFastPeriod, FadeSlowPeriod,
-                    FadeATRPeriod);
+                fade = new Model(FadeFastPeriod, FadeSlowPeriod, FadeATRPeriod);
+                if (PrintDiagnostics)
+                    Print("[F8_INIT] Single-series rebuild loaded. "
+                        + "Use MNQ M1, Eastern time, RTH 09:30-16:00.");
             }
         }
 
-        private bool HasExpectedSeries()
+        private bool IsRth(int time)
         {
-            return Instrument != null
-                && Instrument.MasterInstrument.Name == "MNQ"
-                && BarsArray != null && BarsArray.Length == 2
-                && BarsArray[0].BarsPeriod.BarsPeriodType == BarsPeriodType.Minute
-                && BarsArray[0].BarsPeriod.Value == 1
-                && BarsArray[1].BarsPeriod.BarsPeriodType == BarsPeriodType.Minute
-                && BarsArray[1].BarsPeriod.Value == 3
-                && TickSize > 0;
+            return time > RTHStart && time <= RTHEnd
+                && Time[0].DayOfWeek != DayOfWeek.Saturday
+                && Time[0].DayOfWeek != DayOfWeek.Sunday;
         }
 
-        private bool IsRthBar(DateTime timestamp)
+        private int MinuteOfDay(int hhmmss)
         {
-            int clock = ToTime(timestamp);
-            return timestamp.DayOfWeek != DayOfWeek.Saturday
-                && timestamp.DayOfWeek != DayOfWeek.Sunday
-                && clock > RTHStart && clock <= RTHEnd;
+            return hhmmss / 10000 * 60 + (hhmmss / 100) % 100;
         }
 
-        private void StartNewDate(DateTime timestamp)
-        {
-            if (timestamp.Date == lastRthDate) return;
-            if (lastRthDate != DateTime.MinValue && !summaryPrinted)
-                PrintSummary("missing-final-bar");
-            lastRthDate = timestamp.Date;
-            entriesToday = 0;
-            summaryPrinted = false;
-            pullback.ResetCounts();
-            fade.ResetCounts();
-        }
-
-        private void PrintSummary(string reason)
-        {
-            if (summaryPrinted || !PrintDailySummary
-                || lastRthDate == DateTime.MinValue) return;
-            Print("[F8_DAY] " + lastRthDate.ToString("yyyy-MM-dd")
-                + " reason=" + reason
-                + " PB raw=" + pullback.RawSignals + " ordered=" + pullback.Submitted
-                + " filled=" + pullback.Filled + " risk=" + pullback.RiskSkips
-                + " occupied=" + pullback.BusySkips
-                + " time=" + pullback.SessionSkips
-                + " cooldown=" + pullback.CooldownSkips
-                + " fault=" + pullback.FaultSkips
-                + " maxHoldExit=" + pullback.TimeExits
-                + " lastOneContractRisk=" + pullback.LastOneContractRisk.ToString("F2")
-                + " | FD raw=" + fade.RawSignals + " ordered=" + fade.Submitted
-                + " filled=" + fade.Filled + " risk=" + fade.RiskSkips
-                + " occupied=" + fade.BusySkips
-                + " time=" + fade.SessionSkips
-                + " cooldown=" + fade.CooldownSkips
-                + " fault=" + fade.FaultSkips
-                + " maxHoldExit=" + fade.TimeExits
-                + " lastOneContractRisk=" + fade.LastOneContractRisk.ToString("F2"));
-            summaryPrinted = true;
-        }
-
-        private static bool IsEntryName(string name)
-        {
-            return name == PbLong || name == PbShort
-                || name == FdLong || name == FdShort;
-        }
-
-        private int Ticks(double points)
+        private int ToTicks(double points)
         {
             return Math.Max(1, (int)Math.Round(points / TickSize,
                 MidpointRounding.AwayFromZero));
         }
 
-        private void Submit(Model model, bool isFade, int direction,
-            DateTime timestamp)
-        {
-            model.RawSignals++;
-            string label = isFade ? "FD" : "PB";
-            int clock = ToTime(timestamp);
-            int cutoff = isFade ? LastFadeSignal : LastPullbackSignal;
-
-            if (clock >= FlattenAt || clock > cutoff || clock <= RTHStart)
-            {
-                model.SessionSkips++;
-                return;
-            }
-            if (orderFault)
-            {
-                model.FaultSkips++;
-                return;
-            }
-            if (Position.MarketPosition != MarketPosition.Flat ||
-                entryPending || exitPending)
-            {
-                model.BusySkips++;
-                return;
-            }
-            if ((MaxEntriesPerDay > 0 && entriesToday >= MaxEntriesPerDay)
-                || (BarsAfterExit > 0
-                    && CurrentBars[0] - lastExitPrimaryBar <= BarsAfterExit))
-            {
-                model.CooldownSkips++;
-                return;
-            }
-
-            double risk = isFade ? FadeRiskDollars : PullbackRiskDollars;
-            double stopMultiple = isFade ? FadeStopATR : PullbackStopATR;
-            double targetMultiple = isFade ? FadeTargetATR : PullbackTargetATR;
-            int stopTicks = Ticks(model.Atr * stopMultiple);
-            int targetTicks = Ticks(model.Atr * targetMultiple);
-
-            double perContract = stopTicks * TickSize
-                * Instrument.MasterInstrument.PointValue
-                + PerContractCostReserve;
-            model.LastOneContractRisk = perContract;
-            if (perContract <= 0) return;
-            int quantity = (int)Math.Min(MaxContracts, Math.Floor(risk / perContract));
-            if (quantity < 1)
-            {
-                model.RiskSkips++;
-                if (PrintRiskSkips)
-                    Print("[F8_SKIP_RISK] " + timestamp.ToString("yyyy-MM-dd HH:mm")
-                        + " model=" + label + " needs=$" + perContract.ToString("F2")
-                        + " for 1 MNQ, budget=$" + risk.ToString("F2")
-                        + " ATR=" + model.Atr.ToString("F3")
-                        + " stopTicks=" + stopTicks);
-                return; // NEVER break the fixed cash risk cap to manufacture trades.
-            }
-
-            string entry = isFade
-                ? (direction > 0 ? FdLong : FdShort)
-                : (direction > 0 ? PbLong : PbShort);
-            SetStopLoss(entry, CalculationMode.Ticks, stopTicks, false);
-            SetProfitTarget(entry, CalculationMode.Ticks, targetTicks);
-            entryPending = true; // reserve before sending, even during callbacks
-            pendingEntry = entry;
-            entriesToday++;
-            model.Submitted++;
-
-            if (PrintEachSignal)
-                Print("[F8_ORDER] " + timestamp.ToString("yyyy-MM-dd HH:mm")
-                    + " model=" + label + " side=" + (direction > 0 ? "LONG" : "SHORT")
-                    + " qty=" + quantity + " ATR=" + model.Atr.ToString("F3")
-                    + " SLticks=" + stopTicks + " TPticks=" + targetTicks
-                    + " riskBudget=" + risk.ToString("F2"));
-
-            // Both signals submit to PRIMARY MNQ M1. M3 signal is emitted
-            // only after its M3 bar closes; historical M1 fill is causal.
-            if (direction > 0) EnterLong(0, quantity, entry);
-            else EnterShort(0, quantity, entry);
-        }
-
-        private void Evaluate(Model model, bool isFade, DateTime barEnd)
-        {
-            if (!(isFade ? EnableFade : EnablePullback)) return;
-            if (!model.Ready || double.IsNaN(model.Atr)
-                || model.Atr <= TickSize * 0.01
-                || model.Atr < MinATRPoints) return;
-
-            int direction = 0;
-            if (!isFade)
-            {
-                if (model.Fast > model.Slow && model.UpCross) direction = 1;
-                else if (model.Fast < model.Slow && model.DownCross) direction = -1;
-            }
-            else
-            {
-                // FADE: cross against EMA8 while trend EMA8/21 remains aligned.
-                if (model.Fast > model.Slow && model.DownCross) direction = 1;
-                else if (model.Fast < model.Slow && model.UpCross) direction = -1;
-            }
-
-            if (direction != 0) Submit(model, isFade, direction, barEnd);
-        }
-
-        private void ExitActive(string reason)
-        {
-            if (Position.MarketPosition == MarketPosition.Flat
-                || exitPending || activeEntry.Length == 0) return;
-
-            exitPending = true;
-            if (reason == "MaxHold")
-            {
-                if (activeModel == 1) pullback.TimeExits++;
-                else if (activeModel == 2) fade.TimeExits++;
-            }
-
-            if (PrintEachSignal)
-                Print("[F8_EXIT_REQUEST] " + Time[0].ToString("yyyy-MM-dd HH:mm")
-                    + " reason=" + reason + " entry=" + activeEntry
-                    + " quantity=" + Position.Quantity);
-
-            if (Position.MarketPosition == MarketPosition.Long)
-                ExitLong(0, Position.Quantity, "F8_" + reason, activeEntry);
-            else
-                ExitShort(0, Position.Quantity, "F8_" + reason, activeEntry);
-        }
-
-        private void HandlePosition(DateTime timestamp)
+        private void ExitIfNeeded(int time)
         {
             if (Position.MarketPosition == MarketPosition.Flat) return;
-            int clock = ToTime(timestamp);
-            if (clock >= FlattenAt)
-            {
-                ExitActive("SessionFlat");
-                return;
-            }
+
             int maxHold = activeModel == 1
                 ? PullbackMaxHoldMinutes : FadeMaxHoldMinutes;
-            if (maxHold > 0 && primaryEntryBar >= 0 &&
-                CurrentBars[0] - primaryEntryBar >= maxHold)
-                ExitActive("MaxHold");
+            bool timeExpired = maxHold > 0
+                && CurrentBar - activeOrderBar >= maxHold + 1;
+            bool sessionEnding = time >= FlattenAt;
+            if (!timeExpired && !sessionEnding) return;
+
+            // A market exit from a completed M1 candle normally fills on
+            // the next available M1 open; not at that same close.
+            if (CurrentBar - lastExitRequestBar <= 1) return;
+            lastExitRequestBar = CurrentBar;
+            if (Position.MarketPosition == MarketPosition.Long)
+                ExitLong("F8TimeExit", activeSignal);
+            else if (Position.MarketPosition == MarketPosition.Short)
+                ExitShort("F8TimeExit", activeSignal);
+        }
+
+        private void TryEntry(bool isFade, int direction, double signalAtr, int time)
+        {
+            if (direction == 0) return;
+            if (time >= FlattenAt
+                || time > (isFade ? LastFadeSignal : LastPullbackSignal))
+                return;
+            if (Position.MarketPosition != MarketPosition.Flat
+                || CurrentBar - lastEntryBar <= 1)
+                return;
+            if (MaxEntriesPerDay > 0 && entriesToday >= MaxEntriesPerDay)
+                return;
+
+            double stopMultiplier = isFade ? FadeStopATR : PullbackStopATR;
+            double targetMultiplier = isFade ? FadeTargetATR : PullbackTargetATR;
+            double budget = isFade ? FadeRiskDollars : PullbackRiskDollars;
+            int stopTicks = ToTicks(signalAtr * stopMultiplier);
+            int targetTicks = ToTicks(signalAtr * targetMultiplier);
+
+            double oneContractRisk = stopTicks * TickSize
+                * Instrument.MasterInstrument.PointValue
+                + PerContractCostReserve;
+            int quantity = (int)Math.Min((double)MaxContracts,
+                Math.Floor(budget / oneContractRisk));
+            if (quantity < 1)
+            {
+                if (PrintDiagnostics)
+                    Print("[F8_SKIP] " + Time[0].ToString("yyyy-MM-dd HH:mm")
+                        + " " + (isFade ? "FADE" : "PULLBACK")
+                        + " one MNQ requires $" + oneContractRisk.ToString("F2")
+                        + " vs risk budget $" + budget.ToString("F2"));
+                return;
+            }
+
+            string signal = isFade
+                ? (direction > 0 ? "F8FadeLong" : "F8FadeShort")
+                : (direction > 0 ? "F8PullbackLong" : "F8PullbackShort");
+
+            SetStopLoss(signal, CalculationMode.Ticks, stopTicks, false);
+            SetProfitTarget(signal, CalculationMode.Ticks, targetTicks);
+
+            // Everything, including completed M3 signals, sends orders on
+            // the one primary M1 series. No BarsInProgress synchronization.
+            lastEntryBar = CurrentBar;
+            activeOrderBar = CurrentBar;
+            activeModel = isFade ? 2 : 1;
+            activeSignal = signal;
+            entriesToday++;
+
+            if (PrintDiagnostics)
+                Print("[F8_ENTRY] " + Time[0].ToString("yyyy-MM-dd HH:mm")
+                    + " " + (isFade ? "FADE" : "PULLBACK")
+                    + " " + (direction > 0 ? "LONG" : "SHORT")
+                    + " qty=" + quantity + " ATR=" + signalAtr.ToString("F2")
+                    + " stopTicks=" + stopTicks + " targetTicks=" + targetTicks);
+
+            if (direction > 0)
+                EnterLong(quantity, signal);
+            else
+                EnterShort(quantity, signal);
+        }
+
+        private void CheckPullback(int time)
+        {
+            if (!EnablePullback || !pullback.Ready || pullback.Atr.Value <= 0)
+                return;
+            int direction = 0;
+            if (pullback.Fast.Value > pullback.Slow.Value && pullback.CrossAbove)
+                direction = 1;
+            else if (pullback.Fast.Value < pullback.Slow.Value && pullback.CrossBelow)
+                direction = -1;
+            TryEntry(false, direction, pullback.Atr.Value, time);
+        }
+
+        private void CheckFade(int time)
+        {
+            if (!EnableFade || !fade.Ready || fade.Atr.Value <= 0)
+                return;
+            int direction = 0;
+            if (fade.Fast.Value > fade.Slow.Value && fade.CrossBelow)
+                direction = 1;
+            else if (fade.Fast.Value < fade.Slow.Value && fade.CrossAbove)
+                direction = -1;
+            TryEntry(true, direction, fade.Atr.Value, time);
         }
 
         protected override void OnBarUpdate()
         {
-            if (BarsInProgress != 0 && BarsInProgress != 1) return;
-            if (!HasExpectedSeries()) return;
-            if (CurrentBars[BarsInProgress] < 0) return;
+            if (BarsInProgress != 0
+                || BarsPeriod.BarsPeriodType != BarsPeriodType.Minute
+                || BarsPeriod.Value != 1
+                || Instrument.MasterInstrument.Name != "MNQ"
+                || TickSize <= 0)
+                return;
 
-            DateTime stamp = Times[BarsInProgress][0];
-            if (!IsRthBar(stamp)) return;
+            int time = ToTime(Time[0]);
+            if (!IsRth(time)) return;  // NO ETH indicator input or entry
 
-            double high = Highs[BarsInProgress][0];
-            double low = Lows[BarsInProgress][0];
-            double close = Closes[BarsInProgress][0];
-
-            if (BarsInProgress == 0)
+            if (Time[0].Date != currentRthDay)
             {
-                StartNewDate(stamp);
-                pullback.Add(stamp, high, low, close,
-                    ResetRTHIndicatorsEachDay, ExcludeOvernightGapFromATR);
-                HandlePosition(stamp);
-                Evaluate(pullback, false, stamp);
-                if (ToTime(stamp) >= RTHEnd)
-                    PrintSummary("session-end");
+                currentRthDay = Time[0].Date;
+                fadeBucket = -1;
+                fadeBarCount = 0;
+                entriesToday = 0;
             }
-            else
+
+            if (!printedFirstRthBar)
             {
-                // M3 calculations are self-contained and updated only by
-                // completed M3 RTH candles, not synthetic 1-minute samples.
-                fade.Add(stamp, high, low, close,
-                    ResetRTHIndicatorsEachDay, ExcludeOvernightGapFromATR);
-                Evaluate(fade, true, stamp);
+                printedFirstRthBar = true;
+                if (PrintDiagnostics)
+                    Print("[F8_RTH] First eligible completed M1 bar "
+                        + Time[0].ToString("yyyy-MM-dd HH:mm"));
             }
-        }
 
-        protected override void OnExecutionUpdate(Execution execution,
-            string executionId, double price, int quantity,
-            MarketPosition marketPosition, string orderId, DateTime time)
-        {
-            if (execution == null || execution.Order == null) return;
-            string name = execution.Order.Name;
+            // Completed M1 signal model.
+            pullback.Add(Time[0], High[0], Low[0], Close[0],
+                IncludeOvernightGapInATR);
 
-            if (IsEntryName(name) &&
-                (execution.Order.OrderAction == OrderAction.Buy ||
-                 execution.Order.OrderAction == OrderAction.SellShort))
+            // Completed M3 signal model, assembled causally from 3 real
+            // consecutive M1 candles in the same ET RTH session.
+            int elapsed = MinuteOfDay(time) - MinuteOfDay(RTHStart);
+            if (elapsed > 0)
             {
-                activeEntry = name;
-                activeModel = name == PbLong || name == PbShort ? 1 : 2;
-                activeEntryDate = time.Date;
-                primaryEntryBar = CurrentBars[0];
-                entryPending = false;
-                pendingEntry = "";
-                if (countedEntryOrders.Add(orderId ?? name + time.ToString("O")))
+                int bucket = (elapsed - 1) / 3;
+                if (bucket != fadeBucket)
                 {
-                    if (activeModel == 1) pullback.Filled++;
-                    else fade.Filled++;
+                    fadeBucket = bucket;
+                    fadeBarCount = 1;
+                    fadeHigh = High[0];
+                    fadeLow = Low[0];
                 }
-                if (PrintEachSignal)
-                    Print("[F8_FILL] " + time.ToString("yyyy-MM-dd HH:mm:ss")
-                        + " entry=" + name + " qty=" + quantity
-                        + " at=" + price);
-            }
-            else if (marketPosition == MarketPosition.Flat && !IsEntryName(name))
-            {
-                lastExitPrimaryBar = CurrentBars[0];
-                activeEntry = "";
-                activeModel = 0;
-                primaryEntryBar = -1;
-                exitPending = false;
-                entryPending = false;
-                pendingEntry = "";
-                if (PrintEachSignal)
-                    Print("[F8_FLAT] " + time.ToString("yyyy-MM-dd HH:mm:ss")
-                        + " exit=" + name + " at=" + price);
-            }
-        }
+                else
+                {
+                    fadeBarCount++;
+                    fadeHigh = Math.Max(fadeHigh, High[0]);
+                    fadeLow = Math.Min(fadeLow, Low[0]);
+                }
+                fadeClose = Close[0];
 
-        protected override void OnOrderUpdate(Order order, double limitPrice,
-            double stopPrice, int quantity, int filled, double averageFillPrice,
-            OrderState orderState, DateTime time, ErrorCode error, string comment)
-        {
-            if (order == null) return;
-            if (orderState == OrderState.Rejected || error != ErrorCode.NoError)
-            {
-                orderFault = true;
-                entryPending = false;
-                exitPending = false;
-                Print("[F8_ORDER_FAULT] " + time.ToString("yyyy-MM-dd HH:mm:ss")
-                    + " name=" + order.Name + " state=" + orderState
-                    + " code=" + error + " " + comment
-                    + " — no new orders until inspect and restart");
+                if (elapsed % 3 == 0 && fadeBarCount == 3)
+                {
+                    fade.Add(Time[0], fadeHigh, fadeLow, fadeClose,
+                        IncludeOvernightGapInATR);
+                }
             }
-            else if (orderState == OrderState.Cancelled && filled == 0
-                && IsEntryName(order.Name))
-            {
-                orderFault = true;
-                entryPending = false;
-                Print("[F8_ORDER_FAULT] Entry cancelled " + order.Name
-                    + ". Inspect before restarting.");
-            }
+
+            ExitIfNeeded(time);
+            if (time >= FlattenAt || Position.MarketPosition != MarketPosition.Flat)
+                return;
+
+            // M1 has priority when both models qualify on the same close.
+            CheckPullback(time);
+            if (elapsed > 0 && elapsed % 3 == 0 && fadeBarCount == 3)
+                CheckFade(time);
         }
 
         [NinjaScriptProperty]
-        [Display(Name="Enable EMA Pullback (M1)", GroupName="01 Pullback", Order=1)]
+        [Display(Name="Enable EMA Pullback M1", GroupName="01 Pullback", Order=1)]
         public bool EnablePullback { get; set; }
         [NinjaScriptProperty]
         [Range(2,500)]
@@ -539,15 +377,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int PullbackSlowPeriod { get; set; }
         [NinjaScriptProperty]
         [Range(2,200)]
-        [Display(Name="Wilder ATR period", GroupName="01 Pullback", Order=4)]
+        [Display(Name="ATR period", GroupName="01 Pullback", Order=4)]
         public int PullbackATRPeriod { get; set; }
         [NinjaScriptProperty]
-        [Range(0.1,30.0)]
-        [Display(Name="Stop x ATR", GroupName="01 Pullback", Order=5)]
+        [Range(0.1,30)]
+        [Display(Name="Stop × ATR", GroupName="01 Pullback", Order=5)]
         public double PullbackStopATR { get; set; }
         [NinjaScriptProperty]
-        [Range(0.1,30.0)]
-        [Display(Name="Target x ATR", GroupName="01 Pullback", Order=6)]
+        [Range(0.1,30)]
+        [Display(Name="Target × ATR", GroupName="01 Pullback", Order=6)]
         public double PullbackTargetATR { get; set; }
         [NinjaScriptProperty]
         [Range(1,1000000)]
@@ -555,11 +393,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double PullbackRiskDollars { get; set; }
         [NinjaScriptProperty]
         [Range(0,390)]
-        [Display(Name="Max hold minutes (0=no time exit)", GroupName="01 Pullback", Order=8)]
+        [Display(Name="Max hold minutes (0=off)", GroupName="01 Pullback", Order=8)]
         public int PullbackMaxHoldMinutes { get; set; }
 
         [NinjaScriptProperty]
-        [Display(Name="Enable EMA Fade (M3)", GroupName="02 Fade", Order=1)]
+        [Display(Name="Enable EMA Fade M3", GroupName="02 Fade", Order=1)]
         public bool EnableFade { get; set; }
         [NinjaScriptProperty]
         [Range(2,500)]
@@ -571,15 +409,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int FadeSlowPeriod { get; set; }
         [NinjaScriptProperty]
         [Range(2,200)]
-        [Display(Name="Wilder ATR period", GroupName="02 Fade", Order=4)]
+        [Display(Name="ATR period", GroupName="02 Fade", Order=4)]
         public int FadeATRPeriod { get; set; }
         [NinjaScriptProperty]
-        [Range(0.1,30.0)]
-        [Display(Name="Stop x ATR", GroupName="02 Fade", Order=5)]
+        [Range(0.1,30)]
+        [Display(Name="Stop × ATR", GroupName="02 Fade", Order=5)]
         public double FadeStopATR { get; set; }
         [NinjaScriptProperty]
-        [Range(0.1,30.0)]
-        [Display(Name="Target x ATR", GroupName="02 Fade", Order=6)]
+        [Range(0.1,30)]
+        [Display(Name="Target × ATR", GroupName="02 Fade", Order=6)]
         public double FadeTargetATR { get; set; }
         [NinjaScriptProperty]
         [Range(1,1000000)]
@@ -587,35 +425,32 @@ namespace NinjaTrader.NinjaScript.Strategies
         public double FadeRiskDollars { get; set; }
         [NinjaScriptProperty]
         [Range(0,390)]
-        [Display(Name="Max hold minutes (0=no time exit)", GroupName="02 Fade", Order=8)]
+        [Display(Name="Max hold minutes (0=off)", GroupName="02 Fade", Order=8)]
         public int FadeMaxHoldMinutes { get; set; }
 
         [NinjaScriptProperty]
         [Range(0,235959)]
-        [Display(Name="RTH starts ET HHmmss", GroupName="03 Session", Order=1)]
+        [Display(Name="RTH start ET HHmmss", GroupName="03 Session", Order=1)]
         public int RTHStart { get; set; }
         [NinjaScriptProperty]
         [Range(0,235959)]
-        [Display(Name="RTH ends ET HHmmss", GroupName="03 Session", Order=2)]
+        [Display(Name="RTH end ET HHmmss", GroupName="03 Session", Order=2)]
         public int RTHEnd { get; set; }
         [NinjaScriptProperty]
         [Range(0,235959)]
-        [Display(Name="Last M1 signal close ET", GroupName="03 Session", Order=3)]
+        [Display(Name="Last M1 entry signal ET", GroupName="03 Session", Order=3)]
         public int LastPullbackSignal { get; set; }
         [NinjaScriptProperty]
         [Range(0,235959)]
-        [Display(Name="Last M3 signal close ET", GroupName="03 Session", Order=4)]
+        [Display(Name="Last M3 entry signal ET", GroupName="03 Session", Order=4)]
         public int LastFadeSignal { get; set; }
         [NinjaScriptProperty]
         [Range(0,235959)]
-        [Display(Name="Flatten at M1 close ET", GroupName="03 Session", Order=5)]
+        [Display(Name="Flatten at ET M1 close", GroupName="03 Session", Order=5)]
         public int FlattenAt { get; set; }
         [NinjaScriptProperty]
-        [Display(Name="Reset RTH indicators each day", GroupName="03 Session", Order=6)]
-        public bool ResetRTHIndicatorsEachDay { get; set; }
-        [NinjaScriptProperty]
-        [Display(Name="Exclude overnight gap from first RTH ATR", GroupName="03 Session", Order=7)]
-        public bool ExcludeOvernightGapFromATR { get; set; }
+        [Display(Name="Include overnight gap in RTH ATR", GroupName="03 Session", Order=6)]
+        public bool IncludeOvernightGapInATR { get; set; }
 
         [NinjaScriptProperty]
         [Range(1,100)]
@@ -623,29 +458,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         public int MaxContracts { get; set; }
         [NinjaScriptProperty]
         [Range(0,1000)]
-        [Display(Name="Dollar reserve per contract", GroupName="04 Risk", Order=2)]
+        [Display(Name="Cost reserve per MNQ contract", GroupName="04 Risk", Order=2)]
         public double PerContractCostReserve { get; set; }
         [NinjaScriptProperty]
-        [Range(0,1000)]
+        [Range(0,500)]
         [Display(Name="Max submissions per ET day (0=off)", GroupName="04 Risk", Order=3)]
         public int MaxEntriesPerDay { get; set; }
         [NinjaScriptProperty]
-        [Range(0,60)]
-        [Display(Name="M1 bars after exit cooldown", GroupName="04 Risk", Order=4)]
-        public int BarsAfterExit { get; set; }
-        [NinjaScriptProperty]
-        [Range(0,1000)]
-        [Display(Name="Minimum ATR points", GroupName="04 Risk", Order=5)]
-        public double MinATRPoints { get; set; }
-
-        [NinjaScriptProperty]
-        [Display(Name="Print RTH day summaries", GroupName="05 Diagnostics", Order=1)]
-        public bool PrintDailySummary { get; set; }
-        [NinjaScriptProperty]
-        [Display(Name="Print every signal/order/exit", GroupName="05 Diagnostics", Order=2)]
-        public bool PrintEachSignal { get; set; }
-        [NinjaScriptProperty]
-        [Display(Name="Print risk-skipped signals", GroupName="05 Diagnostics", Order=3)]
-        public bool PrintRiskSkips { get; set; }
+        [Display(Name="Print entry and risk skip lines", GroupName="05 Diagnostics", Order=1)]
+        public bool PrintDiagnostics { get; set; }
     }
 }
