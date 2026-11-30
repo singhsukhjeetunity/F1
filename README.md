@@ -165,3 +165,32 @@ Original author performance (2,934 trades/year, PF 1.23) does not transfer
 to F6. **Uncompiled, unbacktested, and not suitable for live funded accounts
 until validated.** Minimum holdout gates: >=3 trades/eligible trading day and
 PF>=1.00 after commissions and slippage. F1–F5 are unchanged.
+
+
+## F7 — ATR Band Mean Reversion (MNQ M5)
+
+Source: `NinjaTrader/Strategies/F7ATRBandMeanReversion.cs`.
+Mechanical specification / defaults / backtest warnings:
+`docs/F7_ATR_BAND_MEAN_REVERSION.md`.
+
+Standalone, configurable OHLCV strategy:
+**Long** resting limit at prior M5 close − 3.1 × prior ATR(14),
+repriced on each completed M5 bar; 1.5 ATR stop and 2.0 ATR
+target relative to actual fill. **Short** is an independent
+shooting-star pattern (upper wick ≥2× body, lower wick ≤10%
+of upper wick), market entry following the signal and a timed
+exit after 1 M5 candle. It is **not** a mirrored upper ATR
+band. Optional prior bearish RTH day filter and 3×ATR
+emergency short stop.
+
+Original historical **no-stop shorts are blocked in realtime**
+unless the emergency stop is enabled. The 09:30–09:35 ET
+opening bar cannot produce an entry. Default entries are
+RTH only, with a 15:55 exit buffer. Fixed-dollar planned
+long risk, editable sizing, entry caps and order diagnostics
+are available. Prior F1–F6 source files have not been changed.
+
+**F7 has not been NinjaTrader-compiled or backtested.**
+Minimum acceptance: average ≥3 trades per eligible day and
+net PF ≥1.00 after commissions/slippage, measured on the same
+untouched holdout. Source article PF numbers are not F7 results.
