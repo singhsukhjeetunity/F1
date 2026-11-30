@@ -150,3 +150,6 @@ Rules/export/validation: `docs/F5_FAIR_PRICE_THEORY.md`.
 backtested; minimum 3 trades/day and >=1.00 after-cost profit
 factor remain unverified OUT-OF-SAMPLE acceptance gates.
 All four existing F1–F4 source files are preserved unchanged.
+
+
+**F5 frequency diagnostics:** Because the default BOTH confirmation and fair-price target-room gates can severely reduce M1 signals, `EnableFrequencyDiagnostics` is now ON by default. Inspect `[F5_DIAG]` lines in NinjaScript Output 1 to identify missing session opening bars, rejected confirmations, target-room skips, risk skips or latched order/CSV faults. See `docs/F5_FAIR_PRICE_THEORY.md`. No F5 trading rules were changed.
