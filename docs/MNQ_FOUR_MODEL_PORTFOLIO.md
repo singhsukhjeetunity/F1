@@ -3,7 +3,7 @@
 Source: `NinjaTrader/Strategies/MNQFourModelPortfolio.cs`.
 Standalone NinjaTrader 8 C# strategy. **Research only: not compiled in NT8,
 not backtested, and not validated for funded/live use.**
-F1 has not been modified.
+The Four-Model Portfolio is the only strategy in the current main branch.
 
 ## Installation / first parity test
 
