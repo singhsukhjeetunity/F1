@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Xml.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,6 +29,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private NTMenuItem managerMenu;
         private PropRotationManagerWindow managerWindow;
         private RotationEngine engine;
+        internal static RotationEngine SharedEngine;
         private string startupError = "";
 
         protected override void OnStateChange()
@@ -47,6 +49,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     engine = new RotationEngine(new AtomicXmlStore(
                         Path.Combine(home, "account-state.xml")));
                     startupError = "";
+                    SharedEngine = engine;
                 }
                 catch (Exception ex)
                 {
@@ -54,6 +57,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     // Fail closed. Keep the application running so users can
                     // read the error without crashing NinjaTrader.
                     engine = null;
+                    SharedEngine = null;
                 }
             }
             else if (State == State.Terminated)
@@ -62,6 +66,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     managerWindow.Dispatcher.BeginInvoke(new Action(() => managerWindow.Close()));
                 if (engine != null) engine.Dispose();
                 engine = null;
+                SharedEngine = null;
             }
         }
 
@@ -118,6 +123,32 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
     }
 
+    // Native NT8 tab page wrapper for a fixed five-tab management surface.
+    // No instrument link, drag-to-new-window or workspace duplication.
+    public sealed class PropRotationTabPage : NTTabPage
+    {
+        public PropRotationTabPage() { }
+
+        public PropRotationTabPage(string title, UIElement body)
+        {
+            Header = title;
+            Content = body;
+        }
+
+        protected override string GetHeaderPart(string variable)
+        {
+            return variable;
+        }
+
+        protected override void Restore(XElement element) { }
+        protected override void Save(XElement element) { }
+
+        public override void Cleanup()
+        {
+            base.Cleanup();
+        }
+    }
+
     // A native NTWindow opened from Control Center > New.
     // Ordinary WPF tabs keep this AddOn simpler than workspace-linked
     // detachable NTTabPages. Close/reopen resets ONLY the window, never
@@ -162,8 +193,13 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBox simulationOutput = new TextBox();
         private readonly Button runSimulation;
 
+        // NinjaTrader requires an NTWindow subclass with a parameterless constructor.
+        public PropRotationManagerWindow() : this(PropRotationManagerAddOn.SharedEngine) { }
+
         public PropRotationManagerWindow(RotationEngine instance)
         {
+            if (instance == null)
+                throw new InvalidOperationException("Manager state unavailable. Fail closed.");
             engine = instance;
             Caption = "Futures Prop Manager | SIMULATION";
             Width = 1400;
@@ -204,13 +240,17 @@ namespace NinjaTrader.NinjaScript.AddOns
             DockPanel.SetDock(status, Dock.Top);
             root.Children.Add(status);
 
+            // Use native NinjaTrader NTTabPage items rather than WPF TabItems.
             var tabs = new TabControl { Margin = new Thickness(10) };
+            TabControlManager.SetCanAddTabs(tabs, false);
+            TabControlManager.SetCanRemoveTabs(tabs, false);
+            TabControlManager.SetIsMovable(tabs, false);
             root.Children.Add(tabs);
-            tabs.Items.Add(new TabItem { Header = "Accounts", Content = BuildAccounts() });
-            tabs.Items.Add(new TabItem { Header = "Rotation", Content = BuildRotation() });
-            tabs.Items.Add(new TabItem { Header = "Risk", Content = BuildRisk() });
-            tabs.Items.Add(new TabItem { Header = "Simulation", Content = BuildSimulation() });
-            tabs.Items.Add(new TabItem { Header = "Settings", Content = BuildSettings() });
+            tabs.AddNTTabPage(new PropRotationTabPage("Accounts", BuildAccounts()));
+            tabs.AddNTTabPage(new PropRotationTabPage("Rotation", BuildRotation()));
+            tabs.AddNTTabPage(new PropRotationTabPage("Risk", BuildRisk()));
+            tabs.AddNTTabPage(new PropRotationTabPage("Simulation", BuildSimulation()));
+            tabs.AddNTTabPage(new PropRotationTabPage("Settings", BuildSettings()));
 
             runSimulation = ActionButton("Run synthetic scenario", StartMonteCarlo, false);
             var simulationButtons = (WrapPanel)((StackPanel)((TabItem)tabs.Items[3]).Content).Children[1];
