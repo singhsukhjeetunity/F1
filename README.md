@@ -39,3 +39,43 @@ realized R:R 1.41. Strategy not NT8-compiled or backtested here.
 
 The former F1 strategy and its F1-only docs have been removed from the
 current branch; their history remains recoverable in Git.
+
+
+## Futures Prop Rotation & Dynamic Risk Manager (simulation-first)
+
+**New independent infrastructure** under `PropRotation/`; the existing
+`MNQFourModelPortfolio.cs` strategy was not modified.
+
+- `PropRotation/Core/`: strategy-neutral signal contracts, verified
+  account rule filters, risk budget / executable-contract sizing,
+  strict one-signal-to-one-account rotation, fail-closed account
+  reservations, evaluation/funded lifecycle and atomic disk state.
+- `PropRotation/Simulation/`: reproducible synthetic Monte Carlo,
+  historical signal CSV replay and experimental risk-parameter sweep,
+  with deterministic safety tests.
+- `PropRotation/Dashboard/`: standalone Windows WPF **simulation**
+  account registry, review grid, individual pause/resume and a
+  global routing stop.
+- `PropRotation/NinjaTrader/`: READ-ONLY NT8 account event observer
+  prototype. **No live order routing, no automatic payout requests,
+  no broker emergency flatten and no Tradovate certification.**
+- `.github/workflows/prop-rotation.yml`: Windows CI for the shared
+  .NET simulator, safety tests, WPF dashboard build and smoke replays.
+
+Read `PropRotation/README.md` for supported commands, LucidFlex
+25K rule sources, unresolved live-execution gates and the explicit
+simulation-versus-production scope. Normalized CSV instructions:
+`PropRotation/Simulation/CSV_FORMAT.md`.
+
+```powershell
+dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj -- --self-test
+dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj -- --accounts 5 --days 30 --runs 10
+dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj -- --accounts 5 --csv PropRotation/Simulation/sample_signals.csv
+dotnet run --project PropRotation/Dashboard/PropRotation.Dashboard.csproj
+```
+
+**The default execution mode is simulation.** No economic edge,
+100% ROI outcome, live Tradovate compatibility, NT8 AddOn compilation,
+or funded-account suitability is claimed. Live order submission
+remains intentionally unavailable until explicit approval after
+broker reconciliation, firm-rule and Sim101 validation.
