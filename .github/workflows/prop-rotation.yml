@@ -38,6 +38,21 @@ jobs:
       - name: Historical signal CSV replay smoke test
         run: dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release --no-build -- --accounts 5 --csv PropRotation/Simulation/sample_signals.csv
 
+      - name: Verify user-facing AddOn and publisher remain incapable of broker submission
+        shell: pwsh
+        run: |
+          $paths = @(
+            "PropRotation/NinjaTrader/PropRotationManagerAddOn.cs",
+            "PropRotation/NinjaTrader/ReadOnlyAccountTelemetry.cs",
+            "PropRotation/NinjaTrader/MNQFourModelSignalOnly.cs"
+          )
+          foreach ($path in $paths) {
+            $source = Get-Content $path -Raw
+            if ($source -match '(?m)^\s*(?:[A-Za-z_][A-Za-z_0-9]*\.)?(?:Submit|CreateOrder|EnterLong|EnterShort|Flatten|CancelAllOrders)\s*\(') {
+              throw "Unexpected broker order method in $path"
+            }
+          }
+
       - name: Assemble no-command-line NinjaTrader SOURCE installer
         shell: pwsh
         run: |
@@ -49,6 +64,7 @@ jobs:
           Copy-Item "PropRotation/Core/Persistence.cs" "$out/PropRotation_Persistence.cs"
           Copy-Item "PropRotation/Core/Ports.cs" "$out/PropRotation_Ports.cs"
           Copy-Item "PropRotation/Core/SignalBus.cs" "$out/PropRotation_SignalBus.cs"
+          Copy-Item "PropRotation/Core/ExecutionSafety.cs" "$out/PropRotation_ExecutionSafety.cs"
           Copy-Item "PropRotation/NinjaTrader/PropRotationManagerAddOn.cs" "$out/PropRotationManagerAddOn.cs"
           Copy-Item "PropRotation/NinjaTrader/ReadOnlyAccountTelemetry.cs" "$out/PropRotation_ReadOnlyAccountTelemetry.cs"
           $strategies = "dist/PropRotation_NT8_Source_Install/Strategies"
