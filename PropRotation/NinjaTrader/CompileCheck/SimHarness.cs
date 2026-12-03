@@ -3,6 +3,9 @@
 // orchestration against deliberate Cbi API stubs, NOT broker functionality.
 using System;
 using System.Linq;
+using System.Reflection;
+using System.Windows.Controls;
+using System.Windows.Media;
 using NinjaTrader.Cbi;
 using NinjaTrader.NinjaScript.AddOns;
 using PropRotation.Core;
@@ -129,11 +132,34 @@ namespace PropRotation.CompileCheck
                 "realized SIM cash is used, not guessed payoff");
         }
 
+        private static void CheckButtonContrast()
+        {
+            // Regresses the reported NT8 problem: white-on-light buttons.
+            var builder = typeof(PropRotationManagerWindow).GetMethod(
+                "ActionButton", BindingFlags.NonPublic | BindingFlags.Static);
+            Verify(builder != null, "native manager button factory exists");
+            foreach (bool danger in new[] { false, true })
+            {
+                Button button = (Button)builder.Invoke(null, new object[] {
+                    "Visible label", new Action(() => { }), danger
+                });
+                TextBlock label = button.Content as TextBlock;
+                Verify(label != null && label.Text == "Visible label",
+                    "button carries a visible text element");
+                Verify(Object.ReferenceEquals(label.Foreground, Brushes.White),
+                    "label uses explicit white foreground");
+                Verify(Object.ReferenceEquals(button.Background,
+                    danger ? Brushes.Firebrick : Brushes.DarkSlateGray),
+                    "button has high-contrast dark background");
+            }
+        }
+
         [STAThread]
         private static int Main()
         {
             try
             {
+                CheckButtonContrast();
                 var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
                 var et = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
                 // The engine only receives signals before 15:56 Eastern.
