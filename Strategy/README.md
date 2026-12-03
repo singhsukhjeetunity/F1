@@ -1,12 +1,22 @@
 # Strategy — NinjaTrader 8
 
-**Paste the two `.cs` files** directly into:
+Copy both `.cs` files into:
 
 `Documents\NinjaTrader 8\bin\Custom\Strategies\`
 
-- **MNQFourModelPortfolio.cs** — original Four-Model strategy; **submits orders** independently of the manager.
-- **MNQFourModelSignalOnly.cs** — observes four-model signals; **does not place orders**. Use on a SIM/Playback MNQ M1 chart for signal-audit testing.
+Compile with **NinjaScript Editor → F5** after installing the AddOn.
 
-Then open **NinjaTrader → New → NinjaScript Editor → F5** to compile.
+- **MNQFourModelPortfolio.cs** — unchanged original strategy.
+  Places its **own** orders on the chart's selected account; it is
+  **NOT routed or protected** by Futures Prop Manager.
+- **MNQFourModelSignalOnly.cs** — four-model signal publisher for the
+  new **LOCAL SIM account-rotation test**. Publishes signals but
+  **never places orders itself**. The AddOn decides which approved
+  SIM account receives the trade and manages its simulated bracket.
 
-**Important:** Do not enable the order-submitting portfolio on a prop account assuming the manager controls or protects it. Live rotation and broker execution are not yet connected. The signal-only strategy requires the AddOn files to compile.
+For rotation testing, enable only the **signal-only** strategy on
+an MNQ 1-minute ETH chart, in **Eastern** time. Do not simultaneously
+enable the original trading strategy on these SIM accounts.
+
+The SIM execution adapter still needs a compile and fill test in your
+actual NinjaTrader installation; it is not approved for prop accounts.
