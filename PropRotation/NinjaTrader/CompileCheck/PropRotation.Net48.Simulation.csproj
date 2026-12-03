@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <OutputType>Library</OutputType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Core/*.cs" />
+    <Compile Include="../../Simulation/Program.cs" />
+    <Compile Include="../../Simulation/CsvReplay.cs" />
+    <Compile Include="../../Simulation/Sweep.cs" />
+  </ItemGroup>
+</Project>
