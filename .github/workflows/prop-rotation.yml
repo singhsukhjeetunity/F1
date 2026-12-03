@@ -31,3 +31,5 @@ jobs:
         run: dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release --no-build -- --accounts 5 --days 5 --signals 15 --runs 1 --seed 417
       - name: Twenty-five-account multi-firm synthetic smoke test
         run: dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release --no-build -- --accounts 25 --days 2 --signals 35 --runs 1 --seed 417
+      - name: Historical signal CSV replay smoke test
+        run: dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release --no-build -- --accounts 5 --csv PropRotation/Simulation/sample_signals.csv
