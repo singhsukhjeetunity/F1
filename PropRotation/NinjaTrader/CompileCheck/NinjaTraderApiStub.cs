@@ -32,7 +32,7 @@ namespace NinjaTrader.Gui.Tools
     {
         public string Caption { get { return Title; } set { Title = value; } }
     }
-    public class NTTabPage : TabItem
+    public class NTTabPage : ContentControl
     {
         protected virtual string GetHeaderPart(string variable) { return variable; }
         protected virtual void Restore(System.Xml.Linq.XElement e) { }
