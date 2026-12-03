@@ -9,7 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- IDENTICAL core source in simulation and future NinjaTrader adapter. -->
-    <Compile Include="../../AddOn/PropRotation_*.cs" Link="Core/%(Filename)%(Extension)" />
+    <Compile Include="../../AddOn/PropRotation_*.cs" Link="Core/%(Filename)%(Extension)" Exclude="../../AddOn/PropRotation_ReadOnlyAccountTelemetry.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="SelfTests.cs" />
     <Compile Include="Sweep.cs" />
