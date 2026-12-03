@@ -23,6 +23,8 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Build shared-core simulator
         run: dotnet build PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release
+      - name: Build Windows WPF simulation dashboard
+        run: dotnet build PropRotation/Dashboard/PropRotation.Dashboard.csproj --configuration Release
       - name: Deterministic fail-closed safety tests
         run: dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release --no-build -- --self-test
       - name: Five-account synthetic smoke simulation
