@@ -340,6 +340,41 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestAccountRegistrationAndArchive()
+        {
+            using (var engine = Setup(1))
+            {
+                bool duplicateBlocked = false;
+                try
+                {
+                    var second = Account("A2");
+                    second.BrokerAccountId = "BROKER-A1";
+                    engine.Register(second);
+                }
+                catch (InvalidOperationException) { duplicateBlocked = true; }
+                Assert(duplicateBlocked,
+                    "one active mapping per broker account, independent of local ID");
+
+                bool activeRemovalBlocked = false;
+                try { engine.MarkClosed("A1"); }
+                catch (InvalidOperationException) { activeRemovalBlocked = true; }
+                Assert(activeRemovalBlocked, "active account cannot be removed");
+                engine.SetManualPause("A1", true);
+                engine.MarkClosed("A1");
+                Assert(engine.Snapshot().Accounts.Single(x => x.Id == "A1")
+                    .Status == AccountStatus.Closed,
+                    "archiving preserves audit history");
+                var replacement = Account("A3");
+                replacement.BrokerAccountId = "BROKER-A1";
+                engine.Register(replacement);
+                Assert(engine.Snapshot().Accounts.Single(x => x.Id == "A3")
+                    .Status == AccountStatus.Paused,
+                    "re-tracking an archived broker account starts paused");
+                Assert(engine.Snapshot().Accounts.Count == 2,
+                    "archiving retains prior local account record");
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -352,8 +387,9 @@ namespace PropRotation.Simulation
             TestFundedPayout();
             TestSimulationAndLimits();
             TestHistoricalCsvReplay();
+            TestAccountRegistrationAndArchive();
             Console.WriteLine("SELF-TEST PASS: " + count
-                + " assertions across 9 deterministic suites.");
+                + " assertions across 10 deterministic suites.");
         }
     }
 }
