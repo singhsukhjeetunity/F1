@@ -153,6 +153,7 @@ namespace PropRotation.Simulation
         {
             List<HistoricalSignal> signals = Read(input);
             var result = new SimResult();
+            var payoutAccountIds = new HashSet<string>(StringComparer.Ordinal);
             using (var engine = new RotationEngine(
                 new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
             {
@@ -228,6 +229,7 @@ namespace PropRotation.Simulation
                                         result.Months.Add(month, new MonthlyStats());
                                     result.Months[month].Payouts++;
                                     result.Months[month].PayoutsNet += cash;
+                                    payoutAccountIds.Add(a.Id);
                                     engine.ConfirmSimulatedAccount(a.Id, signal.CreatedUtc);
                                     engine.SetManualPause(a.Id, false);
                                 }
@@ -264,10 +266,18 @@ namespace PropRotation.Simulation
                     engine.CompleteSyntheticTrade(route.ReservationId, netPnl,
                         signal.CreatedUtc.AddSeconds(30));
                 }
+                // Close out the final observed session. Final-day pass/
+                // payout-ready states remain in manual-review status;
+                // they are NOT automatically converted to cash.
+                DateTime lastUtc = signals[signals.Count - 1].Signal.CreatedUtc;
+                DateTime following = lastUtc.AddDays(1);
+                engine.BeginTradingDay(following.ToString("yyyy-MM-dd"),
+                    following);
                 EngineState final = engine.Snapshot();
                 result.Evaluations = final.EvaluationPurchases;
                 result.Passed = final.PassedEvaluations;
                 result.PayoutCycles = final.CompletedPayoutCycles;
+                result.AccountsWithPayout = payoutAccountIds.Count;
                 result.CompletedTrades = final.CompletedTrades;
                 result.ReceivedSignals = final.ReceivedSignals;
                 result.AllocatedSignals = final.AllocatedSignals;
