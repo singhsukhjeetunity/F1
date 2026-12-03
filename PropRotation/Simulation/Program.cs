@@ -21,6 +21,13 @@ namespace PropRotation.Simulation
         public decimal EvalFee = 56m;   // scenario assumption, NOT live quote
         public decimal StartingBankroll = 10000m;
         public int MaxDailyTrades = 1;
+        public decimal EvaluationRiskFraction = 0.50m;
+        public decimal FundedRiskFraction = 0.25m;
+        public decimal NormalMinimum25K = 200m;
+        public decimal RecoveryMinimum25K = 100m;
+        public decimal EvalMax25K = 500m;
+        public decimal FundedMax25K = 400m;
+        public decimal SafetyReserve25K = 50m;
     }
 
     public sealed class MonthlyStats
@@ -134,14 +141,21 @@ namespace PropRotation.Simulation
             using (var engine = new RotationEngine(
                 new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
             {
+                engine.ConfigureSimulationBankroll(options.StartingBankroll);
                 var settings = engine.Snapshot().Settings;
                 settings.InitialBankroll = options.StartingBankroll;
+                settings.EvaluationRiskFraction = options.EvaluationRiskFraction;
+                settings.FundedRiskFraction = options.FundedRiskFraction;
                 settings.AssumedWinProbability = options.WinProbability;
                 settings.ExpectedRewardRisk = options.RewardRisk;
                 settings.TradesPerAccountPerDay = options.MaxDailyTrades;
                 settings.MaxAccountsAcrossFirms = Math.Max(25, options.Accounts);
                 settings.StaleAfterSeconds = 86400; // virtual broker feed; live is 90s
                 engine.UpdateSettings(settings);
+                engine.UpdateRiskBands(new RiskBands(25000,
+                    options.NormalMinimum25K, options.RecoveryMinimum25K,
+                    options.EvalMax25K, options.FundedMax25K,
+                    options.SafetyReserve25K));
 
                 int groups = (options.Accounts + 9) / 10;
                 var ids = new List<string>();
@@ -351,7 +365,14 @@ namespace PropRotation.Simulation
                     RewardRisk = DecimalOption(args, "--rr", 1.5m),
                     EvalFee = DecimalOption(args, "--eval-fee", 56m),
                     StartingBankroll = DecimalOption(args, "--bankroll", 10000m),
-                    MaxDailyTrades = IntOption(args, "--trades-per-account", 1)
+                    MaxDailyTrades = IntOption(args, "--trades-per-account", 1),
+                    EvaluationRiskFraction = DecimalOption(args, "--eval-risk", 0.50m),
+                    FundedRiskFraction = DecimalOption(args, "--funded-risk", 0.25m),
+                    NormalMinimum25K = DecimalOption(args, "--normal-min", 200m),
+                    RecoveryMinimum25K = DecimalOption(args, "--recovery-min", 100m),
+                    EvalMax25K = DecimalOption(args, "--eval-max", 500m),
+                    FundedMax25K = DecimalOption(args, "--funded-max", 400m),
+                    SafetyReserve25K = DecimalOption(args, "--reserve", 50m)
                 };
                 if (options.Accounts < 1 || options.Accounts > 100 ||
                     options.Days < 1 || options.Runs < 1 || options.Runs > 1000 ||
@@ -359,7 +380,15 @@ namespace PropRotation.Simulation
                     options.MaxDailyTrades < 1 ||
                     options.WinProbability < 0 || options.WinProbability > 1 ||
                     options.RewardRisk <= 0 || options.EvalFee < 0 ||
-                    options.StartingBankroll < 0)
+                    options.StartingBankroll < 0 ||
+                    options.EvaluationRiskFraction <= 0 ||
+                    options.EvaluationRiskFraction > 1 ||
+                    options.FundedRiskFraction <= 0 ||
+                    options.FundedRiskFraction > 1 ||
+                    options.RecoveryMinimum25K <= 0 ||
+                    options.NormalMinimum25K < options.RecoveryMinimum25K ||
+                    options.EvalMax25K <= 0 || options.FundedMax25K <= 0 ||
+                    options.SafetyReserve25K < 0)
                     throw new ArgumentException("Invalid scenario arguments");
                 if (options.StartingBankroll < options.Accounts * options.EvalFee)
                     throw new ArgumentException("Initial bankroll cannot purchase accounts");
@@ -374,7 +403,11 @@ namespace PropRotation.Simulation
                     + " Signals/Day=" + options.SignalsPerDay
                     + " P(win)=" + options.WinProbability
                     + " R:R=" + options.RewardRisk
-                    + " Seed=" + options.Seed);
+                    + " Seed=" + options.Seed
+                    + " EvalRisk=" + options.EvaluationRiskFraction
+                    + " FundedRisk=" + options.FundedRiskFraction
+                    + " NormalMin=" + options.NormalMinimum25K
+                    + " RecoveryMin=" + options.RecoveryMinimum25K);
                 Console.WriteLine("Mean evaluations purchased: " +
                     Average(outcomes.Select(x => (decimal)x.Evaluations)).ToString("F2"));
                 Console.WriteLine("Mean evaluation pass rate: " +
