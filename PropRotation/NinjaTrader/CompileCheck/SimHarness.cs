@@ -90,6 +90,42 @@ namespace PropRotation.CompileCheck
                 "protection quantity equals filled quantity");
         }
 
+        private static void CloseStubTrade(Account account,
+            PropRotationSimExecutor sim, RotationEngine engine, bool winner,
+            int expectedCompleted)
+        {
+            Order entry = account.Orders.Single(o => o.Name.StartsWith("PR-ENTRY-"));
+            var stop = account.Orders.Single(o => o.Name == "PR-STOP");
+            var target = account.Orders.Single(o => o.Name == "PR-TARGET");
+            account.Positions.Add(new Position
+            {
+                MarketPosition = MarketPosition.Long,
+                Quantity = entry.Quantity,
+                Instrument = entry.Instrument
+            });
+            sim.Tick();
+            Verify(engine.Snapshot().ExecutionProtection.Any(p => p.Protected
+                && p.FilledContracts == entry.Quantity),
+                "SIM filled quantity protected by broker-accepted OCO orders");
+            Order exit = winner ? target : stop;
+            Order sibling = winner ? stop : target;
+            double exitPrice = winner ? target.LimitPrice : stop.StopPrice;
+            account.SimFill(exit, entry.Quantity, exitPrice);
+            sibling.OrderState = OrderState.Cancelled; // mocked broker OCO
+            account.Positions.Clear();
+            double pnl = (exitPrice - 20000.0) * 2.0 * entry.Quantity;
+            account.Cash += pnl;
+            sim.Tick();
+            Verify(engine.Snapshot().CompletedTrades == expectedCompleted,
+                "only verified flat broker exit advances completed trade counter");
+            Verify(account.Orders.All(o =>
+                o.OrderState == OrderState.Filled
+                || o.OrderState == OrderState.Cancelled),
+                "no unprotected working order remains after OCO exit");
+            Verify(winner ? account.Cash > 25000.0 : account.Cash < 25000.0,
+                "realized SIM cash is used, not guessed payoff");
+        }
+
         [STAThread]
         private static int Main()
         {
@@ -128,10 +164,12 @@ namespace PropRotation.CompileCheck
                     var first = a.Orders.Any() ? a : b;
                     var second = ReferenceEquals(first, a) ? b : a;
                     FullStubFill(first);
+                    CloseStubTrade(first, sim, engine, true, 1);
                     sim.ReceiveSignal(Signal("unique-2"));
                     Verify(second.Orders.Count(o => o.OrderType == OrderType.Market) == 1,
                         "next unique signal rotates to other local SIM account");
                     FullStubFill(second);
+                    CloseStubTrade(second, sim, engine, false, 2);
                     sim.ReceiveSignal(Signal("unique-3"));
                     Verify(engine.Snapshot().Reservations.Count == 2,
                         "third signal skipped after one trade/account/day");
@@ -143,6 +181,22 @@ namespace PropRotation.CompileCheck
                     sim.ReceiveSignal(Signal("stopped-signal"));
                     Verify(engine.Snapshot().Reservations.Count == 2,
                         "no new order after emergency stop");
+                }
+                // A named 'Sim' account on a LIVE connection MUST fail.
+                Account.All.Clear();
+                var misleading = CreateSim("SimMisleading");
+                misleading.Connection.Options.Mode = Mode.Live;
+                Account.All.Add(misleading);
+                using (var engine = new RotationEngine(
+                    new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+                using (var sim = new PropRotationSimExecutor(engine))
+                {
+                    var mapping = Register(engine, misleading);
+                    bool rejected = false;
+                    try { sim.Approve(mapping.Id); }
+                    catch (InvalidOperationException) { rejected = true; }
+                    Verify(rejected && !sim.Armed,
+                        "live-connection account named Sim is never approved");
                 }
                 Console.WriteLine("SIM ORDER HARNESS PASS: " + checks +
                     " assertions against Cbi stubs; NOT ACTUAL NINJATRADER");
