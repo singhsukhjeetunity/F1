@@ -7,7 +7,7 @@ using System.Windows.Threading;
 
 namespace NinjaTrader.NinjaScript
 {
-    public enum State { SetDefaults, Active, Terminated }
+    public enum State { SetDefaults, DataLoaded, Realtime, Active, Terminated }
     public abstract class AddOnBase
     {
         protected State State { get; set; }
