@@ -226,6 +226,7 @@ namespace PropRotation.Core
                 return c;
             }
             decimal budget = Math.Min(maxRisk, fraction * available);
+            decimal preObjectiveBudget = budget;
 
             // Slow down near objectives only when other non-profit
             // prerequisites are met. Never raise risk to 'recover'.
@@ -264,6 +265,18 @@ namespace PropRotation.Core
                 * signal.TickSize * signal.PointValue;
             decimal perContract = stopMoney
                 + signal.RoundTripCommissionPerContract + totalSlip;
+            // Tick/contract granularity can put rounded risk just below
+            // the recovery minimum. When reducing risk near an objective,
+            // retain enough budget for the minimum whole-contract lot if
+            // the ORIGINAL allowed safety budget can support it.
+            // This never increases any hard-risk budget or contract cap.
+            if (perContract > 0 && budget < preObjectiveBudget)
+            {
+                decimal firstEligibleLot = Math.Ceiling(
+                    bands.RecoveryMinimum / perContract) * perContract;
+                budget = Math.Min(preObjectiveBudget,
+                    Math.Max(budget, firstEligibleLot));
+            }
             int limit = AccountRules.MaxMicroContracts(account, profile);
             if (perContract <= 0 || limit <= 0)
             {
