@@ -49,6 +49,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                         Path.Combine(home, "account-state.xml")));
                     startupError = "";
                     SharedEngine = engine;
+                    SignalBus.SignalPublished += OnNeutralSignal;
                 }
                 catch (Exception ex)
                 {
@@ -61,12 +62,22 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             else if (State == State.Terminated)
             {
+                SignalBus.SignalPublished -= OnNeutralSignal;
                 if (managerWindow != null)
                     managerWindow.Dispatcher.BeginInvoke(new Action(() => managerWindow.Close()));
                 if (engine != null) engine.Dispose();
                 engine = null;
                 SharedEngine = null;
             }
+        }
+
+        private void OnNeutralSignal(object sender, SignalEventArgs e)
+        {
+            if (engine == null || e == null || e.Signal == null) return;
+            // Audit only. No account-routing or broker submission from
+            // a strategy callback until signed-off firm/broker integration.
+            engine.ObserveSignal(e.Signal,
+                "BLOCKED: broker/firm eligibility not verified");
         }
 
         protected override void OnWindowCreated(Window window)
@@ -158,6 +169,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly DispatcherTimer timer;
         private readonly DataGrid accountsGrid = new DataGrid();
         private readonly DataGrid reservationsGrid = new DataGrid();
+        private readonly DataGrid signalAuditGrid = new DataGrid();
         private readonly TextBlock status = new TextBlock();
         private readonly TextBlock accountsSummary = new TextBlock();
         private readonly TextBlock rotationSummary = new TextBlock();
@@ -358,8 +370,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             panel.Children.Add(rotationSummary);
             reservationsGrid.AutoGenerateColumns = true;
             reservationsGrid.IsReadOnly = true;
-            reservationsGrid.MinHeight = 300;
+            reservationsGrid.MinHeight = 130;
+            reservationsGrid.MaxHeight = 200;
             panel.Children.Add(reservationsGrid);
+            panel.Children.Add(Note("Actual NinjaTrader signals (read-only audit, never executed):"));
+            signalAuditGrid.AutoGenerateColumns = true;
+            signalAuditGrid.IsReadOnly = true;
+            signalAuditGrid.MinHeight = 210;
+            panel.Children.Add(signalAuditGrid);
             return panel;
         }
 
@@ -663,9 +681,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 + "Firm drawdown / contract limits / payout status remain UNVERIFIED. "
                 + "Live routing is disabled.";
             rotationSummary.Text = "Reservations: " + s.Reservations.Count
-                + " | Received signals: " + s.ReceivedSignals
-                + " | Allocated: " + s.AllocatedSignals
-                + " | Unlinked: strategy does not publish signals to this manager.";
+                + " | Observed signal candidates: "
+                + (s.SignalAudit == null ? 0 : s.SignalAudit.Count)
+                + " | Broker routing: DISABLED.";
             reservationsGrid.ItemsSource = s.Reservations
                 .OrderByDescending(x => x.ReservedUtc).Take(100)
                 .Select(x => new ReservationRow
@@ -676,6 +694,18 @@ namespace NinjaTrader.NinjaScript.AddOns
                     Contracts = x.Contracts,
                     CashRisk = x.CashRisk,
                     State = x.State.ToString()
+                }).ToList();
+            signalAuditGrid.ItemsSource = (s.SignalAudit ?? new List<SignalAuditEntry>())
+                .OrderByDescending(x => x.SignalUtc).Take(150)
+                .Select(x => new
+                {
+                    Utc = x.SignalUtc.ToString("yyyy-MM-dd HH:mm:ss"),
+                    Source = x.Strategy,
+                    Instrument = x.Instrument,
+                    Direction = x.Direction,
+                    StopPts = x.StopPoints,
+                    TargetPts = x.TargetPoints,
+                    Result = x.Result
                 }).ToList();
             RiskBands b = s.Bands.FirstOrDefault(x => x.AccountSize == 25000);
             if (b != null)
