@@ -375,6 +375,39 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestUnverifiedFirmProfiles()
+        {
+            var defaults = DefaultProfiles.CreateSimulationDefaults();
+            Assert(defaults.Firms.Count(x => x.Firm == "Lucid") == 7,
+                "legacy + four 25K checkout profiles + two unverified larger sizes");
+            Assert(defaults.Firms.Single(x => x.AccountSize == 50000
+                && x.Id.Contains("UNVERIFIED")).Reviewed == false,
+                "50K template must never be considered automatically approved");
+            Assert(DefaultProfiles.Lucid25KCheckout(false, true).ConsistencyLimit == 0.50m,
+                "50% add-on recognized");
+            Assert(DefaultProfiles.Lucid25KCheckout(true, false).MinimumTradingDays == 3,
+                "40% checkout minimum three days");
+            using (var engine = new RotationEngine(new MemoryStore(defaults)))
+            {
+                var profile = DefaultProfiles.LucidLargerUnverified(50000);
+                var account = Account("TRACK-50");
+                account.ProfileId = profile.Id;
+                account.InitialBalance = 50000m;
+                account.Balance = 50000m;
+                account.Equity = 50000m;
+                account.DrawdownFloor = 48000m;
+                engine.Register(account);
+                Assert(engine.Snapshot().Accounts.Single().Status == AccountStatus.Paused,
+                    "unverified firm may register for tracking only");
+                engine.ConfirmSimulatedAccount(account.Id, Day1);
+                engine.SetManualPause(account.Id, false);
+                engine.BeginTradingDay("2026-06-01", Day1);
+                engine.ArmSimulation();
+                Assert(!engine.Route(Signal("unverified-firm-route", Day1)).Accepted,
+                    "never allow routing on unverified firm profile");
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -388,8 +421,9 @@ namespace PropRotation.Simulation
             TestSimulationAndLimits();
             TestHistoricalCsvReplay();
             TestAccountRegistrationAndArchive();
+            TestUnverifiedFirmProfiles();
             Console.WriteLine("SELF-TEST PASS: " + count
-                + " assertions across 10 deterministic suites.");
+                + " assertions across 11 deterministic suites.");
         }
     }
 }
