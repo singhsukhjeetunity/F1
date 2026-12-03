@@ -250,7 +250,11 @@ namespace PropRotation.Core
             }
             if (otherConditionsMet && distance > 0
                 && distance < maxRisk / state.Settings.NearObjectiveProgress)
-                budget = Math.Min(budget, Math.Max(0m,
+                // Never exceed the original safety budget; do not make a
+                // near-target account permanently untradeable merely by
+                // setting a *voluntary* reduction below recovery minimum.
+                // If the original budget is below the minimum, it still parks.
+                budget = Math.Min(budget, Math.Max(bands.RecoveryMinimum,
                     distance * state.Settings.NearObjectiveFraction));
 
             // Round the signal stop UP to an actual tradable tick.
