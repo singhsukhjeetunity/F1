@@ -415,9 +415,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private static string BrokerAccountKey(NinjaTrader.Cbi.Account account)
         {
-            string connection = account.Connection == null ? "UNKNOWN"
-                : account.Connection.Name;
-            return connection + " :: " + account.Name;
+            return ReadOnlyAccountTelemetry.Key(account);
         }
 
         private static List<string> AvailableAccountKeys()
@@ -552,6 +550,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 .Where(x => x.Status != AccountStatus.Closed).OrderBy(x => x.BrokerAccountId))
             {
                 FirmProfile p = AccountRules.ProfileFor(s, a);
+                // Read-only broker values do NOT imply firm drawdown,
+                // checkout rule verification or authorization to trade.
+                ObservedAccount observed = ReadOnlyAccountTelemetry.Snapshot(a.BrokerAccountId);
                 bool verified = a.BrokerConnected && a.BrokerReconciled
                     && a.BrokerDataAuthoritative;
                 rows.Add(new AccountRow
@@ -561,8 +562,19 @@ namespace NinjaTrader.NinjaScript.AddOns
                     Size = p == null ? 0 : p.AccountSize,
                     Stage = a.Stage.ToString(),
                     Status = a.Status.ToString(),
-                    Balance = verified ? a.Balance.ToString("C2") : "UNVERIFIED",
-                    Drawdown = verified ? AccountRules.RemainingDrawdown(a).ToString("C2") : "UNVERIFIED",
+                    Balance = observed.SnapshotRead
+                        ? observed.Cash.ToString("C2") + " (NT8)" : "UNAVAILABLE",
+                    Drawdown = "FIRM UNVERIFIED",
+                    BrokerEquity = observed.SnapshotRead
+                        ? observed.NetLiquidation.ToString("C2") : "UNAVAILABLE",
+                    RealizedPnl = observed.SnapshotRead
+                        ? observed.Realized.ToString("C2") : "UNAVAILABLE",
+                    UnrealizedPnl = observed.SnapshotRead
+                        ? observed.Unrealized.ToString("C2") : "UNAVAILABLE",
+                    OpenPositions = observed.SnapshotRead
+                        ? observed.Positions.ToString() : "?",
+                    WorkingOrders = observed.SnapshotRead
+                        ? observed.WorkingOrders.ToString() : "?",
                     CashRisk = verified ? "Requires verified signal" : "BLOCKED",
                     Queue = verified ? "Needs signal" : "BLOCKED",
                     Priority = "-",
@@ -570,16 +582,18 @@ namespace NinjaTrader.NinjaScript.AddOns
                     Progress = verified ? (a.Stage == AccountStage.Evaluation
                         ? AccountRules.EvaluationProgress(a, p).ToString("P1")
                         : a.PayoutCycleProfit.ToString("C2")) : "UNVERIFIED",
-                    Connection = listed.Contains(a.BrokerAccountId)
-                        ? "Listed, NOT reconciled" : "MISSING"
+                    Connection = observed.SnapshotRead
+                        ? "NT8 feeds connected / rules unverified"
+                        : (observed.Error == "" ? "NOT VERIFIED" : observed.Error)
                 });
             }
             accountsGrid.ItemsSource = rows;
             AccountRow previous = rows.FirstOrDefault(x => x.AccountId == selected);
             if (previous != null) accountsGrid.SelectedItem = previous;
             accountsSummary.Text = rows.Count + " tracked account(s). "
-                + "Balances and drawdown stay UNVERIFIED until broker reconciliation exists. "
-                + "All newly registered accounts start PAUSED, with zero executable risk.";
+                + "Cash / equity / P&L = READ-ONLY NinjaTrader values when available. "
+                + "Firm drawdown / contract limits / payout status remain UNVERIFIED. "
+                + "Live routing is disabled.";
             rotationSummary.Text = "Reservations: " + s.Reservations.Count
                 + " | Received signals: " + s.ReceivedSignals
                 + " | Allocated: " + s.AllocatedSignals
@@ -612,6 +626,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string Stage { get; set; }
             public string Status { get; set; }
             public string Balance { get; set; }
+            public string BrokerEquity { get; set; }
+            public string RealizedPnl { get; set; }
+            public string UnrealizedPnl { get; set; }
+            public string OpenPositions { get; set; }
+            public string WorkingOrders { get; set; }
             public string Drawdown { get; set; }
             public string CashRisk { get; set; }
             public string Queue { get; set; }
