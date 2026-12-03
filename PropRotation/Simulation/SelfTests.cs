@@ -479,6 +479,45 @@ namespace PropRotation.Simulation
                 "cannot auto-release an account after disconnect without reconciliation");
         }
 
+        private static void TestUnknownAccountGlobalHedgeLock()
+        {
+            using (var engine = Setup(2))
+            {
+                engine.Register(Account("unknown-third"));
+                Assert(!engine.Route(Signal("block-unknown", Day1)).Accepted,
+                    "unknown exposures across a third tracked account block all rotation");
+                engine.ConfirmSimulatedAccount("unknown-third", Day1);
+                Assert(engine.Route(Signal("known-third", Day1)).Accepted,
+                    "risk rotation recovers only after ALL tracked accounts are reconciled");
+            }
+        }
+
+        private static void TestDurableExecutionLedger()
+        {
+            using (var engine = Setup(1))
+            {
+                RouteDecision d = engine.Route(Signal("protected", Day1));
+                Assert(d.Accepted, "reservation created for execution ledger");
+                Reservation r = engine.Snapshot().Reservations.Single();
+                EntryProtectionRecord ledger = ExecutionSafety.Reserve(r, Day1);
+                engine.PersistProtection(ledger);
+                Assert(engine.Snapshot().ExecutionProtection.Count == 1,
+                    "protection ledger serializes inside engine state");
+                ExecutionSafety.Accepted(ledger, "broker-entry", Day1.AddSeconds(1));
+                ExecutionSafety.EntryFill(ledger, "fill-1", 1, Day1.AddSeconds(2));
+                engine.PersistProtection(ledger);
+                Assert(engine.Snapshot().ExecutionProtection.Single().FilledContracts == 1,
+                    "partial broker fill stored durably");
+                bool regressed = false;
+                try
+                {
+                    engine.PersistProtection(ExecutionSafety.Reserve(r, Day1));
+                }
+                catch (InvalidOperationException) { regressed = true; }
+                Assert(regressed, "older execution state cannot replace newer broker fill");
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -495,8 +534,10 @@ namespace PropRotation.Simulation
             TestUnverifiedFirmProfiles();
             TestNeutralSignalAudit();
             TestExecutionProtectionLifecycle();
+            TestUnknownAccountGlobalHedgeLock();
+            TestDurableExecutionLedger();
             Console.WriteLine("SELF-TEST PASS: " + count
-                + " assertions across 13 deterministic suites.");
+                + " assertions across 15 deterministic suites.");
         }
     }
 }
