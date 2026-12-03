@@ -79,6 +79,11 @@ namespace PropRotation.Core
                 var draft = StateCodec.Copy(state);
                 if (draft.Accounts.Any(a => a.Id == account.Id))
                     throw new InvalidOperationException("Account already exists");
+                if (String.IsNullOrWhiteSpace(account.BrokerAccountId))
+                    throw new ArgumentException("Broker account identifier required");
+                if (draft.Accounts.Any(a => a.BrokerAccountId == account.BrokerAccountId
+                    && a.Status != AccountStatus.Closed))
+                    throw new InvalidOperationException("Broker account is already tracked");
                 if (draft.Accounts.Count(x => x.Status != AccountStatus.Closed
                     && x.Status != AccountStatus.Failed)
                     >= draft.Settings.MaxAccountsAcrossFirms)
@@ -99,6 +104,8 @@ namespace PropRotation.Core
                 copy.Status = AccountStatus.Paused; // always manually activate
                 copy.ManuallyEnabled = false;
                 copy.BrokerReconciled = false; // never trust registration alone
+                copy.BrokerDataAuthoritative = false;
+                copy.BrokerConnected = false;
                 draft.Accounts.Add(copy);
                 Commit(draft);
             }
@@ -609,6 +616,8 @@ namespace PropRotation.Core
             {
                 var draft = StateCodec.Copy(state);
                 AccountRecord a = Find(draft, accountId);
+                if (a.Status == AccountStatus.Active)
+                    throw new InvalidOperationException("Pause account before removal");
                 if (a.OpenPositions != 0 || a.WorkingOrders != 0
                     || a.ReservedWorstCaseLoss != 0)
                     throw new InvalidOperationException("Open exposure cannot close");
