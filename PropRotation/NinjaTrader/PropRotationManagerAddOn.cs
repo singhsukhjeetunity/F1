@@ -167,6 +167,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBox log = new TextBox();
 
         private readonly TextBox accountId = Field("SIM-001", 145);
+        private readonly ListBox ntAccountChoices = new ListBox();
         private readonly ComboBox profileId = new ComboBox();
         private readonly ComboBox accountStage = new ComboBox();
         private readonly TextBox signalStop = Field("25", 75);
@@ -201,7 +202,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (instance == null)
                 throw new InvalidOperationException("Manager state unavailable. Fail closed.");
             engine = instance;
-            Caption = "Futures Prop Manager | SIMULATION";
+            Caption = "Futures Prop Manager | REGISTRATION ONLY";
             Width = 1400;
             Height = 820;
             MinWidth = 950;
@@ -229,8 +230,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             var actions = new WrapPanel { Margin = new Thickness(12, 5, 12, 8) };
             DockPanel.SetDock(actions, Dock.Top);
             actions.Children.Add(ActionButton("Refresh", Refresh, false));
-            actions.Children.Add(ActionButton("Begin simulation day", BeginDay, false));
-            actions.Children.Add(ActionButton("Arm simulation", () => engine.ArmSimulation(), false));
             actions.Children.Add(ActionButton("STOP NEW ROUTING", () => engine.SetGlobalKill(true), true));
             actions.Children.Add(ActionButton("Reset stop (disarmed)", () => engine.SetGlobalKill(false), false));
             root.Children.Add(actions);
@@ -248,14 +247,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             root.Children.Add(tabs);
             tabs.AddNTTabPage(new PropRotationTabPage("Accounts", BuildAccounts()));
             tabs.AddNTTabPage(new PropRotationTabPage("Rotation", BuildRotation()));
-            tabs.AddNTTabPage(new PropRotationTabPage("Risk", BuildRisk()));
-            tabs.AddNTTabPage(new PropRotationTabPage("Simulation", BuildSimulation()));
             tabs.AddNTTabPage(new PropRotationTabPage("Settings", BuildSettings()));
-
-            runSimulation = ActionButton("Run synthetic scenario", StartMonteCarlo, false);
-            var simulationButtons = (WrapPanel)((StackPanel)((TabItem)tabs.Items[3]).Content).Children[1];
-            simulationButtons.Children.Add(runSimulation);
-            simulationButtons.Children.Add(ActionButton("Replay historical signal CSV...", StartCsvReplay, false));
 
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             timer.Tick += (sender, args) => Refresh();
@@ -328,36 +320,41 @@ namespace NinjaTrader.NinjaScript.AddOns
         private UIElement BuildAccounts()
         {
             var panel = Page();
-            panel.Children.Add(Note("Simulated account registry. The buttons here do not register, connect, trade or change real Tradovate accounts."));
+            panel.Children.Add(Note("Choose accounts already visible in NinjaTrader. Registration stores a PAUSED mapping only; it cannot connect, trade or read real firm limits."));
             var tools = new WrapPanel();
-            Add(tools, "Account ID", accountId);
-
-            profileId.Width = 225;
+            profileId.Width = 245;
             profileId.Margin = new Thickness(4);
-            profileId.ItemsSource = engine.Snapshot().Firms.Select(x => x.Id).ToArray();
+            profileId.ItemsSource = engine.Snapshot().Firms
+                .Where(p => p.Reviewed).Select(p => p.Id).ToArray();
             if (profileId.Items.Count > 0) profileId.SelectedIndex = 0;
-            Add(tools, "Firm profile", profileId);
-
-            accountStage.Width = 110;
+            Add(tools, "Firm/size", profileId);
+            accountStage.Width = 125;
             accountStage.Margin = new Thickness(4);
             accountStage.ItemsSource = new[] { "Evaluation", "Funded" };
             accountStage.SelectedIndex = 0;
             Add(tools, "Stage", accountStage);
-            tools.Children.Add(ActionButton("Register (paused)", RegisterAccount, false));
-            tools.Children.Add(ActionButton("Confirm SIM", ConfirmSelected, false));
-            tools.Children.Add(ActionButton("Resume SIM", () => PauseSelected(false), false));
-            tools.Children.Add(ActionButton("Pause SIM", () => PauseSelected(true), false));
-            tools.Children.Add(ActionButton("Close flat account", CloseSelected, false));
+            tools.Children.Add(ActionButton("Track selected NT accounts", RegisterAccount, false));
             panel.Children.Add(tools);
-
-            accountsSummary.Margin = new Thickness(8, 8, 8, 5);
+            panel.Children.Add(Note("Connected accounts (select multiple using Ctrl or Shift). No IDs need typing."));
+            ntAccountChoices.SelectionMode = SelectionMode.Extended;
+            ntAccountChoices.MinHeight = 90;
+            ntAccountChoices.MaxHeight = 135;
+            ntAccountChoices.Margin = new Thickness(8, 0, 8, 7);
+            panel.Children.Add(ntAccountChoices);
+            var actions = new WrapPanel();
+            actions.Children.Add(ActionButton("Pause", () => PauseSelected(true), false));
+            actions.Children.Add(ActionButton("Resume tracking only", () => PauseSelected(false), false));
+            actions.Children.Add(ActionButton("Remove from manager", ArchiveSelected, true));
+            panel.Children.Add(actions);
+            accountsSummary.Margin = new Thickness(8, 6, 8, 6);
+            accountsSummary.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(accountsSummary);
             accountsGrid.IsReadOnly = true;
             accountsGrid.AutoGenerateColumns = true;
             accountsGrid.CanUserAddRows = false;
             accountsGrid.CanUserDeleteRows = false;
             accountsGrid.SelectionMode = DataGridSelectionMode.Single;
-            accountsGrid.MinHeight = 260;
+            accountsGrid.MinHeight = 250;
             panel.Children.Add(accountsGrid);
             return panel;
         }
@@ -365,30 +362,14 @@ namespace NinjaTrader.NinjaScript.AddOns
         private UIElement BuildRotation()
         {
             var panel = Page();
-            panel.Children.Add(Note("One unique synthetic signal → one eligible account. Latest reservations are immutable; real strategy signals are NOT connected."));
-            var inputs = new WrapPanel();
-            Add(inputs, "Stop (MNQ points)", signalStop);
-            Add(inputs, "Gross result (R)", signalResultR);
-            direction.Width = 85;
-            direction.Margin = new Thickness(4);
-            direction.ItemsSource = new[] { "LONG", "SHORT" };
-            direction.SelectedIndex = 0;
-            Add(inputs, "Side", direction);
-            inputs.Children.Add(ActionButton("Send + settle SIM signal", SendSyntheticSignal, false));
-            panel.Children.Add(inputs);
+            panel.Children.Add(Note("Rotation decisions, account priority and reservations will appear here once the strategy-neutral signal and verified broker adapter are connected. No trades are sent by this screen."));
             rotationSummary.Margin = new Thickness(8, 8, 8, 5);
+            rotationSummary.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(rotationSummary);
             reservationsGrid.AutoGenerateColumns = true;
             reservationsGrid.IsReadOnly = true;
-            reservationsGrid.MinHeight = 230;
+            reservationsGrid.MinHeight = 300;
             panel.Children.Add(reservationsGrid);
-            log.IsReadOnly = true;
-            log.TextWrapping = TextWrapping.Wrap;
-            log.AcceptsReturn = true;
-            log.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            log.Height = 90;
-            log.Margin = new Thickness(6, 5, 6, 5);
-            panel.Children.Add(log);
             return panel;
         }
 
@@ -446,14 +427,13 @@ namespace NinjaTrader.NinjaScript.AddOns
         private UIElement BuildSettings()
         {
             var panel = Page();
-            panel.Children.Add(Note("INSTALLATION: The AddOn and shared C# sources are compiled once using NinjaScript Editor (F5). Daily use is entirely through Control Center > New > Futures Prop Manager."));
-            panel.Children.Add(Note("EXECUTION MODE: SIMULATION ONLY. Live order submission, risk enforcement across real accounts, protective OCO transmission, and broker emergency flatten are NOT implemented."));
-            panel.Children.Add(Note("RESTART: account registration, reservations, pause states and stop flag survive via an atomic XML state file. The engine always starts disarmed and requires a fresh simulated confirmation."));
-            panel.Children.Add(Note("STATE: %LOCALAPPDATA%\\NinjaTrader 8\\FuturesPropManager\\account-state.xml. Do not manually edit this file while NinjaTrader runs."));
-            panel.Children.Add(Note("PREVIEW: the existing Four-Model Portfolio remains unchanged and does not currently publish raw signal opportunities to this AddOn. Running it independently will not be managed or rotated."));
-            panel.Children.Add(ActionButton("Show connected NT8 account names (READ ONLY)", ShowBrokerAccountNames, false));
-            brokerNames.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(BuildRisk());
+            panel.Children.Add(Note("Live execution: DISABLED. Existing Four-Model Portfolio orders are independent of this manager. The stop switch blocks manager routing only, not ordinary NinjaTrader strategies."));
+            panel.Children.Add(Note("To add/remove real connections, use NinjaTrader Control Center > Connections > configure. To remove a single provider-owned live account, contact the provider if it cannot be removed from that connection."));
+            panel.Children.Add(Note("Persisted state: %LOCALAPPDATA%\\NinjaTrader 8\\FuturesPropManager\\account-state.xml. Engine starts disarmed after restarts."));
+            panel.Children.Add(ActionButton("List NinjaTrader account names (read-only)", ShowBrokerAccountNames, false));
             brokerNames.Margin = new Thickness(8);
+            brokerNames.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(brokerNames);
             return panel;
         }
@@ -484,29 +464,72 @@ namespace NinjaTrader.NinjaScript.AddOns
                 .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
 
+        private static string BrokerAccountKey(NinjaTrader.Cbi.Account account)
+        {
+            string connection = account.Connection == null ? "UNKNOWN"
+                : account.Connection.Name;
+            return connection + " :: " + account.Name;
+        }
+
+        private static List<string> AvailableAccountKeys()
+        {
+            lock (NinjaTrader.Cbi.Account.All)
+                return NinjaTrader.Cbi.Account.All.Select(BrokerAccountKey)
+                    .Distinct(StringComparer.Ordinal)
+                    .OrderBy(key => key, StringComparer.Ordinal).ToList();
+        }
+
+        private void RefreshAvailableAccounts()
+        {
+            var keys = AvailableAccountKeys();
+            var selected = ntAccountChoices.SelectedItems.Cast<string>().ToList();
+            if (!keys.SequenceEqual(ntAccountChoices.Items.Cast<string>()))
+            {
+                ntAccountChoices.ItemsSource = keys;
+                foreach (string id in selected)
+                    if (keys.Contains(id)) ntAccountChoices.SelectedItems.Add(id);
+            }
+        }
+
         private void RegisterAccount()
         {
-            EngineState snapshot = engine.Snapshot();
-            string profile = profileId.SelectedItem as string;
-            FirmProfile p = snapshot.Firms.FirstOrDefault(x => x.Id == profile);
-            if (p == null) throw new InvalidOperationException("Select a reviewed firm profile");
+            string[] selected = ntAccountChoices.SelectedItems.Cast<string>().ToArray();
+            if (selected.Length == 0)
+                throw new InvalidOperationException("Select one or more accounts from NinjaTrader.");
+            EngineState snap = engine.Snapshot();
+            string firmId = profileId.SelectedItem as string;
+            FirmProfile p = snap.Firms.FirstOrDefault(x => x.Id == firmId);
+            if (p == null || !p.Reviewed)
+                throw new InvalidOperationException("Select a reviewed firm/size profile.");
             bool funded = accountStage.SelectedIndex == 1;
-            string id = accountId.Text.Trim();
-            engine.Register(new AccountRecord
+            int tracked = 0;
+            foreach (string key in selected)
             {
-                Id = id, BrokerAccountId = "SIM-" + id,
-                ProfileId = p.Id,
-                Stage = funded ? AccountStage.Funded : AccountStage.Evaluation,
-                InitialBalance = p.AccountSize, Balance = p.AccountSize,
-                Equity = p.AccountSize, PeakEndOfDayBalance = p.AccountSize,
-                PeakIntradayEquity = p.AccountSize,
-                DrawdownFloor = p.AccountSize - p.MaxLoss,
-                BrokerPermittedMicroContracts = funded ?
-                    p.FundedStartingMicro : p.EvaluationMaxMicro,
-                FrozenScalingMicroContracts = p.FundedStartingMicro,
-                OpenSide = TradeSide.Flat, DailyLossLimit = 0m
-            });
-            Log("Registered SIM account " + id + ". Paused until confirmed.");
+                if (!AvailableAccountKeys().Contains(key))
+                    throw new InvalidOperationException("An account disconnected; refresh and retry.");
+                if (engine.Snapshot().Accounts.Any(a => a.BrokerAccountId == key
+                    && a.Status != AccountStatus.Closed))
+                    continue; // Already tracked; never create two active mappings.
+                engine.Register(new AccountRecord
+                {
+                    Id = "TRACK-" + Guid.NewGuid().ToString("N"),
+                    BrokerAccountId = key,
+                    ProfileId = p.Id,
+                    Stage = funded ? AccountStage.Funded : AccountStage.Evaluation,
+                    InitialBalance = p.AccountSize,
+                    // Never fabricate live balances, drawdown floor or contract permissions.
+                    Balance = 0m, Equity = 0m, DrawdownFloor = 0m,
+                    BrokerPermittedMicroContracts = 0,
+                    BrokerConnected = false,
+                    BrokerReconciled = false,
+                    BrokerDataAuthoritative = false,
+                    OpenSide = TradeSide.Flat
+                });
+                tracked++;
+            }
+            MessageBox.Show("Tracked " + tracked + " account(s), all PAUSED. "
+                + "This does NOT authorize live trading.", "Account registry",
+                MessageBoxButton.OK, MessageBoxImage.Information);
             Refresh();
         }
 
@@ -520,6 +543,24 @@ namespace NinjaTrader.NinjaScript.AddOns
         private void PauseSelected(bool paused)
         {
             engine.SetManualPause(SelectedAccount(), paused);
+            Refresh();
+        }
+
+        private void ArchiveSelected()
+        {
+            string id = SelectedAccount();
+            AccountRecord account = engine.Snapshot().Accounts.First(x => x.Id == id);
+            if (account.Status != AccountStatus.Paused)
+                throw new InvalidOperationException("Pause this account before removal.");
+            if (account.OpenPositions != 0 || account.WorkingOrders != 0
+                || account.ReservedWorstCaseLoss != 0)
+                throw new InvalidOperationException("Open exposure or reservations prevent removal.");
+            if (MessageBox.Show("Remove " + account.BrokerAccountId
+                + " from active manager rotation? Its audit record remains saved. "
+                + "It will still exist in NinjaTrader.",
+                "Confirm account archive", MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            engine.MarkClosed(id);
             Refresh();
         }
 
@@ -769,51 +810,53 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void Refresh()
         {
+            RefreshAvailableAccounts();
             EngineState s = engine.Snapshot();
-            status.Foreground = s.GlobalKill ? Brushes.DarkRed : Brushes.DarkSlateGray;
-            status.Text = (s.GlobalKill ? "STOP ENABLED" : "SIMULATION STATE")
-                + "   |   Accounts: " + s.Accounts.Count
-                + "   |   Signals: " + s.ReceivedSignals
-                + "   |   Allocated: " + s.AllocatedSignals
-                + "   |   Net payouts: $" + s.TotalPayoutsNet.ToString("F2")
-                + "   |   LIVE ORDERS: DISABLED";
-            accountsSummary.Text = "Simulation accounts: " + s.Accounts.Count
-                + ". Select one row for individual controls. Executable risk uses the stop distance in Rotation.";
+            status.Foreground = Brushes.DarkRed;
+            status.Text = (s.GlobalKill ? "MANAGER STOP ACTIVE" : "LIVE ROUTING DISABLED")
+                + " | Broker account reconciliation: NOT IMPLEMENTED"
+                + " | Existing NinjaTrader strategy orders are NOT affected.";
             string selected = (accountsGrid.SelectedItem as AccountRow) == null
                 ? "" : ((AccountRow)accountsGrid.SelectedItem).AccountId;
-            var example = TestSignal(SafeStop(), TradeSide.Long);
-            DateTime now = DateTime.UtcNow;
+            HashSet<string> listed = new HashSet<string>(
+                AvailableAccountKeys(), StringComparer.Ordinal);
             var rows = new List<AccountRow>();
-            foreach (AccountRecord a in s.Accounts.OrderBy(x => x.Id))
+            foreach (AccountRecord a in s.Accounts
+                .Where(x => x.Status != AccountStatus.Closed).OrderBy(x => x.BrokerAccountId))
             {
                 FirmProfile p = AccountRules.ProfileFor(s, a);
-                if (p == null) continue;
-                Candidate risk = DynamicRisk.Evaluate(s, a, example, now);
+                bool verified = a.BrokerConnected && a.BrokerReconciled
+                    && a.BrokerDataAuthoritative;
                 rows.Add(new AccountRow
                 {
                     AccountId = a.Id,
-                    Firm = p.Firm,
-                    Size = p.AccountSize,
+                    Firm = p == null ? "UNKNOWN" : p.Firm,
+                    Size = p == null ? 0 : p.AccountSize,
                     Stage = a.Stage.ToString(),
                     Status = a.Status.ToString(),
-                    Balance = a.Balance,
-                    Drawdown = AccountRules.RemainingDrawdown(a),
-                    CashRisk = risk.ExecutableRisk,
-                    Queue = risk.Eligible ? risk.Queue.ToString() : "Blocked",
-                    Priority = risk.Eligible ? risk.Tier.ToString() : "-",
+                    Balance = verified ? a.Balance : 0m,
+                    Drawdown = verified ? AccountRules.RemainingDrawdown(a) : 0m,
+                    CashRisk = 0m,
+                    Queue = verified ? "Needs signal" : "BLOCKED",
+                    Priority = "-",
                     DailyTrades = a.TodayTradeCount,
-                    Progress = a.Stage == AccountStage.Evaluation
-                        ? (100m * AccountRules.EvaluationProgress(a, p)).ToString("F1") + "%"
-                        : a.PayoutCycleProfit.ToString("F2") + " cycle",
-                    Connection = a.BrokerReconciled ? "SIM confirmed" : "Unconfirmed"
+                    Progress = verified ? (a.Stage == AccountStage.Evaluation
+                        ? AccountRules.EvaluationProgress(a, p).ToString("P1")
+                        : a.PayoutCycleProfit.ToString("C2")) : "UNVERIFIED",
+                    Connection = listed.Contains(a.BrokerAccountId)
+                        ? "Listed, NOT reconciled" : "MISSING"
                 });
             }
             accountsGrid.ItemsSource = rows;
-            var restore = rows.FirstOrDefault(x => x.AccountId == selected);
-            if (restore != null) accountsGrid.SelectedItem = restore;
-            rotationSummary.Text = "Confirmed routed signals: " + s.AllocatedSignals
-                + "  |  Unique seen: " + s.SeenSignalIds.Count
-                + "  |  Reservations: " + s.Reservations.Count;
+            AccountRow previous = rows.FirstOrDefault(x => x.AccountId == selected);
+            if (previous != null) accountsGrid.SelectedItem = previous;
+            accountsSummary.Text = rows.Count + " tracked account(s). "
+                + "Zero displayed balances are placeholders—not verified broker balances. "
+                + "All newly registered accounts start PAUSED, with zero executable risk.";
+            rotationSummary.Text = "Reservations: " + s.Reservations.Count
+                + " | Received signals: " + s.ReceivedSignals
+                + " | Allocated: " + s.AllocatedSignals
+                + " | Unlinked: strategy does not publish signals to this manager.";
             reservationsGrid.ItemsSource = s.Reservations
                 .OrderByDescending(x => x.ReservedUtc).Take(100)
                 .Select(x => new ReservationRow
@@ -825,15 +868,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                     CashRisk = x.CashRisk,
                     State = x.State.ToString()
                 }).ToList();
-
             RiskBands b = s.Bands.FirstOrDefault(x => x.AccountSize == 25000);
             if (b != null)
-                riskSummary.Text = "25K: normal ≥ $" + b.NormalMinimum
-                    + ", recovery ≥ $" + b.RecoveryMinimum
-                    + ", eval cap $" + b.EvaluationMax
-                    + ", funded cap $" + b.FundedMax
-                    + ", safety reserve $" + b.SafetyReserve
-                    + ". Actual account eligibility uses all relevant firm and daily limits.";
+                riskSummary.Text = "25K: Normal ≥ $" + b.NormalMinimum
+                    + ", Recovery ≥ $" + b.RecoveryMinimum
+                    + ", Eval cap $" + b.EvaluationMax
+                    + ", Funded cap $" + b.FundedMax
+                    + ", Reserve $" + b.SafetyReserve;
         }
 
         private decimal SafeStop()
