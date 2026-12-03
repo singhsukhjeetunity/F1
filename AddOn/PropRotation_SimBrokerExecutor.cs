@@ -267,7 +267,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     TradeSignal signal = PropRotationSignalCopy(source);
                     signal.CreatedUtc = DateTime.UtcNow;
                     signal.SessionAndNewsVerified = true; // LOCAL SIM TEST ONLY
-                    RouteDecision route = engine.Route(signal);
+                    RouteDecision route = engine.RouteApprovedLocalSim(signal);
                     if (!route.Accepted)
                     {
                         engine.ObserveSignal(source, "SKIPPED: " + route.Reason);
