@@ -23,6 +23,11 @@ namespace PropRotation.Core
             state = loaded ?? DefaultProfiles.CreateSimulationDefaults();
             if (state.SchemaVersion != 1)
                 throw new InvalidOperationException("Unknown state schema; fail closed");
+            // Non-destructive template migration: add only NEW IDs, never
+            // rewrite a user's purchased account configuration or risk band.
+            foreach (FirmProfile template in DefaultProfiles.CreateSimulationDefaults().Firms)
+                if (!state.Firms.Any(p => p.Id == template.Id))
+                    state.Firms.Add(template);
             // Any previous broker confirmation EXPIRES on process restart.
             // Reconciliation/confirmation must occur again before routing,
             // even if the saved account timestamp was only seconds old.
@@ -89,7 +94,11 @@ namespace PropRotation.Core
                     >= draft.Settings.MaxAccountsAcrossFirms)
                     throw new InvalidOperationException("Global account capacity reached");
                 FirmProfile p = AccountRules.ProfileFor(draft, account);
-                if (p == null || !p.Reviewed)
+                if (p == null)
+                    throw new InvalidOperationException("Firm profile missing");
+                // Unverified profiles MAY be tracked for UI registration
+                // but can never pass the automated eligibility gate.
+                if (state.Mode != ExecutionMode.Simulation && !p.Reviewed)
                     throw new InvalidOperationException("Firm profile unverified");
                 int firmCount = draft.Accounts.Count(x => x.Status != AccountStatus.Closed
                     && x.Status != AccountStatus.Failed
@@ -218,8 +227,14 @@ namespace PropRotation.Core
 
         public void AddUnverifiedFirmProfile(FirmProfile profile)
         {
-            if (profile == null || String.IsNullOrWhiteSpace(profile.Id))
-                throw new ArgumentException("Profile ID required");
+            if (profile == null || String.IsNullOrWhiteSpace(profile.Id)
+                || String.IsNullOrWhiteSpace(profile.Firm)
+                || profile.AccountSize <= 0
+                || profile.MaxFirmAccounts < 1
+                || profile.MaxFundedAccounts < 1
+                || profile.MaxFundedAccounts > profile.MaxFirmAccounts
+                || profile.MaxLoss <= 0 || profile.EvaluationProfitTarget <= 0)
+                throw new ArgumentException("Incomplete firm profile; tracking registration refused");
             lock (sync)
             {
                 var draft = StateCodec.Copy(state);
