@@ -67,6 +67,7 @@ namespace NinjaTrader.Core
 namespace NinjaTrader.Cbi
 {
     public enum Mode { Live, Simulation }
+    public enum Provider { Simulator, Broker }
     // Real NT8 also declares AccountStatus in NinjaTrader.Cbi.
     // Include it so a future unqualified core AccountStatus use fails CI.
     public enum AccountStatus { Connected, Disconnected, Unknown }
@@ -146,6 +147,8 @@ namespace NinjaTrader.Cbi
     public sealed class Account
     {
         public static readonly IList<Account> All = new List<Account>();
+        // Account-level provider is NOT the data connection's Mode.
+        public Provider Provider { get; set; } = Provider.Simulator;
         public string Name { get; set; }
         public Connection Connection { get; set; }
         public IList<Position> Positions { get; set; } = new List<Position>();
