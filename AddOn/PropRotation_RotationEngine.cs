@@ -624,6 +624,18 @@ namespace PropRotation.Core
 
         public RouteDecision Route(TradeSignal signal)
         {
+            return RouteInternal(signal, false);
+        }
+
+        public RouteDecision RouteApprovedLocalSim(TradeSignal signal)
+        {
+            // Additional hard filter: unapproved SIM mappings may never
+            // receive market orders, even if manually marked active.
+            return RouteInternal(signal, true);
+        }
+
+        private RouteDecision RouteInternal(TradeSignal signal, bool approvedLocalSimOnly)
+        {
             if (signal == null || String.IsNullOrWhiteSpace(signal.Id))
                 throw new ArgumentException("Unique signal ID required");
             lock (sync)
@@ -651,6 +663,7 @@ namespace PropRotation.Core
                 else
                 {
                     List<Candidate> choices = draft.Accounts
+                        .Where(a => !approvedLocalSimOnly || a.LocalSimApproved)
                         .Select(a => DynamicRisk.Evaluate(draft, a,
                             signal, signal.CreatedUtc))
                         .Where(x => x.Eligible && x.Queue != RiskQueue.Parked)
