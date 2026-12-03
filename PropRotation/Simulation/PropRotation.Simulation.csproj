@@ -12,5 +12,6 @@
     <Compile Include="../Core/*.cs" Link="Core/%(Filename)%(Extension)" />
     <Compile Include="Program.cs" />
     <Compile Include="SelfTests.cs" />
+    <Compile Include="Sweep.cs" />
   </ItemGroup>
 </Project>
