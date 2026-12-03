@@ -65,14 +65,37 @@ namespace NinjaTrader.Core
 }
 namespace NinjaTrader.Cbi
 {
-    public sealed class Connection
+    public enum ConnectionStatus { Disconnected, Connected, ConnectionLost }
+    public enum Currency { UsDollar }
+    public enum AccountItem { CashValue, NetLiquidation, RealizedProfitLoss, UnrealizedProfitLoss }
+    public enum MarketPosition { Flat, Long, Short }
+    public enum OrderState { Unknown, Working, PartFilled, Submitted, Accepted, CancelPending, Filled, Cancelled, Rejected }
+    public sealed class ConnectionOptions
     {
         public string Name { get; set; }
+    }
+    public sealed class Connection
+    {
+        public ConnectionOptions Options { get; set; } = new ConnectionOptions();
+        public ConnectionStatus Status { get; set; }
+        public ConnectionStatus PriceStatus { get; set; }
+    }
+    public sealed class Position
+    {
+        public MarketPosition MarketPosition { get; set; }
+        public int Quantity { get; set; }
+    }
+    public sealed class Order
+    {
+        public OrderState OrderState { get; set; }
     }
     public sealed class Account
     {
         public static readonly IList<Account> All = new List<Account>();
         public string Name { get; set; }
         public Connection Connection { get; set; }
+        public IList<Position> Positions { get; set; } = new List<Position>();
+        public IList<Order> Orders { get; set; } = new List<Order>();
+        public double Get(AccountItem item, Currency currency) { return 0; }
     }
 }
