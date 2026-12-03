@@ -353,6 +353,37 @@ namespace PropRotation.Core
             }
         }
 
+        // Ledger for a FUTURE qualified execution gateway. Writing this
+        // does not authorize order transmission or clear any reservation.
+        public void PersistProtection(EntryProtectionRecord updated)
+        {
+            if (updated == null || String.IsNullOrWhiteSpace(updated.ReservationId))
+                throw new ArgumentException("Protection record required");
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                if (draft.ExecutionProtection == null)
+                    draft.ExecutionProtection = new List<EntryProtectionRecord>();
+                if (!draft.Reservations.Any(x => x.Id == updated.ReservationId
+                    && x.AccountId == updated.AccountId))
+                    throw new InvalidOperationException("No matching persisted reservation");
+                var old = draft.ExecutionProtection.FirstOrDefault(
+                    x => x.ReservationId == updated.ReservationId);
+                if (old != null)
+                {
+                    if (updated.LastEventUtc < old.LastEventUtc
+                        || updated.FilledContracts < old.FilledContracts)
+                        throw new InvalidOperationException(
+                            "Out-of-order / regressed execution state refused");
+                    draft.ExecutionProtection.Remove(old);
+                }
+                // Deep-copy through engine state persistence; caller cannot
+                // mutate the durable state by retaining this object.
+                draft.ExecutionProtection.Add(updated);
+                Commit(draft);
+            }
+        }
+
         // Audit a real NinjaTrader signal without making any allocation.
         // Production routing must not be inferred from audit visibility.
         public void ObserveSignal(TradeSignal signal, string result)
