@@ -1,77 +1,96 @@
-FUTURES PROP MANAGER — NINJATRADER 8 GUI INSTALLATION
-==================================================
+FUTURES PROP MANAGER - NINJATRADER 8 (THREE TAB EDITION)
+========================================================
+This is an ACCOUNT REGISTRY / CONFIGURATION PROTOTYPE, NOT
+live rotation software. No trades, broker orders, cancels, or
+liquidations can be sent by this AddOn.
 
-CURRENT STATUS: SIMULATION ONLY.
-THE PACKAGE CANNOT SUBMIT LIVE ORDERS OR MANAGE REAL PROP ACCOUNTS.
-
-You do not need the command prompt, .NET SDK or a web application.
-
-INSTALL (Windows VPS, using File Explorer and NinjaTrader only)
-----------------------------------------------------------------
-1. Download the newest successful CI artifact named
-   PropRotation_NT8_Source_Install from the GitHub repository's
-   Actions > "Prop Rotation - Build and Safety Tests" workflow.
-   GitHub delivers the artifact as a ZIP file.
-2. Right-click the downloaded ZIP > Extract All.
-3. In the extracted folder, open AddOns.
-   It contains ten .cs SOURCE files, named PropRotation_*.cs\n   plus PropRotationManagerAddOn.cs.
-4. Close any older Futures Prop Manager windows in NinjaTrader.
-5. In File Explorer, paste ALL ten .cs files into:
+ONCE: INSTALL BY WINDOWS FILE EXPLORER AND NINJATRADER
+-----------------------------------------------------
+1. From GitHub Actions, open the newest SUCCESSFUL run of:
+   Prop Rotation - Build and Safety Tests
+2. Download the Artifacts ZIP "PropRotation_NT8_Source_Install".
+3. Extract ZIP using Windows Explorer.
+4. Open the extracted AddOns folder.
+5. Copy ALL SIX .cs source files into:
    Documents\NinjaTrader 8\bin\Custom\AddOns\
-   If your NinjaTrader custom folder is under OneDrive, use the path
-   your NinjaTrader installation actually uses.
-   DO NOT copy the package's AddOns folder as an extra nested AddOns
-   directory; copy the .cs files themselves.
-6. Do NOT leave additional copies of PropRotation.Core classes or
-   PropRotationManagerAddOn.cs anywhere under bin\Custom.
-   Duplicate source files will produce duplicate-type compile errors.
-7. In NinjaTrader Control Center select New > NinjaScript Editor,
-   then press F5 (or right-click > Compile).
-8. Check that the NinjaScript Errors pane has ZERO errors.
-9. Open Control Center > New > Futures Prop Manager.
-   You should see a window with five tabs:
-   Accounts | Rotation | Risk | Simulation | Settings.
+   Files:
+   PropRotation_Models.cs
+   PropRotation_RulesAndRisk.cs
+   PropRotation_RotationEngine.cs
+   PropRotation_Persistence.cs
+   PropRotation_Ports.cs
+   PropRotationManagerAddOn.cs
+6. If you previously installed the TEN-file demo, remove its
+   old PropRotation_SimProgram.cs, PropRotation_CsvReplay.cs,
+   PropRotation_Sweep.cs and PropRotation_SelfTests.cs from
+   bin\Custom\AddOns before compiling. Do not keep duplicate
+   copies of PropRotation_* or the AddOn source anywhere under
+   Documents\NinjaTrader 8\bin\Custom.
+7. In NinjaTrader, open Control Center > New > NinjaScript Editor,
+   press F5. Correct ANY error before further steps.
+8. Open Control Center > New > Futures Prop Manager.
+9. You will see exactly THREE tabs: Accounts | Rotation | Settings.
 
-This is a source-install package, NOT an officially exported
-NinjaScript Add-On archive; do NOT use Tools > Import > NinjaScript
-Add-On on this source zip.
+Do not use Tools > Import > NinjaScript Add-On: this is a
+SOURCE ZIP, not a packaged NinjaScript export.
 
-FIRST SIMULATION (NO BROKER ACCOUNT OR LIVE TRADE)
---------------------------------------------------
-1. Accounts > enter SIM-001, choose the LucidFlex 25K profile,
-   click "Register (paused)".
-2. Select SIM-001 in the account grid, click "Confirm SIM", then
-   "Resume SIM". This is fictional broker confirmation.
-3. Click "Begin simulation day" at the top.
-4. Click "Arm simulation" at the top.
-5. Rotation > enter 25-point stop, +1.5R outcome, choose LONG,
-   then click "Send + settle SIM signal".
-   The account receives one synthetic trade; no broker is contacted.
-6. Simulation > choose accounts=5, trading days=20, signals/day=20,
-   runs=3; click "Run synthetic scenario".
-7. Risk > edit the experiment parameters and save.
-8. Accounts > inspect balances, executable risk, queue and status.
-9. Click STOP NEW ROUTING to disable NEW SIM routing decisions.
-   This is NOT a broker cancel/flatten button.
+ADDING MULTIPLE ACCOUNTS TO NINJATRADER
+--------------------------------------
+1. Control Center > Connections > configure. Add the supported
+   Tradovate/broker connection, if the provider allows it.
+2. Connect it via Control Center > Connections.
+3. Under Control Center > Accounts, verify each account appears.
+   Account visibility depends on your broker login and permissions.
+4. In Futures Prop Manager > Accounts, click Refresh.
+5. Hold Ctrl/Shift to select multiple connected account names.
+6. Choose the correct firm profile and eval/funded stage.
+7. Click "Track selected NT accounts".
+8. All account mappings start PAUSED with zero executable risk.
+   Registration does NOT verify balance, firm drawdown, scaling,
+   automation permission or payout status. Live routing is BLOCKED.
 
-ACCOUNT DETAILS
----------------
-- The AddOn runs inside the NinjaTrader process, not a separate app.
-- Closing/reopening its window does not reset its persistent state.
-- Engine state is stored at
-  %LOCALAPPDATA%\NinjaTrader 8\FuturesPropManager\account-state.xml
-- A restart requires re-confirming SIM state and manually re-arming.
-- Accounts listed in Settings are READ-ONLY NT8 account names.
-  Their balances, payouts, and firm rules are NOT monitored yet.
+REMOVING ACCOUNTS FROM F1'S MANAGER
+----------------------------------
+1. Futures Prop Manager > Accounts: select the mapped account.
+2. Pause it.
+3. Ensure there are no positions, working orders or reservations.
+4. Click "Remove from manager" and confirm. It is ARCHIVED in
+   the local manager; its history is retained for audit.
+5. In NinjaTrader Connections, disconnect the account's
+   connection if no longer used. A connection shared by other
+   accounts should remain connected.
+6. Removing a single live account from a provider login's account
+   list may require contacting the prop firm/provider. Deleting
+   NinjaTrader source code or GitHub branches is NOT needed.
 
-IMPORTANT LIMITATIONS
----------------------
-- The existing MNQ Four-Model Portfolio strategy is UNCHANGED.
-- The current strategy is NOT publishing its raw signals to the manager.
-- No Tradovate/prop firm LIVE routing, risk enforcement, OCO order
-  management, reconciliation, news feeds, or emergency liquidation.
-- Historical Monte Carlo uses synthetic assumptions, not verified ROI.
-- NT8 AddOn source code has NOT been compiled against actual NT8 binaries.
-  The GitHub Windows CI tests WPF syntax using API stubs only.
-- Do not use this system for funded or evaluation account execution.
-  A separately authorized, verified live integration is required.
+WHAT "F1" MEANS HERE
+--------------------
+The GitHub repository F1 currently contains the standalone
+MNQFourModelPortfolio strategy, NOT the deleted F1 Opening
+Candle strategy. The prop manager runs independently of it.
+You do NOT add a new chart strategy instance for each account
+to use this manager. A verified future signal-to-broker gateway
+will route each signal after the manager selects an account.
+THAT GATEWAY IS NOT YET IMPLEMENTED.
+
+SETTINGS / RESTART
+------------------
+Risk settings persist locally. Every NinjaTrader restart
+disarms the shared engine and invalidates previous broker
+confirmation. STOP NEW ROUTING currently blocks manager
+routing only; it does NOT cancel or flatten NinjaTrader orders.
+
+State path:
+%LOCALAPPDATA%\NinjaTrader 8\FuturesPropManager\account-state.xml
+
+SAFETY / NEXT DEVELOPMENT GATES
+-------------------------------
+- This AddOn has only been compiled in Windows CI against API STUBS,
+  not inside a real NinjaTrader 8 installation.
+- Existing Four-Model Portfolio strategy is UNMODIFIED and submits
+  orders independently if you enable it on a chart.
+- Live Tradovate routing, firm state reconciliation, bracket OCO,
+  disconnect handling, and emergency broker flatten are MISSING.
+- Do NOT use it to run prop evaluations or funded accounts until
+  actual NT8 compilation, live-order adapter, and Sim101 safety
+  tests have passed. No profitability / ROI claim is made.
