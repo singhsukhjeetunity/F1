@@ -164,6 +164,24 @@ namespace PropRotation.Core
             }
         }
 
+        public void UpdateRiskBands(RiskBands next)
+        {
+            if (next == null || next.AccountSize <= 0 ||
+                next.RecoveryMinimum <= 0 || next.NormalMinimum < next.RecoveryMinimum ||
+                next.EvaluationMax < 0 || next.FundedMax < 0 ||
+                next.SafetyReserve < 0)
+                throw new ArgumentException("Invalid risk band configuration");
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                RiskBands previous = draft.Bands.FirstOrDefault(
+                    b => b.AccountSize == next.AccountSize);
+                if (previous != null) draft.Bands.Remove(previous);
+                draft.Bands.Add(next);
+                Commit(draft);
+            }
+        }
+
         public void AddUnverifiedFirmProfile(FirmProfile profile)
         {
             if (profile == null || String.IsNullOrWhiteSpace(profile.Id))
