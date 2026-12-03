@@ -168,6 +168,12 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly ComboBox profileId = new ComboBox();
         private readonly ComboBox accountStage = new ComboBox();
 
+        private readonly TextBox newFirmName = Field("Other firm", 140);
+        private readonly TextBox newFirmSize = Field("50000", 95);
+        private readonly TextBox newFirmLoss = Field("2000", 80);
+        private readonly TextBox newFirmTarget = Field("3000", 80);
+        private readonly TextBox newFirmCapacity = Field("10", 55);
+        private readonly TextBox newFirmFundedCap = Field("5", 55);
         private readonly TextBox evalRisk = Field("0.50", 75);
         private readonly TextBox fundedRisk = Field("0.25", 75);
         private readonly TextBox tradesDaily = Field("1", 50);
@@ -309,7 +315,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             profileId.Width = 245;
             profileId.Margin = new Thickness(4);
             profileId.ItemsSource = engine.Snapshot().Firms
-                .Where(p => p.Reviewed).Select(p => p.Id).ToArray();
+                .Select(p => p.Id).OrderBy(x => x).ToArray();
             if (profileId.Items.Count > 0) profileId.SelectedIndex = 0;
             Add(tools, "Firm/size", profileId);
             accountStage.Width = 125;
@@ -384,6 +390,16 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             var panel = Page();
             panel.Children.Add(BuildRisk());
+            panel.Children.Add(Note("Custom firms are created as UNVERIFIED templates. They can be registered for tracking, but will never receive orders until all official restrictions and live integration are verified."));
+            var profiles = new WrapPanel();
+            Add(profiles, "Firm", newFirmName);
+            Add(profiles, "Account size", newFirmSize);
+            Add(profiles, "Max loss", newFirmLoss);
+            Add(profiles, "Evaluation target", newFirmTarget);
+            Add(profiles, "Total account cap", newFirmCapacity);
+            Add(profiles, "Funded cap", newFirmFundedCap);
+            profiles.Children.Add(ActionButton("Add UNVERIFIED firm", AddCustomFirm, false));
+            panel.Children.Add(profiles);
             panel.Children.Add(Note("Live execution: DISABLED. Existing Four-Model Portfolio orders are independent of this manager. The stop switch blocks manager routing only, not ordinary NinjaTrader strategies."));
             panel.Children.Add(Note("To add/remove real connections, use NinjaTrader Control Center > Connections > configure. To remove a single provider-owned live account, contact the provider if it cannot be removed from that connection."));
             panel.Children.Add(Note("Persisted state: %LOCALAPPDATA%\\NinjaTrader 8\\FuturesPropManager\\account-state.xml. Engine starts disarmed after restarts."));
@@ -392,6 +408,58 @@ namespace NinjaTrader.NinjaScript.AddOns
             brokerNames.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(brokerNames);
             return panel;
+        }
+
+        private void AddCustomFirm()
+        {
+            string firm = newFirmName.Text == null ? "" : newFirmName.Text.Trim();
+            if (firm.Length < 2 || firm.Length > 80)
+                throw new ArgumentException("Enter a firm name (2-80 characters).");
+            int size = int.Parse(newFirmSize.Text, CultureInfo.InvariantCulture);
+            int capacity = int.Parse(newFirmCapacity.Text, CultureInfo.InvariantCulture);
+            int fundedCap = int.Parse(newFirmFundedCap.Text, CultureInfo.InvariantCulture);
+            decimal loss = decimal.Parse(newFirmLoss.Text,
+                NumberStyles.Number, CultureInfo.InvariantCulture);
+            decimal target = decimal.Parse(newFirmTarget.Text,
+                NumberStyles.Number, CultureInfo.InvariantCulture);
+            if (size < 1000 || size > 10000000 || loss <= 0 || loss >= size
+                || target <= 0 || capacity < 1 || capacity > 100
+                || fundedCap < 1 || fundedCap > capacity)
+                throw new ArgumentException("Invalid profile limits.");
+            var profile = new FirmProfile
+            {
+                Id = "CUSTOM-" + Guid.NewGuid().ToString("N"),
+                Firm = firm,
+                Version = "CUSTOM-UNVERIFIED",
+                Reviewed = false,
+                AutomatedTradingPermitted = false,
+                CrossAccountAllocationPermitted = false,
+                HedgingProhibited = true,
+                AccountSize = size,
+                Drawdown = DrawdownKind.EndOfDayTrailing,
+                MaxLoss = loss,
+                EvaluationProfitTarget = target,
+                MaxFirmAccounts = capacity,
+                MaxFundedAccounts = fundedCap,
+                EvaluationMaxMicro = 0,
+                FundedStartingMicro = 0,
+                FundedHigherMicro = 0,
+                MinimumTradingDays = 0,
+                ConsistencyLimit = 0m,
+                MinimumPayout = 0m,
+                MaximumPayout = 0m,
+                PayoutFraction = 0m,
+                TraderSplit = 0m
+            };
+            engine.AddUnverifiedFirmProfile(profile);
+            profileId.ItemsSource = engine.Snapshot().Firms
+                .Select(x => x.Id).OrderBy(x => x).ToArray();
+            profileId.SelectedItem = profile.Id;
+            MessageBox.Show("Profile saved for tracking. Trading not permitted: "
+                + "rules, scaling and firm permissions remain unverified.",
+                "Unverified firm template", MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            Refresh();
         }
 
         private string SelectedAccount()
