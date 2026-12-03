@@ -297,6 +297,43 @@ namespace PropRotation.Simulation
                 "25-account simulated 3-firm capacity works");
         }
 
+        private static void TestHistoricalCsvReplay()
+        {
+            string path = Path.Combine(Path.GetTempPath(),
+                "prop-rotation-csv-" + Guid.NewGuid().ToString("N") + ".csv");
+            try
+            {
+                File.WriteAllLines(path, new[]
+                {
+                    "signal_id,utc_timestamp,trading_day,instrument,exposure_group,direction,stop_points,target_points,point_value,tick_size,commission_rt,slippage_ticks_side,realized_r",
+                    "h1,2026-06-01T13:00:00Z,2026-06-01,MNQ,NQ,LONG,25,37.5,2,0.25,1.50,2,1.5",
+                    "h2,2026-06-01T13:05:00Z,2026-06-01,MNQ,NQ,SHORT,25,37.5,2,0.25,1.50,2,-1"
+                });
+                var scenarios = new Scenario
+                {
+                    Accounts = 2, Days = 1, SignalsPerDay = 2,
+                    Runs = 1, Seed = 123
+                };
+                SimResult r = CsvReplay.Run(scenarios, path);
+                Assert(r.ReceivedSignals == 2, "CSV signals ingested");
+                Assert(r.AllocatedSignals == 2 && r.CompletedTrades == 2,
+                    "historical signals allocated once each");
+                Assert(r.Evaluations == 2 && r.Fees == 112m,
+                    "historical replay charges only synthetic registration fees");
+                string[] repeated = File.ReadAllLines(path);
+                repeated[2] = repeated[2].Replace("h2,", "h1,");
+                File.WriteAllLines(path, repeated);
+                bool failed = false;
+                try { CsvReplay.Read(path); }
+                catch (FormatException) { failed = true; }
+                Assert(failed, "duplicate historical IDs rejected at import");
+            }
+            finally
+            {
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -308,8 +345,9 @@ namespace PropRotation.Simulation
             TestEvaluationLifecycle();
             TestFundedPayout();
             TestSimulationAndLimits();
+            TestHistoricalCsvReplay();
             Console.WriteLine("SELF-TEST PASS: " + count
-                + " assertions across 8 deterministic suites.");
+                + " assertions across 9 deterministic suites.");
         }
     }
 }
