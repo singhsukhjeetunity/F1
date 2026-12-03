@@ -454,8 +454,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             Add(profiles, "Funded cap", newFirmFundedCap);
             profiles.Children.Add(ActionButton("Add UNVERIFIED firm", AddCustomFirm, false));
             panel.Children.Add(profiles);
-            panel.Children.Add(Note("Live execution: DISABLED. Existing Four-Model Portfolio orders are independent of this manager. The stop switch blocks manager routing only, not ordinary NinjaTrader strategies."));
-            panel.Children.Add(Note("To add/remove real connections, use NinjaTrader Control Center > Connections > configure. To remove a single provider-owned live account, contact the provider if it cannot be removed from that connection."));
+            panel.Children.Add(Note("LOCAL SIM entry + protective OCO routing is available behind explicit SIM approval and ARM. Actual funded, prop and live-account routing remains permanently blocked. The original Four-Model Portfolio trades independently and is not stopped by these controls."));
+            panel.Children.Add(Note("For this SIM test, create local accounts named Sim101, Sim102, etc., reset their cash to the selected firm size, and use a Simulation-mode connection (Simulated Data Feed or supported Playback). Real-provider accounts cannot be approved."));
+            panel.Children.Add(Note("To add/remove connections use NinjaTrader Control Center > Connections. The manager cannot add or delete brokerage accounts."));
             panel.Children.Add(Note("Persisted state: %LOCALAPPDATA%\\NinjaTrader 8\\FuturesPropManager\\account-state.xml. Engine starts disarmed after restarts."));
             panel.Children.Add(ActionButton("List NinjaTrader account names (read-only)", ShowBrokerAccountNames, false));
             brokerNames.Margin = new Thickness(8);
