@@ -14,9 +14,9 @@ INSTALL (Windows VPS, using File Explorer and NinjaTrader only)
    GitHub delivers the artifact as a ZIP file.
 2. Right-click the downloaded ZIP > Extract All.
 3. In the extracted folder, open AddOns.
-   It contains nine .cs SOURCE files, each beginning PropRotation_.
+   It contains ten .cs SOURCE files, named PropRotation_*.cs\n   plus PropRotationManagerAddOn.cs.
 4. Close any older Futures Prop Manager windows in NinjaTrader.
-5. In File Explorer, paste ALL nine .cs files into:
+5. In File Explorer, paste ALL ten .cs files into:
    Documents\NinjaTrader 8\bin\Custom\AddOns\
    If your NinjaTrader custom folder is under OneDrive, use the path
    your NinjaTrader installation actually uses.
