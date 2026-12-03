@@ -29,6 +29,8 @@ jobs:
         run: dotnet build PropRotation/NinjaTrader/CompileCheck/PropRotation.Net48.Simulation.csproj --configuration Release
       - name: WPF typecheck of native AddOn (NT8 API SHIMS ONLY)
         run: dotnet build PropRotation/NinjaTrader/CompileCheck/PropRotation.NT8.CompileCheck.csproj --configuration Release
+      - name: Two-account NT8 SIM execution smoke test (API stubs only)
+        run: dotnet run --project PropRotation/NinjaTrader/CompileCheck/PropRotation.NT8.CompileCheck.csproj --configuration Release --no-build
       - name: Build shared-core simulator
         run: dotnet build PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release
       - name: Deterministic fail-closed safety tests
