@@ -57,6 +57,7 @@ namespace NinjaTrader.Core
 {
     public static class Globals
     {
+        public static System.DateTime MaxDate { get { return System.DateTime.MaxValue; } }
         public static Dispatcher RandomDispatcher
         {
             get { return Dispatcher.CurrentDispatcher; }
@@ -70,26 +71,74 @@ namespace NinjaTrader.Cbi
     public enum Currency { UsDollar }
     public enum AccountItem { CashValue, NetLiquidation, RealizedProfitLoss, UnrealizedProfitLoss }
     public enum MarketPosition { Flat, Long, Short }
-    public enum OrderState { Unknown, Working, PartFilled, Submitted, Accepted, CancelPending, Filled, Cancelled, Rejected }
+    public enum OrderState { Initialized, Unknown, Working, PartFilled, Submitted, Accepted, CancelPending, Filled, Cancelled, Rejected }
+    public enum OrderAction { Buy, Sell, SellShort, BuyToCover }
+    public enum OrderType { Market, Limit, StopMarket }
+    public enum OrderEntry { Automated, Manual }
+    public enum TimeInForce { Day, Gtc }
+    public sealed class CustomOrder { }
+    public sealed class MasterInstrument
+    {
+        public string Name { get; set; } = "MNQ";
+        public double PointValue { get; set; } = 2.0;
+        public double TickSize { get; set; } = 0.25;
+    }
+    public sealed class Instrument
+    {
+        public string FullName { get; set; } = "MNQ 03-27";
+        public MasterInstrument MasterInstrument { get; set; } = new MasterInstrument();
+        public static Instrument GetInstrument(string name)
+        {
+            return new Instrument { FullName = name };
+        }
+    }
     public sealed class ConnectionOptions
     {
-        public string Name { get; set; }
+        public string Name { get; set; } = "Simulation";
         public Mode Mode { get; set; } = Mode.Simulation;
     }
     public sealed class Connection
     {
         public ConnectionOptions Options { get; set; } = new ConnectionOptions();
-        public ConnectionStatus Status { get; set; }
-        public ConnectionStatus PriceStatus { get; set; }
+        public ConnectionStatus Status { get; set; } = ConnectionStatus.Connected;
+        public ConnectionStatus PriceStatus { get; set; } = ConnectionStatus.Connected;
     }
     public sealed class Position
     {
         public MarketPosition MarketPosition { get; set; }
         public int Quantity { get; set; }
+        public Instrument Instrument { get; set; } = new Instrument();
     }
     public sealed class Order
     {
+        public OrderState OrderState { get; set; } = OrderState.Initialized;
+        public string OrderId { get; set; } = System.Guid.NewGuid().ToString("N");
+        public string Name { get; set; } = "";
+        public Instrument Instrument { get; set; }
+        public OrderAction OrderAction { get; set; }
+        public OrderType OrderType { get; set; }
+        public int Quantity { get; set; }
+        public double LimitPrice { get; set; }
+        public double StopPrice { get; set; }
+        public string Oco { get; set; }
+    }
+    public sealed class OrderEventArgs : System.EventArgs
+    {
+        public Order Order { get; set; }
         public OrderState OrderState { get; set; }
+    }
+    public sealed class Execution
+    {
+        public Order Order { get; set; }
+        public string ExecutionId { get; set; } = System.Guid.NewGuid().ToString("N");
+        public double Price { get; set; }
+        public int Quantity { get; set; }
+    }
+    public sealed class ExecutionEventArgs : System.EventArgs
+    {
+        public Execution Execution { get; set; }
+        public int Quantity { get; set; }
+        public double Price { get; set; }
     }
     public sealed class Account
     {
@@ -98,6 +147,60 @@ namespace NinjaTrader.Cbi
         public Connection Connection { get; set; }
         public IList<Position> Positions { get; set; } = new List<Position>();
         public IList<Order> Orders { get; set; } = new List<Order>();
-        public double Get(AccountItem item, Currency currency) { return 0; }
+        public event System.EventHandler<OrderEventArgs> OrderUpdate;
+        public event System.EventHandler<ExecutionEventArgs> ExecutionUpdate;
+        public double Cash { get; set; } = 25000;
+        public double Get(AccountItem item, Currency currency)
+        {
+            return item == AccountItem.CashValue || item == AccountItem.NetLiquidation
+                ? Cash : 0;
+        }
+        public Order CreateOrder(Instrument instrument, OrderAction action,
+            OrderType type, OrderEntry entry, TimeInForce tif,
+            int qty, double limit, double stop, string oco, string name,
+            System.DateTime expiry, CustomOrder custom)
+        {
+            return new Order { Instrument=instrument, OrderAction=action,
+                OrderType=type, Quantity=qty, LimitPrice=limit,
+                StopPrice=stop, Oco=oco, Name=name };
+        }
+        public void Submit(System.Collections.Generic.IEnumerable<Order> orders)
+        {
+            foreach (Order order in orders)
+            {
+                Orders.Add(order);
+                order.OrderState = OrderState.Working;
+                OrderUpdate?.Invoke(this, new OrderEventArgs
+                {
+                    Order=order, OrderState=order.OrderState
+                });
+            }
+        }
+        public void Flatten(System.Collections.Generic.ICollection<Instrument> instruments)
+        {
+            foreach (Order o in Orders)
+            {
+                o.OrderState = OrderState.Cancelled;
+                OrderUpdate?.Invoke(this, new OrderEventArgs
+                {
+                    Order=o,OrderState=o.OrderState
+                });
+            }
+            Positions.Clear();
+        }
+        public void SimFill(Order o, int qty, double price)
+        {
+            var execution = new Execution
+            {
+                Order=o,Quantity=qty,Price=price
+            };
+            o.OrderState = qty==o.Quantity ? OrderState.Filled : OrderState.PartFilled;
+            ExecutionUpdate?.Invoke(this,new ExecutionEventArgs {
+                Execution=execution,Quantity=qty,Price=price
+            });
+            OrderUpdate?.Invoke(this,new OrderEventArgs {
+                Order=o,OrderState=o.OrderState
+            });
+        }
     }
 }
