@@ -408,6 +408,37 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestNeutralSignalAudit()
+        {
+            using (var engine = new RotationEngine(
+                new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+            {
+                var signal = Signal("audit-1", Day1);
+                engine.ObserveSignal(signal, "BLOCKED: firm broker unknown");
+                engine.ObserveSignal(signal, "Duplicate ignored");
+                EngineState snap = engine.Snapshot();
+                Assert(snap.SignalAudit.Count == 1,
+                    "one durable audit record per immutable signal ID");
+                Assert(snap.Reservations.Count == 0,
+                    "observing a signal never reserves an account");
+                Assert(snap.SignalAudit[0].Result.Contains("BLOCKED"),
+                    "audited failure reason remains visible");
+            }
+            int callbacks = 0;
+            EventHandler<SignalEventArgs> receiver = (sender, args) =>
+            {
+                callbacks++;
+            };
+            SignalBus.SignalPublished += receiver;
+            try
+            {
+                SignalBus.Publish(Signal("published", Day1));
+                Assert(callbacks == 1,
+                    "neutral signal source publishes one event to subscribed manager");
+            }
+            finally { SignalBus.SignalPublished -= receiver; }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -422,8 +453,9 @@ namespace PropRotation.Simulation
             TestHistoricalCsvReplay();
             TestAccountRegistrationAndArchive();
             TestUnverifiedFirmProfiles();
+            TestNeutralSignalAudit();
             Console.WriteLine("SELF-TEST PASS: " + count
-                + " assertions across 11 deterministic suites.");
+                + " assertions across 12 deterministic suites.");
         }
     }
 }
