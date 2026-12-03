@@ -32,6 +32,26 @@ namespace NinjaTrader.Gui.Tools
     {
         public string Caption { get { return Title; } set { Title = value; } }
     }
+    public class NTTabPage : TabItem
+    {
+        protected virtual string GetHeaderPart(string variable) { return variable; }
+        protected virtual void Restore(System.Xml.Linq.XElement e) { }
+        protected virtual void Save(System.Xml.Linq.XElement e) { }
+        public virtual void Cleanup() { }
+    }
+    public static class TabControlManager
+    {
+        public static void SetIsMovable(TabControl tab, bool value) { }
+        public static void SetCanAddTabs(TabControl tab, bool value) { }
+        public static void SetCanRemoveTabs(TabControl tab, bool value) { }
+    }
+    public static class TabControlExtensions
+    {
+        public static void AddNTTabPage(this TabControl tab, NTTabPage page)
+        {
+            tab.Items.Add(page);
+        }
+    }
 }
 namespace NinjaTrader.Core
 {
