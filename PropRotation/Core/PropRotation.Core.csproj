@@ -9,6 +9,6 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../AddOn/PropRotation_*.cs" Exclude=;../../AddOn/PropRotation_SimBrokerExecutor.cs"../../AddOn/PropRotation_ReadOnlyAccountTelemetry.cs" />
+    <Compile Include="../../AddOn/PropRotation_*.cs" Exclude="../../AddOn/PropRotation_ReadOnlyAccountTelemetry.cs;../../AddOn/PropRotation_SimBrokerExecutor.cs" />
   </ItemGroup>
 </Project>
