@@ -13,8 +13,9 @@ Copy the files, **not** the containing folder. Remove older duplicate
 1. In NinjaTrader **Control Center → Accounts**, create **local** SIM
    accounts (Sim101, Sim102, …). Reset each cash balance to the
    selected virtual firm size (e.g. $25,000). Use dedicated flat accounts.
-2. Connect using a **Simulation-mode** connection (for example
-   Simulated Data Feed). Keep live brokerage connections disconnected.
+2. Connect **Simulated Data Feed** for market data. Local accounts
+   must have NinjaTrader's **Simulator account provider**, regardless
+   of the data feed's reported connection mode. Disconnect real brokers.
 3. **New → Futures Prop Manager → Accounts**: select the SIM accounts;
    choose their firm/size and stage; click **Track selected NT accounts**.
 4. Select each registered account and click **Approve selected LOCAL SIM**.
