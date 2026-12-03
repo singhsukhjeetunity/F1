@@ -48,10 +48,6 @@ jobs:
           Copy-Item "PropRotation/Core/RotationEngine.cs" "$out/PropRotation_RotationEngine.cs"
           Copy-Item "PropRotation/Core/Persistence.cs" "$out/PropRotation_Persistence.cs"
           Copy-Item "PropRotation/Core/Ports.cs" "$out/PropRotation_Ports.cs"
-          Copy-Item "PropRotation/Simulation/Program.cs" "$out/PropRotation_SimProgram.cs"
-          Copy-Item "PropRotation/Simulation/CsvReplay.cs" "$out/PropRotation_CsvReplay.cs"
-          Copy-Item "PropRotation/Simulation/Sweep.cs" "$out/PropRotation_Sweep.cs"
-          Copy-Item "PropRotation/Simulation/SelfTests.cs" "$out/PropRotation_SelfTests.cs"
           Copy-Item "PropRotation/NinjaTrader/PropRotationManagerAddOn.cs" "$out/PropRotationManagerAddOn.cs"
           Copy-Item "PropRotation/NinjaTrader/NT8_INSTALL.txt" "dist/PropRotation_NT8_Source_Install/READ_ME_FIRST.txt"
       - name: Publish one-click-download source install files
