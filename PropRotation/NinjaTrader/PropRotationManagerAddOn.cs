@@ -1,0 +1,769 @@
+// PropRotation/NinjaTrader/PropRotationManagerAddOn.cs
+// IN-NINJATRADER TAB-BED MANAGEMENT WINDOW. SIMULATION ONLY.
+// Copy this file and the shared source bundle into NT8 bin/Custom/AddOns.
+// No live order transmit, copy, cancel, or flatten calls are present.
+// This AddOn intentionally does NOT modify MNQFourModelPortfolio.
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using NinjaTrader.Gui;
+using NinjaTrader.Gui.Tools;
+using NinjaTrader.NinjaScript;
+using PropRotation.Core;
+using PropRotation.Simulation;
+
+namespace NinjaTrader.NinjaScript.AddOns
+{
+    public sealed class PropRotationManagerAddOn : AddOnBase
+    {
+        private NTMenuItem controlCenterNewMenu;
+        private NTMenuItem managerMenu;
+        private PropRotationManagerWindow managerWindow;
+        private RotationEngine engine;
+        private string startupError = "";
+
+        protected override void OnStateChange()
+        {
+            if (State == State.SetDefaults)
+            {
+                Name = "Futures Prop Manager (SIMULATION)";
+                Description = "Integrated prop-account manager, risk preview and simulator. Live execution disabled.";
+            }
+            else if (State == State.Active)
+            {
+                try
+                {
+                    string home = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "NinjaTrader 8", "FuturesPropManager");
+                    engine = new RotationEngine(new AtomicXmlStore(
+                        Path.Combine(home, "account-state.xml")));
+                    startupError = "";
+                }
+                catch (Exception ex)
+                {
+                    startupError = ex.Message;
+                    // Fail closed. Keep the application running so users can
+                    // read the error without crashing NinjaTrader.
+                    engine = null;
+                }
+            }
+            else if (State == State.Terminated)
+            {
+                if (managerWindow != null)
+                    managerWindow.Dispatcher.BeginInvoke(new Action(() => managerWindow.Close()));
+                if (engine != null) engine.Dispose();
+                engine = null;
+            }
+        }
+
+        protected override void OnWindowCreated(Window window)
+        {
+            ControlCenter cc = window as ControlCenter;
+            if (cc == null || managerMenu != null) return;
+
+            controlCenterNewMenu = cc.FindFirst("ControlCenterMenuItemNew") as NTMenuItem;
+            if (controlCenterNewMenu == null) return;
+            managerMenu = new NTMenuItem
+            {
+                Header = "Futures Prop Manager",
+                Style = Application.Current.TryFindResource("MainMenuItem") as Style
+            };
+            controlCenterNewMenu.Items.Add(managerMenu);
+            managerMenu.Click += OnOpenManager;
+        }
+
+        protected override void OnWindowDestroyed(Window window)
+        {
+            if (!(window is ControlCenter) || managerMenu == null) return;
+            managerMenu.Click -= OnOpenManager;
+            if (controlCenterNewMenu != null &&
+                controlCenterNewMenu.Items.Contains(managerMenu))
+                controlCenterNewMenu.Items.Remove(managerMenu);
+            controlCenterNewMenu = null;
+            managerMenu = null;
+        }
+
+        private void OnOpenManager(object sender, RoutedEventArgs e)
+        {
+            // NT8's supported AddOn dispatcher window launch pattern.
+            NinjaTrader.Core.Globals.RandomDispatcher.BeginInvoke(new Action(() =>
+            {
+                if (engine == null)
+                {
+                    MessageBox.Show("The manager is DISABLED (fail closed):\n"
+                        + startupError
+                        + "\n\nInspect the account-state file and other NinjaTrader instances.",
+                        "Futures Prop Manager", MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+                    return;
+                }
+                if (managerWindow != null)
+                {
+                    managerWindow.Activate();
+                    return;
+                }
+                managerWindow = new PropRotationManagerWindow(engine);
+                managerWindow.Closed += (o, args) => managerWindow = null;
+                managerWindow.Show();
+            }));
+        }
+    }
+
+    // A native NTWindow opened from Control Center > New.
+    // Ordinary WPF tabs keep this AddOn simpler than workspace-linked
+    // detachable NTTabPages. Close/reopen resets ONLY the window, never
+    // persistent manager state.
+    public sealed class PropRotationManagerWindow : NTWindow
+    {
+        private readonly RotationEngine engine;
+        private readonly DispatcherTimer timer;
+        private readonly DataGrid accountsGrid = new DataGrid();
+        private readonly DataGrid reservationsGrid = new DataGrid();
+        private readonly TextBlock status = new TextBlock();
+        private readonly TextBlock accountsSummary = new TextBlock();
+        private readonly TextBlock rotationSummary = new TextBlock();
+        private readonly TextBlock riskSummary = new TextBlock();
+        private readonly TextBlock brokerNames = new TextBlock();
+        private readonly TextBox log = new TextBox();
+
+        private readonly TextBox accountId = Field("SIM-001", 145);
+        private readonly ComboBox profileId = new ComboBox();
+        private readonly ComboBox accountStage = new ComboBox();
+        private readonly TextBox signalStop = Field("25", 75);
+        private readonly TextBox signalResultR = Field("1.5", 75);
+        private readonly ComboBox direction = new ComboBox();
+
+        private readonly TextBox evalRisk = Field("0.50", 75);
+        private readonly TextBox fundedRisk = Field("0.25", 75);
+        private readonly TextBox tradesDaily = Field("1", 50);
+        private readonly TextBox normalMinimum = Field("200", 65);
+        private readonly TextBox recoveryMinimum = Field("100", 65);
+        private readonly TextBox evalMaximum = Field("500", 65);
+        private readonly TextBox fundedMaximum = Field("400", 65);
+        private readonly TextBox safetyReserve = Field("50", 65);
+
+        private readonly TextBox simAccounts = Field("5", 55);
+        private readonly TextBox simDays = Field("20", 55);
+        private readonly TextBox simSignals = Field("20", 55);
+        private readonly TextBox simRuns = Field("3", 55);
+        private readonly TextBox simPwin = Field("0.46", 65);
+        private readonly TextBox simRR = Field("1.5", 55);
+        private readonly TextBox simBankroll = Field("10000", 85);
+        private readonly TextBox simEvalFee = Field("56", 55);
+        private readonly TextBox simulationOutput = new TextBox();
+        private readonly Button runSimulation;
+
+        public PropRotationManagerWindow(RotationEngine instance)
+        {
+            engine = instance;
+            Caption = "Futures Prop Manager | SIMULATION";
+            Width = 1400;
+            Height = 820;
+            MinWidth = 950;
+            MinHeight = 550;
+
+            var root = new DockPanel();
+            Content = root;
+            var header = new StackPanel { Margin = new Thickness(14, 12, 14, 6) };
+            DockPanel.SetDock(header, Dock.Top);
+            header.Children.Add(new TextBlock
+            {
+                Text = "Futures Prop ROI — Account Manager",
+                FontSize = 23,
+                FontWeight = FontWeights.SemiBold
+            });
+            header.Children.Add(new TextBlock
+            {
+                Text = "SIMULATION ONLY  |  Live Tradovate routing, broker liquidation, and strategy signal forwarding: DISABLED",
+                Foreground = Brushes.DarkRed,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 5, 0, 0)
+            });
+            root.Children.Add(header);
+
+            var actions = new WrapPanel { Margin = new Thickness(12, 5, 12, 8) };
+            DockPanel.SetDock(actions, Dock.Top);
+            actions.Children.Add(ActionButton("Refresh", Refresh, false));
+            actions.Children.Add(ActionButton("Begin simulation day", BeginDay, false));
+            actions.Children.Add(ActionButton("Arm simulation", () => engine.ArmSimulation(), false));
+            actions.Children.Add(ActionButton("STOP NEW ROUTING", () => engine.SetGlobalKill(true), true));
+            actions.Children.Add(ActionButton("Reset stop (disarmed)", () => engine.SetGlobalKill(false), false));
+            root.Children.Add(actions);
+
+            status.Margin = new Thickness(14, 2, 14, 8);
+            status.TextWrapping = TextWrapping.Wrap;
+            DockPanel.SetDock(status, Dock.Top);
+            root.Children.Add(status);
+
+            var tabs = new TabControl { Margin = new Thickness(10) };
+            root.Children.Add(tabs);
+            tabs.Items.Add(new TabItem { Header = "Accounts", Content = BuildAccounts() });
+            tabs.Items.Add(new TabItem { Header = "Rotation", Content = BuildRotation() });
+            tabs.Items.Add(new TabItem { Header = "Risk", Content = BuildRisk() });
+            tabs.Items.Add(new TabItem { Header = "Simulation", Content = BuildSimulation() });
+            tabs.Items.Add(new TabItem { Header = "Settings", Content = BuildSettings() });
+
+            runSimulation = ActionButton("Run synthetic scenario", StartMonteCarlo, false);
+            ((WrapPanel)((StackPanel)((TabItem)tabs.Items[3]).Content).Children[1]).Children.Add(runSimulation);
+
+            timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            timer.Tick += (sender, args) => Refresh();
+            timer.Start();
+            Closed += (sender, args) => timer.Stop();
+            Refresh();
+        }
+
+        private static TextBox Field(string value, double width)
+        {
+            return new TextBox
+            {
+                Text = value, Width = width,
+                Margin = new Thickness(4), Padding = new Thickness(5, 3, 5, 3)
+            };
+        }
+
+        private static TextBlock Label(string value)
+        {
+            return new TextBlock
+            {
+                Text = value,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(7, 4, 3, 4)
+            };
+        }
+
+        private static TextBlock Note(string value)
+        {
+            return new TextBlock
+            {
+                Text = value, TextWrapping = TextWrapping.Wrap,
+                Foreground = Brushes.DimGray,
+                Margin = new Thickness(8, 6, 8, 6)
+            };
+        }
+
+        private static Button ActionButton(string text, Action action, bool danger)
+        {
+            var b = new Button
+            {
+                Content = text, Margin = new Thickness(3),
+                Padding = new Thickness(10, 6, 10, 6),
+                Background = danger ? Brushes.MistyRose : Brushes.LightGray,
+                MinWidth = 80
+            };
+            b.Click += (sender, args) =>
+            {
+                try { action(); }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, "Futures Prop Manager: action refused",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+            };
+            return b;
+        }
+
+        private static void Add(Panel panel, string label, UIElement control)
+        {
+            panel.Children.Add(Label(label));
+            panel.Children.Add(control);
+        }
+
+        private StackPanel Page()
+        {
+            return new StackPanel { Margin = new Thickness(8) };
+        }
+
+        private UIElement BuildAccounts()
+        {
+            var panel = Page();
+            panel.Children.Add(Note("Simulated account registry. The buttons here do not register, connect, trade or change real Tradovate accounts."));
+            var tools = new WrapPanel();
+            Add(tools, "Account ID", accountId);
+
+            profileId.Width = 225;
+            profileId.Margin = new Thickness(4);
+            profileId.ItemsSource = engine.Snapshot().Firms.Select(x => x.Id).ToArray();
+            if (profileId.Items.Count > 0) profileId.SelectedIndex = 0;
+            Add(tools, "Firm profile", profileId);
+
+            accountStage.Width = 110;
+            accountStage.Margin = new Thickness(4);
+            accountStage.ItemsSource = new[] { "Evaluation", "Funded" };
+            accountStage.SelectedIndex = 0;
+            Add(tools, "Stage", accountStage);
+            tools.Children.Add(ActionButton("Register (paused)", RegisterAccount, false));
+            tools.Children.Add(ActionButton("Confirm SIM", ConfirmSelected, false));
+            tools.Children.Add(ActionButton("Resume SIM", () => PauseSelected(false), false));
+            tools.Children.Add(ActionButton("Pause SIM", () => PauseSelected(true), false));
+            tools.Children.Add(ActionButton("Close flat account", CloseSelected, false));
+            panel.Children.Add(tools);
+
+            accountsSummary.Margin = new Thickness(8, 8, 8, 5);
+            panel.Children.Add(accountsSummary);
+            accountsGrid.IsReadOnly = true;
+            accountsGrid.AutoGenerateColumns = true;
+            accountsGrid.CanUserAddRows = false;
+            accountsGrid.CanUserDeleteRows = false;
+            accountsGrid.SelectionMode = DataGridSelectionMode.Single;
+            accountsGrid.MinHeight = 260;
+            panel.Children.Add(accountsGrid);
+            return panel;
+        }
+
+        private UIElement BuildRotation()
+        {
+            var panel = Page();
+            panel.Children.Add(Note("One unique synthetic signal → one eligible account. Latest reservations are immutable; real strategy signals are NOT connected."));
+            var inputs = new WrapPanel();
+            Add(inputs, "Stop (MNQ points)", signalStop);
+            Add(inputs, "Gross result (R)", signalResultR);
+            direction.Width = 85;
+            direction.Margin = new Thickness(4);
+            direction.ItemsSource = new[] { "LONG", "SHORT" };
+            direction.SelectedIndex = 0;
+            Add(inputs, "Side", direction);
+            inputs.Children.Add(ActionButton("Send + settle SIM signal", SendSyntheticSignal, false));
+            panel.Children.Add(inputs);
+            rotationSummary.Margin = new Thickness(8, 8, 8, 5);
+            panel.Children.Add(rotationSummary);
+            reservationsGrid.AutoGenerateColumns = true;
+            reservationsGrid.IsReadOnly = true;
+            reservationsGrid.MinHeight = 230;
+            panel.Children.Add(reservationsGrid);
+            log.IsReadOnly = true;
+            log.TextWrapping = TextWrapping.Wrap;
+            log.AcceptsReturn = true;
+            log.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            log.Height = 90;
+            log.Margin = new Thickness(6, 5, 6, 5);
+            panel.Children.Add(log);
+            return panel;
+        }
+
+        private UIElement BuildRisk()
+        {
+            var panel = Page();
+            panel.Children.Add(Note("Experimental defaults. Dollar thresholds never override firm drawdown, scaling or executable-contract constraints."));
+            var grid = new WrapPanel();
+            Add(grid, "Evaluation DD %", evalRisk);
+            Add(grid, "Funded DD %", fundedRisk);
+            Add(grid, "Trades/day/account", tradesDaily);
+            panel.Children.Add(grid);
+            var bands = new WrapPanel();
+            Add(bands, "25K normal min", normalMinimum);
+            Add(bands, "25K recovery min", recoveryMinimum);
+            Add(bands, "25K evaluation cap", evalMaximum);
+            Add(bands, "25K funded cap", fundedMaximum);
+            Add(bands, "25K reserve", safetyReserve);
+            panel.Children.Add(bands);
+            panel.Children.Add(ActionButton("Save risk settings (SIM only)", SaveRisk, false));
+            riskSummary.Margin = new Thickness(8, 10, 8, 6);
+            riskSummary.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(riskSummary);
+            return panel;
+        }
+
+        private UIElement BuildSimulation()
+        {
+            var panel = Page();
+            panel.Children.Add(Note("Synthetic Monte Carlo: entirely inside NinjaTrader using the SAME core routing/risk engine. Results are NOT live prop-return forecasts."));
+            var options = new WrapPanel();
+            Add(options, "Accounts", simAccounts);
+            Add(options, "Days", simDays);
+            Add(options, "Signals/day", simSignals);
+            Add(options, "Runs", simRuns);
+            Add(options, "Win probability", simPwin);
+            Add(options, "Target R:R", simRR);
+            Add(options, "Bankroll ($)", simBankroll);
+            Add(options, "Evaluation fee ($)", simEvalFee);
+            panel.Children.Add(options);
+            panel.Children.Add(new WrapPanel()); // Run button inserted by constructor
+            simulationOutput.IsReadOnly = true;
+            simulationOutput.AcceptsReturn = true;
+            simulationOutput.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            simulationOutput.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+            simulationOutput.TextWrapping = TextWrapping.Wrap;
+            simulationOutput.MinHeight = 300;
+            simulationOutput.Margin = new Thickness(6);
+            simulationOutput.FontFamily = new FontFamily("Consolas");
+            simulationOutput.Text = "Set a synthetic scenario above and click Run. No trading strategy or broker is contacted.";
+            panel.Children.Add(simulationOutput);
+            return panel;
+        }
+
+        private UIElement BuildSettings()
+        {
+            var panel = Page();
+            panel.Children.Add(Note("INSTALLATION: The AddOn and shared C# sources are compiled once using NinjaScript Editor (F5). Daily use is entirely through Control Center > New > Futures Prop Manager."));
+            panel.Children.Add(Note("EXECUTION MODE: SIMULATION ONLY. Live order submission, risk enforcement across real accounts, protective OCO transmission, and broker emergency flatten are NOT implemented."));
+            panel.Children.Add(Note("RESTART: account registration, reservations, pause states and stop flag survive via an atomic XML state file. The engine always starts disarmed and requires a fresh simulated confirmation."));
+            panel.Children.Add(Note("STATE: %LOCALAPPDATA%\\NinjaTrader 8\\FuturesPropManager\\account-state.xml. Do not manually edit this file while NinjaTrader runs."));
+            panel.Children.Add(Note("PREVIEW: the existing Four-Model Portfolio remains unchanged and does not currently publish raw signal opportunities to this AddOn. Running it independently will not be managed or rotated."));
+            panel.Children.Add(ActionButton("Show connected NT8 account names (READ ONLY)", ShowBrokerAccountNames, false));
+            brokerNames.TextWrapping = TextWrapping.Wrap;
+            brokerNames.Margin = new Thickness(8);
+            panel.Children.Add(brokerNames);
+            return panel;
+        }
+
+        private string SelectedAccount()
+        {
+            AccountRow row = accountsGrid.SelectedItem as AccountRow;
+            if (row == null)
+                throw new InvalidOperationException("Select an account in Accounts tab");
+            return row.AccountId;
+        }
+
+        private static decimal DecimalInput(TextBox text)
+        {
+            return decimal.Parse(text.Text, NumberStyles.Float,
+                CultureInfo.InvariantCulture);
+        }
+
+        private static int IntInput(TextBox text)
+        {
+            return int.Parse(text.Text, CultureInfo.InvariantCulture);
+        }
+
+        private static string EasternTradingDay()
+        {
+            var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+            return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz)
+                .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        private void RegisterAccount()
+        {
+            EngineState snapshot = engine.Snapshot();
+            string profile = profileId.SelectedItem as string;
+            FirmProfile p = snapshot.Firms.FirstOrDefault(x => x.Id == profile);
+            if (p == null) throw new InvalidOperationException("Select a reviewed firm profile");
+            bool funded = accountStage.SelectedIndex == 1;
+            string id = accountId.Text.Trim();
+            engine.Register(new AccountRecord
+            {
+                Id = id, BrokerAccountId = "SIM-" + id,
+                ProfileId = p.Id,
+                Stage = funded ? AccountStage.Funded : AccountStage.Evaluation,
+                InitialBalance = p.AccountSize, Balance = p.AccountSize,
+                Equity = p.AccountSize, PeakEndOfDayBalance = p.AccountSize,
+                PeakIntradayEquity = p.AccountSize,
+                DrawdownFloor = p.AccountSize - p.MaxLoss,
+                BrokerPermittedMicroContracts = funded ?
+                    p.FundedStartingMicro : p.EvaluationMaxMicro,
+                FrozenScalingMicroContracts = p.FundedStartingMicro,
+                OpenSide = TradeSide.Flat, DailyLossLimit = 0m
+            });
+            Log("Registered SIM account " + id + ". Paused until confirmed.");
+            Refresh();
+        }
+
+        private void ConfirmSelected()
+        {
+            engine.ConfirmSimulatedAccount(SelectedAccount(), DateTime.UtcNow);
+            Log("Simulated confirmation stored, NOT broker verification.");
+            Refresh();
+        }
+
+        private void PauseSelected(bool paused)
+        {
+            engine.SetManualPause(SelectedAccount(), paused);
+            Refresh();
+        }
+
+        private void CloseSelected()
+        {
+            engine.MarkClosed(SelectedAccount());
+            Refresh();
+        }
+
+        private void BeginDay()
+        {
+            engine.BeginTradingDay(EasternTradingDay(), DateTime.UtcNow);
+            Refresh();
+        }
+
+        private TradeSignal TestSignal(decimal stop, TradeSide side)
+        {
+            string day = EasternTradingDay();
+            return new TradeSignal
+            {
+                Id = "NT8-SIM-" + Guid.NewGuid().ToString("N"),
+                StrategyId = "MANUAL-SIM-TEST",
+                Instrument = "MNQ",
+                ExposureGroup = "NQ",
+                TradingDay = day,
+                CreatedUtc = DateTime.UtcNow,
+                Direction = side,
+                StopPoints = stop,
+                TargetPoints = stop * 1.5m,
+                TickSize = 0.25m, PointValue = 2m,
+                RoundTripCommissionPerContract = 1.50m,
+                ExpectedSlippageTicksPerSide = 2m,
+                SessionAndNewsVerified = true
+            };
+        }
+
+        private void SendSyntheticSignal()
+        {
+            decimal stop = DecimalInput(signalStop);
+            decimal resultR = DecimalInput(signalResultR);
+            if (stop <= 0) throw new ArgumentException("Stop must be positive");
+            TradeSide side = direction.SelectedIndex == 1
+                ? TradeSide.Short : TradeSide.Long;
+            var signal = TestSignal(stop, side);
+            RouteDecision allocation = engine.Route(signal);
+            if (!allocation.Accepted)
+            {
+                Log("SKIP: " + allocation.Reason);
+                Refresh();
+                return;
+            }
+            decimal fees = signal.RoundTripCommissionPerContract
+                + 2m * signal.ExpectedSlippageTicksPerSide
+                * signal.TickSize * signal.PointValue;
+            decimal cashNet = allocation.Contracts *
+                (resultR * signal.StopPoints * signal.PointValue - fees);
+            engine.CompleteSyntheticTrade(allocation.ReservationId,
+                cashNet, DateTime.UtcNow);
+            Log("SIM " + allocation.AccountId + ": " + allocation.Contracts
+                + " MNQ, " + allocation.Queue + ", risk $"
+                + allocation.ExecutableRisk.ToString("F2")
+                + ", synthetic P&L $" + cashNet.ToString("F2"));
+            Refresh();
+        }
+
+        private void SaveRisk()
+        {
+            EngineState snapshot = engine.Snapshot();
+            EngineSettings settings = snapshot.Settings;
+            settings.EvaluationRiskFraction = DecimalInput(evalRisk);
+            settings.FundedRiskFraction = DecimalInput(fundedRisk);
+            settings.TradesPerAccountPerDay = IntInput(tradesDaily);
+            var bands = new RiskBands(25000, DecimalInput(normalMinimum),
+                DecimalInput(recoveryMinimum), DecimalInput(evalMaximum),
+                DecimalInput(fundedMaximum), DecimalInput(safetyReserve));
+            engine.UpdateRiskBands(bands);
+            engine.UpdateSettings(settings);
+            Log("SIM risk settings updated; not broker account limits.");
+            Refresh();
+        }
+
+        private void StartMonteCarlo()
+        {
+            var options = new Scenario
+            {
+                Accounts = IntInput(simAccounts),
+                Days = IntInput(simDays),
+                SignalsPerDay = IntInput(simSignals),
+                Runs = IntInput(simRuns),
+                WinProbability = DecimalInput(simPwin),
+                RewardRisk = DecimalInput(simRR),
+                StartingBankroll = DecimalInput(simBankroll),
+                EvalFee = DecimalInput(simEvalFee)
+            };
+            if (options.Accounts < 1 || options.Accounts > 25 ||
+                options.Days < 1 || options.Days > 60 ||
+                options.SignalsPerDay < 1 || options.SignalsPerDay > 100 ||
+                options.Runs < 1 || options.Runs > 20 ||
+                options.WinProbability < 0 || options.WinProbability > 1 ||
+                options.RewardRisk <= 0 ||
+                options.StartingBankroll < options.Accounts * options.EvalFee ||
+                options.EvalFee < 0)
+                throw new ArgumentException("Invalid scenario or above safe UI limits");
+            EngineState snapshot = engine.Snapshot();
+            options.MaxDailyTrades = snapshot.Settings.TradesPerAccountPerDay;
+            options.EvaluationRiskFraction = snapshot.Settings.EvaluationRiskFraction;
+            options.FundedRiskFraction = snapshot.Settings.FundedRiskFraction;
+            RiskBands risk = snapshot.Bands.FirstOrDefault(x => x.AccountSize == 25000);
+            if (risk == null) throw new InvalidOperationException("No 25K risk bands");
+            options.NormalMinimum25K = risk.NormalMinimum;
+            options.RecoveryMinimum25K = risk.RecoveryMinimum;
+            options.EvalMax25K = risk.EvaluationMax;
+            options.FundedMax25K = risk.FundedMax;
+            options.SafetyReserve25K = risk.SafetyReserve;
+
+            runSimulation.IsEnabled = false;
+            simulationOutput.Text = "Running synthetic-only Monte Carlo in memory; persistent accounts untouched.";
+            Task.Run(() =>
+            {
+                var outcomes = new List<SimResult>();
+                for (int i = 0; i < options.Runs; i++)
+                    outcomes.Add(MonteCarlo.Run(options, i));
+                return outcomes;
+            }).ContinueWith(t =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    runSimulation.IsEnabled = true;
+                    if (t.IsFaulted)
+                    {
+                        simulationOutput.Text = "Simulation failed closed: "
+                            + t.Exception.GetBaseException().Message;
+                        return;
+                    }
+                    List<SimResult> results = t.Result;
+                    simulationOutput.Text =
+                        "SIMULATED ACCOUNT ROTATION — NOT LIVE PERFORMANCE\r\n"
+                        + "Accounts=" + options.Accounts + " Days=" + options.Days
+                        + " Runs=" + options.Runs + "\r\n\r\n"
+                        + "Mean eval pass rate: "
+                        + results.Average(x => x.PassRate).ToString("F2") + "%\r\n"
+                        + "Funded-to-payout rate: "
+                        + results.Average(x => x.FundedToPayoutRate).ToString("F2") + "%\r\n"
+                        + "Eval-to-payout rate: "
+                        + results.Average(x => x.OverallPayoutRate).ToString("F2") + "%\r\n"
+                        + "Mean payout cycles: "
+                        + results.Average(x => x.PayoutCycles).ToString("F2") + "\r\n"
+                        + "Mean evaluation purchases: "
+                        + results.Average(x => x.Evaluations).ToString("F2") + "\r\n"
+                        + "Mean signal utilization: "
+                        + results.Average(x => x.Utilization).ToString("F2") + "%\r\n"
+                        + "Mean net profit: $"
+                        + results.Average(x => x.NetProfit).ToString("F2") + "\r\n"
+                        + "Mean NET ROI: "
+                        + results.Average(x => x.RoiPercent).ToString("F2") + "%\r\n"
+                        + "Bankroll ruin runs: " + results.Count(x => x.Ruined)
+                        + "/" + results.Count + "\r\n"
+                        + "100% ROI target runs: "
+                        + results.Count(x => x.RoiPercent >= 100m)
+                        + "/" + results.Count + "\r\n\r\n"
+                        + "CAUTION: synthetic win rate and R:R were user assumptions.";
+                }));
+            });
+        }
+
+        private void ShowBrokerAccountNames()
+        {
+            // Read-only enumeration only; this is NOT brokerage reconciliation.
+            string[] names;
+            lock (NinjaTrader.Cbi.Account.All)
+                names = NinjaTrader.Cbi.Account.All
+                    .Select(x => x.Name).OrderBy(x => x).ToArray();
+            brokerNames.Text = names.Length == 0
+                ? "No accounts found in this NT8 session."
+                : "CONNECTED/LISTED BY NT8 (NOT VERIFIED FOR ROUTING):\n"
+                    + string.Join("\n", names);
+        }
+
+        private void Log(string line)
+        {
+            log.Text = DateTime.Now.ToString("HH:mm:ss") + "  " + line
+                + Environment.NewLine + log.Text;
+            if (log.Text.Length > 12000) log.Text = log.Text.Substring(0, 12000);
+        }
+
+        private void Refresh()
+        {
+            EngineState s = engine.Snapshot();
+            status.Foreground = s.GlobalKill ? Brushes.DarkRed : Brushes.DarkSlateGray;
+            status.Text = (s.GlobalKill ? "STOP ENABLED" : "SIMULATION STATE")
+                + "   |   Accounts: " + s.Accounts.Count
+                + "   |   Signals: " + s.ReceivedSignals
+                + "   |   Allocated: " + s.AllocatedSignals
+                + "   |   Net payouts: $" + s.TotalPayoutsNet.ToString("F2")
+                + "   |   LIVE ORDERS: DISABLED";
+            accountsSummary.Text = "Simulation accounts: " + s.Accounts.Count
+                + ". Select one row for individual controls. Executable risk uses the stop distance in Rotation.";
+            string selected = (accountsGrid.SelectedItem as AccountRow) == null
+                ? "" : ((AccountRow)accountsGrid.SelectedItem).AccountId;
+            var example = TestSignal(SafeStop(), TradeSide.Long);
+            DateTime now = DateTime.UtcNow;
+            var rows = new List<AccountRow>();
+            foreach (AccountRecord a in s.Accounts.OrderBy(x => x.Id))
+            {
+                FirmProfile p = AccountRules.ProfileFor(s, a);
+                if (p == null) continue;
+                Candidate risk = DynamicRisk.Evaluate(s, a, example, now);
+                rows.Add(new AccountRow
+                {
+                    AccountId = a.Id,
+                    Firm = p.Firm,
+                    Size = p.AccountSize,
+                    Stage = a.Stage.ToString(),
+                    Status = a.Status.ToString(),
+                    Balance = a.Balance,
+                    Drawdown = AccountRules.RemainingDrawdown(a),
+                    CashRisk = risk.ExecutableRisk,
+                    Queue = risk.Eligible ? risk.Queue.ToString() : "Blocked",
+                    Priority = risk.Eligible ? risk.Tier.ToString() : "-",
+                    DailyTrades = a.TodayTradeCount,
+                    Progress = a.Stage == AccountStage.Evaluation
+                        ? (100m * AccountRules.EvaluationProgress(a, p)).ToString("F1") + "%"
+                        : a.PayoutCycleProfit.ToString("F2") + " cycle",
+                    Connection = a.BrokerReconciled ? "SIM confirmed" : "Unconfirmed"
+                });
+            }
+            accountsGrid.ItemsSource = rows;
+            var restore = rows.FirstOrDefault(x => x.AccountId == selected);
+            if (restore != null) accountsGrid.SelectedItem = restore;
+            rotationSummary.Text = "Confirmed routed signals: " + s.AllocatedSignals
+                + "  |  Unique seen: " + s.SeenSignalIds.Count
+                + "  |  Reservations: " + s.Reservations.Count;
+            reservationsGrid.ItemsSource = s.Reservations
+                .OrderByDescending(x => x.ReservedUtc).Take(100)
+                .Select(x => new ReservationRow
+                {
+                    SignalId = x.SignalId,
+                    Account = x.AccountId,
+                    Side = x.Direction.ToString(),
+                    Contracts = x.Contracts,
+                    CashRisk = x.CashRisk,
+                    State = x.State.ToString()
+                }).ToList();
+
+            RiskBands b = s.Bands.FirstOrDefault(x => x.AccountSize == 25000);
+            if (b != null)
+                riskSummary.Text = "25K: normal ≥ $" + b.NormalMinimum
+                    + ", recovery ≥ $" + b.RecoveryMinimum
+                    + ", eval cap $" + b.EvaluationMax
+                    + ", funded cap $" + b.FundedMax
+                    + ", safety reserve $" + b.SafetyReserve
+                    + ". Actual account eligibility uses all relevant firm and daily limits.";
+        }
+
+        private decimal SafeStop()
+        {
+            decimal n;
+            return decimal.TryParse(signalStop.Text, NumberStyles.Float,
+                CultureInfo.InvariantCulture, out n) && n > 0m ? n : 25m;
+        }
+
+        public sealed class AccountRow
+        {
+            public string AccountId { get; set; }
+            public string Firm { get; set; }
+            public int Size { get; set; }
+            public string Stage { get; set; }
+            public string Status { get; set; }
+            public decimal Balance { get; set; }
+            public decimal Drawdown { get; set; }
+            public decimal CashRisk { get; set; }
+            public string Queue { get; set; }
+            public string Priority { get; set; }
+            public int DailyTrades { get; set; }
+            public string Progress { get; set; }
+            public string Connection { get; set; }
+        }
+
+        public sealed class ReservationRow
+        {
+            public string SignalId { get; set; }
+            public string Account { get; set; }
+            public string Side { get; set; }
+            public int Contracts { get; set; }
+            public decimal CashRisk { get; set; }
+            public string State { get; set; }
+        }
+    }
+}
