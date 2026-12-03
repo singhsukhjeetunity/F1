@@ -6,5 +6,9 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <AssemblyName>PropRotation.Core</AssemblyName>
     <RootNamespace>PropRotation.Core</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../AddOn/PropRotation_*.cs" />
+  </ItemGroup>
 </Project>

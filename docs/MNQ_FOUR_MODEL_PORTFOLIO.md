@@ -1,6 +1,6 @@
 # MNQ Four-Model Portfolio — baseline specification
 
-Source: `NinjaTrader/Strategies/MNQFourModelPortfolio.cs`.
+Source: `Strategy/MNQFourModelPortfolio.cs`.
 Standalone NinjaTrader 8 C# strategy. **Research only: not compiled in NT8,
 not backtested, and not validated for funded/live use.**
 The Four-Model Portfolio is the only strategy in the current main branch.

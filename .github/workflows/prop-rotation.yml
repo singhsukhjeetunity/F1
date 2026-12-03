@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - 'PropRotation/**'
+      - 'Strategy/**'
+      - 'AddOn/**'
       - '.github/workflows/prop-rotation.yml'
   pull_request:
     paths:
@@ -42,9 +44,9 @@ jobs:
         shell: pwsh
         run: |
           $paths = @(
-            "PropRotation/NinjaTrader/PropRotationManagerAddOn.cs",
-            "PropRotation/NinjaTrader/ReadOnlyAccountTelemetry.cs",
-            "PropRotation/NinjaTrader/MNQFourModelSignalOnly.cs"
+            "AddOn/PropRotationManagerAddOn.cs",
+            "AddOn/PropRotation_ReadOnlyAccountTelemetry.cs",
+            "Strategy/MNQFourModelSignalOnly.cs"
           )
           foreach ($path in $paths) {
             $source = Get-Content $path -Raw
@@ -56,21 +58,17 @@ jobs:
       - name: Assemble no-command-line NinjaTrader SOURCE installer
         shell: pwsh
         run: |
-          $out = "dist/PropRotation_NT8_Source_Install/AddOns"
-          New-Item -ItemType Directory -Force -Path $out | Out-Null
-          Copy-Item "PropRotation/Core/Models.cs" "$out/PropRotation_Models.cs"
-          Copy-Item "PropRotation/Core/RulesAndRisk.cs" "$out/PropRotation_RulesAndRisk.cs"
-          Copy-Item "PropRotation/Core/RotationEngine.cs" "$out/PropRotation_RotationEngine.cs"
-          Copy-Item "PropRotation/Core/Persistence.cs" "$out/PropRotation_Persistence.cs"
-          Copy-Item "PropRotation/Core/Ports.cs" "$out/PropRotation_Ports.cs"
-          Copy-Item "PropRotation/Core/SignalBus.cs" "$out/PropRotation_SignalBus.cs"
-          Copy-Item "PropRotation/Core/ExecutionSafety.cs" "$out/PropRotation_ExecutionSafety.cs"
-          Copy-Item "PropRotation/NinjaTrader/PropRotationManagerAddOn.cs" "$out/PropRotationManagerAddOn.cs"
-          Copy-Item "PropRotation/NinjaTrader/ReadOnlyAccountTelemetry.cs" "$out/PropRotation_ReadOnlyAccountTelemetry.cs"
-          $strategies = "dist/PropRotation_NT8_Source_Install/Strategies"
-          New-Item -ItemType Directory -Force -Path $strategies | Out-Null
-          Copy-Item "PropRotation/NinjaTrader/MNQFourModelSignalOnly.cs" "$strategies/MNQFourModelSignalOnly.cs"
-          Copy-Item "PropRotation/NinjaTrader/NT8_INSTALL.txt" "dist/PropRotation_NT8_Source_Install/READ_ME_FIRST.txt"
+          $root = "dist/PropRotation_NT8_Source_Install"
+          New-Item -ItemType Directory -Force -Path "$root/Strategy", "$root/AddOn" | Out-Null
+          Copy-Item "Strategy/*.cs" "$root/Strategy/"
+          Copy-Item "Strategy/README.md" "$root/Strategy/README.md"
+          Copy-Item "AddOn/*.cs" "$root/AddOn/"
+          Copy-Item "AddOn/README.md" "$root/AddOn/README.md"
+          $strategyCount = @(Get-ChildItem "$root/Strategy" -Filter "*.cs").Count
+          $addOnCount = @(Get-ChildItem "$root/AddOn" -Filter "*.cs").Count
+          if ($strategyCount -ne 2 -or $addOnCount -ne 9) {
+            throw "Installation package incomplete: Strategy=$strategyCount AddOn=$addOnCount"
+          }
       - name: Publish one-click-download source install files
         uses: actions/upload-artifact@v4
         with:

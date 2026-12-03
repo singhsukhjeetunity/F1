@@ -6,7 +6,7 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Core/*.cs" />
+    <Compile Include="../../../AddOn/PropRotation_*.cs" />
     <Compile Include="../../Simulation/Program.cs" />
     <Compile Include="../../Simulation/SelfTests.cs" />
     <Compile Include="../../Simulation/CsvReplay.cs" />

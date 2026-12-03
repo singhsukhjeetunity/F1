@@ -8,10 +8,10 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../Core/*.cs" />
-    <Compile Include="../PropRotationManagerAddOn.cs" />
-    <Compile Include="../ReadOnlyAccountTelemetry.cs" />
-    <Compile Include="../MNQFourModelSignalOnly.cs" />
+    <Compile Include="../../../AddOn/PropRotation_*.cs" />
+    <Compile Include="../../../AddOn/PropRotationManagerAddOn.cs" />
+    <Compile Include="../../../AddOn/PropRotation_ReadOnlyAccountTelemetry.cs" />
+    <Compile Include="../../../Strategy/MNQFourModelSignalOnly.cs" />
     <Compile Include="StrategyApiStub.cs" />
     <Compile Include="NinjaTraderApiStub.cs" />
   </ItemGroup>
