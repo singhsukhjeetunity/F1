@@ -8,7 +8,7 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../../AddOn/PropRotation_*.cs" />
+    <Compile Include="../../../AddOn/PropRotation_*.cs" Exclude="../../../AddOn/PropRotation_ReadOnlyAccountTelemetry.cs" />
     <Compile Include="../../../AddOn/PropRotationManagerAddOn.cs" />
     <Compile Include="../../../AddOn/PropRotation_ReadOnlyAccountTelemetry.cs" />
     <Compile Include="../../../Strategy/MNQFourModelSignalOnly.cs" />
