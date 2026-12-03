@@ -580,7 +580,15 @@ namespace NinjaTrader.NinjaScript.AddOns
                 throw new InvalidOperationException("Pause this account before removal.");
             if (account.OpenPositions != 0 || account.WorkingOrders != 0
                 || account.ReservedWorstCaseLoss != 0)
-                throw new InvalidOperationException("Open exposure or reservations prevent removal.");
+                throw new InvalidOperationException("Open manager exposure prevents removal.");
+            ObservedAccount broker = ReadOnlyAccountTelemetry.Snapshot(account.BrokerAccountId);
+            if (!broker.SnapshotRead || !broker.OrderFeedConnected
+                || !broker.PriceFeedConnected || broker.UnknownOrders > 0)
+                throw new InvalidOperationException(
+                    "Broker state unverified. Reconnect NinjaTrader and reconcile positions/orders first.");
+            if (broker.Positions > 0 || broker.WorkingOrders > 0)
+                throw new InvalidOperationException(
+                    "Account has real positions or working orders. Verify flat before archiving.");
             if (MessageBox.Show("Remove " + account.BrokerAccountId
                 + " from active manager rotation? Its audit record remains saved. "
                 + "It will still exist in NinjaTrader.",
