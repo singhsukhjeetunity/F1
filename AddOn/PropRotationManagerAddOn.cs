@@ -28,7 +28,10 @@ namespace NinjaTrader.NinjaScript.AddOns
         private NTMenuItem managerMenu;
         private PropRotationManagerWindow managerWindow;
         private RotationEngine engine;
+        private PropRotationSimExecutor simExecutor;
+        private DispatcherTimer executionTimer;
         internal static RotationEngine SharedEngine;
+        internal static PropRotationSimExecutor SharedSimExecutor;
         private string startupError = "";
 
         protected override void OnStateChange()
@@ -49,7 +52,22 @@ namespace NinjaTrader.NinjaScript.AddOns
                         Path.Combine(home, "account-state.xml")));
                     startupError = "";
                     SharedEngine = engine;
+                    simExecutor = new PropRotationSimExecutor(engine);
+                    SharedSimExecutor = simExecutor;
                     SignalBus.SignalPublished += OnNeutralSignal;
+                    NinjaTrader.Core.Globals.RandomDispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (simExecutor == null) return;
+                        executionTimer = new DispatcherTimer
+                        {
+                            Interval = TimeSpan.FromSeconds(2)
+                        };
+                        executionTimer.Tick += (sender, args) =>
+                        {
+                            if (simExecutor != null) simExecutor.Tick();
+                        };
+                        executionTimer.Start();
+                    }));
                 }
                 catch (Exception ex)
                 {
@@ -58,11 +76,22 @@ namespace NinjaTrader.NinjaScript.AddOns
                     // read the error without crashing NinjaTrader.
                     engine = null;
                     SharedEngine = null;
+                    SharedSimExecutor = null;
+                    if (simExecutor != null) simExecutor.Dispose();
+                    simExecutor = null;
                 }
             }
             else if (State == State.Terminated)
             {
                 SignalBus.SignalPublished -= OnNeutralSignal;
+                if (executionTimer != null) executionTimer.Stop();
+                if (simExecutor != null)
+                {
+                    simExecutor.StopAndFlattenSim();
+                    simExecutor.Dispose();
+                }
+                simExecutor = null;
+                SharedSimExecutor = null;
                 if (managerWindow != null)
                     managerWindow.Dispatcher.BeginInvoke(new Action(() => managerWindow.Close()));
                 if (engine != null) engine.Dispose();
@@ -74,10 +103,10 @@ namespace NinjaTrader.NinjaScript.AddOns
         private void OnNeutralSignal(object sender, SignalEventArgs e)
         {
             if (engine == null || e == null || e.Signal == null) return;
-            // Audit only. No account-routing or broker submission from
-            // a strategy callback until signed-off firm/broker integration.
-            engine.ObserveSignal(e.Signal,
-                "BLOCKED: broker/firm eligibility not verified");
+            // Local-simulation executor enforces Connection.Options.Mode
+            // == Simulation and per-account approvals. Real/live route blocked.
+            if (simExecutor != null) simExecutor.ReceiveSignal(e.Signal);
+            else engine.ObserveSignal(e.Signal, "BLOCKED: SIM executor missing");
         }
 
         protected override void OnWindowCreated(Window window)
@@ -126,7 +155,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     managerWindow.Activate();
                     return;
                 }
-                managerWindow = new PropRotationManagerWindow(engine);
+                managerWindow = new PropRotationManagerWindow(engine, simExecutor);
                 managerWindow.Closed += (o, args) => managerWindow = null;
                 managerWindow.Show();
             }));
@@ -166,6 +195,7 @@ namespace NinjaTrader.NinjaScript.AddOns
     public sealed class PropRotationManagerWindow : NTWindow
     {
         private readonly RotationEngine engine;
+        private readonly PropRotationSimExecutor simExecutor;
         private readonly DispatcherTimer timer;
         private readonly DataGrid accountsGrid = new DataGrid();
         private readonly DataGrid reservationsGrid = new DataGrid();
@@ -197,14 +227,18 @@ namespace NinjaTrader.NinjaScript.AddOns
 
 
         // NinjaTrader requires an NTWindow subclass with a parameterless constructor.
-        public PropRotationManagerWindow() : this(PropRotationManagerAddOn.SharedEngine) { }
+        public PropRotationManagerWindow() : this(
+            PropRotationManagerAddOn.SharedEngine,
+            PropRotationManagerAddOn.SharedSimExecutor) { }
 
-        public PropRotationManagerWindow(RotationEngine instance)
+        public PropRotationManagerWindow(RotationEngine instance,
+            PropRotationSimExecutor sim)
         {
             if (instance == null)
                 throw new InvalidOperationException("Manager state unavailable. Fail closed.");
             engine = instance;
-            Caption = "Futures Prop Manager | REGISTRATION ONLY";
+            simExecutor = sim;
+            Caption = "Futures Prop Manager | LOCAL SIM EXECUTION";
             Width = 1400;
             Height = 820;
             MinWidth = 950;
@@ -222,7 +256,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             });
             header.Children.Add(new TextBlock
             {
-                Text = "SIMULATION ONLY  |  Live Tradovate routing, broker liquidation, and strategy signal forwarding: DISABLED",
+                Text = "LOCAL SIM ORDERS ONLY | BROKER CONNECTION MUST BE IN SIMULATION MODE | REAL/PROP ACCOUNTS BLOCKED",
                 Foreground = Brushes.DarkRed,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 5, 0, 0)
@@ -232,8 +266,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             var actions = new WrapPanel { Margin = new Thickness(12, 5, 12, 8) };
             DockPanel.SetDock(actions, Dock.Top);
             actions.Children.Add(ActionButton("Refresh", Refresh, false));
-            actions.Children.Add(ActionButton("STOP NEW ROUTING", () => engine.SetGlobalKill(true), true));
-            actions.Children.Add(ActionButton("Reset stop (disarmed)", () => engine.SetGlobalKill(false), false));
+            actions.Children.Add(ActionButton("ARM LOCAL SIM ROUTING", ArmSim, false));
+            actions.Children.Add(ActionButton("STOP NEW SIM ROUTES", StopSim, true));
+            actions.Children.Add(ActionButton("STOP + FLATTEN LOCAL SIM", FlattenSim, true));
+            actions.Children.Add(ActionButton("Reset STOP (disarmed)", ResetSimStop, false));
             root.Children.Add(actions);
 
             status.Margin = new Thickness(14, 2, 14, 8);
@@ -345,7 +381,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             panel.Children.Add(ntAccountChoices);
             var actions = new WrapPanel();
             actions.Children.Add(ActionButton("Pause", () => PauseSelected(true), false));
-            actions.Children.Add(ActionButton("Resume tracking only", () => PauseSelected(false), false));
+            actions.Children.Add(ActionButton("Approve selected LOCAL SIM", ApproveSelectedSim, false));
             actions.Children.Add(ActionButton("Remove from manager", ArchiveSelected, true));
             panel.Children.Add(actions);
             accountsSummary.Margin = new Thickness(8, 6, 8, 6);
@@ -364,7 +400,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private UIElement BuildRotation()
         {
             var panel = Page();
-            panel.Children.Add(Note("Rotation decisions, account priority and reservations will appear here once the strategy-neutral signal and verified broker adapter are connected. No trades are sent by this screen."));
+            panel.Children.Add(Note("Completed MNQ M1 signals are dynamically assigned to one approved LOCAL SIM account. Each SIM fill receives its own OCO stop/target. This is NOT real prop execution."));
             rotationSummary.Margin = new Thickness(8, 8, 8, 5);
             rotationSummary.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(rotationSummary);
@@ -477,6 +513,64 @@ namespace NinjaTrader.NinjaScript.AddOns
                 + "rules, scaling and firm permissions remain unverified.",
                 "Unverified firm template", MessageBoxButton.OK,
                 MessageBoxImage.Information);
+            Refresh();
+        }
+
+        private void ApproveSelectedSim()
+        {
+            if (simExecutor == null)
+                throw new InvalidOperationException("SIM executor unavailable");
+            var current = engine.Snapshot().Accounts.First(
+                x => x.Id == SelectedAccount());
+            if (!current.BrokerAccountId.Contains("Sim"))
+                throw new InvalidOperationException("Not a local SIM account");
+            if (MessageBox.Show(
+                "Approve this connected LOCAL NinjaTrader SIM account for automated"
+                + " simulated MNQ trades? It must have zero positions/orders"
+                + " and its initial balance must match the selected firm size.",
+                "Approve LOCAL SIM only", MessageBoxButton.YesNo,
+                MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            simExecutor.Approve(current.Id);
+            Refresh();
+        }
+
+        private void ArmSim()
+        {
+            if (simExecutor == null)
+                throw new InvalidOperationException("SIM executor unavailable");
+            if (MessageBox.Show(
+                "Arm automatic MNQ entry and protective OCO orders on ONLY"
+                + " your explicitly approved LOCAL SIM accounts?"
+                + " NinjaTrader connection mode must be Simulation.",
+                "ARM SIM TRADING", MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            simExecutor.Arm();
+            Refresh();
+        }
+
+        private void StopSim()
+        {
+            if (simExecutor != null) simExecutor.StopNew();
+            else engine.SetGlobalKill(true);
+            Refresh();
+        }
+
+        private void FlattenSim()
+        {
+            if (simExecutor == null) return;
+            if (MessageBox.Show(
+                "Immediately request flatten for the manager's active LOCAL"
+                + " SIM positions? This is not a real-account flatten.",
+                "Flatten LOCAL SIM", MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            simExecutor.StopAndFlattenSim();
+            Refresh();
+        }
+
+        private void ResetSimStop()
+        {
+            if (simExecutor != null) simExecutor.ResetStop();
+            else engine.SetGlobalKill(false);
             Refresh();
         }
 
@@ -632,9 +726,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             RefreshAvailableAccounts();
             EngineState s = engine.Snapshot();
             status.Foreground = Brushes.DarkRed;
-            status.Text = (s.GlobalKill ? "MANAGER STOP ACTIVE" : "LIVE ROUTING DISABLED")
-                + " | Broker account reconciliation: NOT IMPLEMENTED"
-                + " | Existing NinjaTrader strategy orders are NOT affected.";
+            status.Text = (s.GlobalKill ? "MANAGER STOP ACTIVE" :
+                (simExecutor != null && simExecutor.Armed
+                    ? "LOCAL SIM EXECUTION ARMED" : "SIM DISARMED"))
+                + " | Real/prop orders BLOCKED | " +
+                (simExecutor == null ? "No executor" : simExecutor.LastMessage);
             string selected = (accountsGrid.SelectedItem as AccountRow) == null
                 ? "" : ((AccountRow)accountsGrid.SelectedItem).AccountId;
             HashSet<string> listed = new HashSet<string>(
@@ -685,13 +781,15 @@ namespace NinjaTrader.NinjaScript.AddOns
             AccountRow previous = rows.FirstOrDefault(x => x.AccountId == selected);
             if (previous != null) accountsGrid.SelectedItem = previous;
             accountsSummary.Text = rows.Count + " tracked account(s). "
-                + "Cash / equity / P&L = READ-ONLY NinjaTrader values when available. "
-                + "Firm drawdown / contract limits / payout status remain UNVERIFIED. "
-                + "Live routing is disabled.";
+                + "Select a LOCAL SIM account, Approve selected LOCAL SIM, then"
+                + " ARM LOCAL SIM ROUTING. Firm rules here are VIRTUAL; "
+                + "prop/real accounts remain blocked.";
             rotationSummary.Text = "Reservations: " + s.Reservations.Count
-                + " | Observed signal candidates: "
+                + " | Observed signals: "
                 + (s.SignalAudit == null ? 0 : s.SignalAudit.Count)
-                + " | Broker routing: DISABLED.";
+                + " | Local SIM: " + (simExecutor == null ? "MISSING" :
+                    (simExecutor.Armed ? "ARMED" : "DISARMED"))
+                + " | Real/Prop broker routing: PERMANENTLY BLOCKED.";
             reservationsGrid.ItemsSource = s.Reservations
                 .OrderByDescending(x => x.ReservedUtc).Take(100)
                 .Select(x => new ReservationRow
