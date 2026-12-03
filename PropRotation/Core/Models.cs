@@ -317,10 +317,54 @@ namespace PropRotation.Core
             };
         }
 
+        // Purchased checkout choices are IMMUTABLE per account.
+        // DLL dollar amount is NOT inferred; it must be verified separately.
+        public static FirmProfile Lucid25KCheckout(bool dllEnabled, bool fiftyPercent)
+        {
+            FirmProfile p = LucidFlex25K();
+            p.Id = "lucid-flex-25k-" + (fiftyPercent ? "50" : "40")
+                + "-dll-" + (dllEnabled ? "on" : "off") + "-v2026-10";
+            p.Version = "2026-10-20";
+            p.ConsistencyLimit = fiftyPercent ? 0.50m : 0.40m;
+            p.MinimumTradingDays = fiftyPercent ? 2 : 3;
+            p.OfficialRulesUrl =
+                "https://support.lucidtrading.com/en/articles/16226050-lucidflex-customization";
+            return p;
+        }
+
+        // Prepopulated REFERENCE templates for registration convenience;
+        // scaling has more than two funded tiers on larger accounts.
+        // These MUST NOT be used for automated allocation until a verified
+        // firm profile and confirmed purchased checkout configuration exist.
+        public static FirmProfile LucidLargerUnverified(int accountSize)
+        {
+            if (accountSize != 50000 && accountSize != 150000)
+                throw new ArgumentException("Only 50K and 150K templates");
+            var p = LucidFlex25K();
+            p.Id = "lucid-flex-" + (accountSize / 1000) + "k-UNVERIFIED";
+            p.AccountSize = accountSize;
+            p.EvaluationProfitTarget = accountSize == 50000 ? 3000m : 9000m;
+            p.MaxLoss = accountSize == 50000 ? 2000m : 4500m;
+            p.EvaluationMaxMicro = accountSize == 50000 ? 40 : 100;
+            p.FundedStartingMicro = accountSize == 50000 ? 20 : 40;
+            p.FundedHigherMicro = accountSize == 50000 ? 30 : 50;
+            p.AutomatedTradingPermitted = false;
+            p.CrossAccountAllocationPermitted = false;
+            p.Reviewed = false;
+            p.Version = "REFERENCE_ONLY_V2026-10";
+            return p;
+        }
+
         public static EngineState CreateSimulationDefaults()
         {
             var state = new EngineState();
-            state.Firms.Add(LucidFlex25K());
+            state.Firms.Add(LucidFlex25K()); // preserve legacy saved ID
+            state.Firms.Add(Lucid25KCheckout(true, false));
+            state.Firms.Add(Lucid25KCheckout(true, true));
+            state.Firms.Add(Lucid25KCheckout(false, false));
+            state.Firms.Add(Lucid25KCheckout(false, true));
+            state.Firms.Add(LucidLargerUnverified(50000));
+            state.Firms.Add(LucidLargerUnverified(150000));
             state.Bands.Add(new RiskBands(25000, 200m, 100m, 500m, 400m, 50m));
             state.Bands.Add(new RiskBands(50000, 400m, 200m, 1000m, 800m, 100m));
             state.Bands.Add(new RiskBands(150000, 900m, 450m, 2250m, 1800m, 225m));
