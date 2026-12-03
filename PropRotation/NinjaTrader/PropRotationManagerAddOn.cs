@@ -561,9 +561,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                     Size = p == null ? 0 : p.AccountSize,
                     Stage = a.Stage.ToString(),
                     Status = a.Status.ToString(),
-                    Balance = verified ? a.Balance : 0m,
-                    Drawdown = verified ? AccountRules.RemainingDrawdown(a) : 0m,
-                    CashRisk = 0m,
+                    Balance = verified ? a.Balance.ToString("C2") : "UNVERIFIED",
+                    Drawdown = verified ? AccountRules.RemainingDrawdown(a).ToString("C2") : "UNVERIFIED",
+                    CashRisk = verified ? "Requires verified signal" : "BLOCKED",
                     Queue = verified ? "Needs signal" : "BLOCKED",
                     Priority = "-",
                     DailyTrades = a.TodayTradeCount,
@@ -578,7 +578,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             AccountRow previous = rows.FirstOrDefault(x => x.AccountId == selected);
             if (previous != null) accountsGrid.SelectedItem = previous;
             accountsSummary.Text = rows.Count + " tracked account(s). "
-                + "Zero displayed balances are placeholders—not verified broker balances. "
+                + "Balances and drawdown stay UNVERIFIED until broker reconciliation exists. "
                 + "All newly registered accounts start PAUSED, with zero executable risk.";
             rotationSummary.Text = "Reservations: " + s.Reservations.Count
                 + " | Received signals: " + s.ReceivedSignals
@@ -611,9 +611,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             public int Size { get; set; }
             public string Stage { get; set; }
             public string Status { get; set; }
-            public decimal Balance { get; set; }
-            public decimal Drawdown { get; set; }
-            public decimal CashRisk { get; set; }
+            public string Balance { get; set; }
+            public string Drawdown { get; set; }
+            public string CashRisk { get; set; }
             public string Queue { get; set; }
             public string Priority { get; set; }
             public int DailyTrades { get; set; }
