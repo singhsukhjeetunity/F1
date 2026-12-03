@@ -2,6 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <OutputType>Exe</OutputType>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
@@ -15,5 +16,6 @@
     <Compile Include="../../../Strategy/MNQFourModelSignalOnly.cs" />
     <Compile Include="StrategyApiStub.cs" />
     <Compile Include="NinjaTraderApiStub.cs" />
+    <Compile Include="SimHarness.cs" />
   </ItemGroup>
 </Project>
