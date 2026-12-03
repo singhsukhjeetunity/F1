@@ -122,7 +122,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 engine.BeginLocalSimulationDay(EasternDay(), DateTime.UtcNow);
                 current = engine.Snapshot();
                 foreach (AccountRecord a in current.Accounts.Where(x =>
-                    x.Status != AccountStatus.Closed && x.Status != AccountStatus.Failed))
+                    x.Status != PropRotation.Core.AccountStatus.Closed && x.Status != PropRotation.Core.AccountStatus.Failed))
                 {
                     // Unapproved/paused accounts are still reconciled so that
                     // cross-account hedging/unknown exposure cannot be hidden.
@@ -184,7 +184,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 RefreshBrokerStates();
                 var accounts = engine.Snapshot().Accounts.Where(a =>
                     a.LocalSimApproved && a.ManuallyEnabled
-                    && a.Status == AccountStatus.Active).ToArray();
+                    && a.Status == PropRotation.Core.AccountStatus.Active).ToArray();
                 if (accounts.Length == 0)
                     throw new InvalidOperationException("Approve at least one local SIM account");
                 foreach (AccountRecord a in accounts)
