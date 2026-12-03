@@ -1,0 +1,315 @@
+// PropRotation/Simulation/SelfTests.cs
+// Framework-free deterministic tests; run: dotnet run -- --self-test.
+using System;
+using System.IO;
+using System.Linq;
+using PropRotation.Core;
+
+namespace PropRotation.Simulation
+{
+    public static class SelfTests
+    {
+        private static int count;
+        private static readonly DateTime Day1 =
+            new DateTime(2026, 6, 1, 13, 0, 0, DateTimeKind.Utc);
+
+        private static void Assert(bool condition, string message)
+        {
+            if (!condition) throw new Exception("ASSERTION FAILED: " + message);
+            count++;
+        }
+
+        private static AccountRecord Account(string id,
+            AccountStage stage = AccountStage.Evaluation, decimal balance = 25000m,
+            decimal floor = 24000m)
+        {
+            return new AccountRecord
+            {
+                Id = id, BrokerAccountId = "BROKER-" + id,
+                ProfileId = DefaultProfiles.LucidFlex25K().Id,
+                Stage = stage, InitialBalance = 25000m,
+                Balance = balance, Equity = balance,
+                DrawdownFloor = floor,
+                PeakEndOfDayBalance = Math.Max(25000m, balance),
+                PeakIntradayEquity = Math.Max(25000m, balance),
+                BrokerPermittedMicroContracts =
+                    stage == AccountStage.Funded ? 10 : 20,
+                FrozenScalingMicroContracts = 10,
+                DailyLossLimit = 0,
+                OpenSide = TradeSide.Flat
+            };
+        }
+
+        private static RotationEngine Setup(int n)
+        {
+            var engine = new RotationEngine(new MemoryStore(
+                DefaultProfiles.CreateSimulationDefaults()));
+            for (int i = 0; i < n; i++)
+            {
+                var a = Account("A" + (i+1));
+                engine.Register(a);
+                engine.ConfirmSimulatedAccount(a.Id, Day1);
+                engine.SetManualPause(a.Id, false);
+            }
+            engine.BeginTradingDay("2026-06-01", Day1);
+            engine.ArmSimulation();
+            return engine;
+        }
+
+        private static TradeSignal Signal(string key, DateTime when,
+            TradeSide direction = TradeSide.Long, decimal stop = 20m)
+        {
+            return new TradeSignal
+            {
+                Id = key, StrategyId = "synthetic-unit-test", Instrument = "MNQ",
+                ExposureGroup = "NQ", TradingDay = when.ToString("yyyy-MM-dd"),
+                CreatedUtc = when, Direction = direction, StopPoints = stop,
+                TargetPoints = stop * 1.5m, TickSize = 0.25m,
+                PointValue = 2m, RoundTripCommissionPerContract = 1.50m,
+                ExpectedSlippageTicksPerSide = 2m,
+                SessionAndNewsVerified = true
+            };
+        }
+
+        private static void TestDuplicateAndRotation()
+        {
+            using (var engine = Setup(2))
+            {
+                RouteDecision first = engine.Route(Signal("first", Day1));
+                Assert(first.Accepted, "first signal accepted");
+                Assert(first.AccountId == "A1", "stable deterministic first choice");
+                Assert(engine.Route(Signal("first", Day1)).Accepted == false,
+                    "duplicate signal cannot route");
+                RouteDecision second = engine.Route(Signal("second", Day1.AddSeconds(1)));
+                Assert(second.Accepted && second.AccountId == "A2",
+                    "second unique signal must rotate to second account");
+                Assert(!engine.Route(Signal("third", Day1.AddSeconds(2))).Accepted,
+                    "daily cap and outstanding orders block third");
+                var s = engine.Snapshot();
+                Assert(s.Reservations.Count == 2 && s.AllocatedSignals == 2,
+                    "one durable reservation per unique routed signal");
+            }
+        }
+
+        private static void TestRiskAndContractCap()
+        {
+            using (var engine = Setup(1))
+            {
+                RouteDecision r = engine.Route(Signal("small-stop", Day1, TradeSide.Long, 2m));
+                Assert(r.Accepted && r.Contracts == 20,
+                    "firm eval 20 micros cap despite larger affordable quantity");
+                Assert(r.ExecutableRisk <= r.RiskBudget,
+                    "actual executable risk does not exceed budget");
+            }
+            using (var engine = new RotationEngine(new MemoryStore(
+                DefaultProfiles.CreateSimulationDefaults())))
+            {
+                var parked = Account("low", AccountStage.Evaluation,
+                    24070m, 24000m);
+                engine.Register(parked);
+                engine.ConfirmSimulatedAccount("low", Day1);
+                engine.SetManualPause("low", false);
+                engine.BeginTradingDay("2026-06-01", Day1);
+                engine.ArmSimulation();
+                Assert(!engine.Route(Signal("too-small", Day1)).Accepted,
+                    "no forced contract below recovery risk");
+            }
+            using (var engine = new RotationEngine(new MemoryStore(
+                DefaultProfiles.CreateSimulationDefaults())))
+            {
+                var recovery = Account("recover", AccountStage.Evaluation,
+                    24480m, 24000m);
+                engine.Register(recovery);
+                engine.ConfirmSimulatedAccount("recover", Day1);
+                engine.SetManualPause("recover", false);
+                engine.BeginTradingDay("2026-06-01", Day1);
+                engine.ArmSimulation();
+                RouteDecision r = engine.Route(Signal("recovery", Day1,
+                    TradeSide.Long, 90m));
+                Assert(r.Accepted && r.Queue == RiskQueue.Recovery,
+                    "classification uses rounded executable risk");
+                Assert(r.Tier == 5, "recovery always last tier");
+            }
+        }
+
+        private static void TestHedgingAndStaleness()
+        {
+            using (var engine = Setup(2))
+            {
+                Assert(engine.Route(Signal("long", Day1)).Accepted,
+                    "baseline long allocated");
+                Assert(!engine.Route(Signal("short", Day1.AddSeconds(1),
+                    TradeSide.Short)).Accepted,
+                    "opposing account reservations blocked globally");
+            }
+            using (var engine = Setup(1))
+            {
+                Assert(!engine.Route(Signal("stale", Day1.AddMinutes(5))).Accepted,
+                    "broker state older than 90 seconds is fail-closed");
+            }
+        }
+
+        private static void TestSafetyAndManualPause()
+        {
+            using (var engine = Setup(1))
+            {
+                engine.SetManualPause("A1", true);
+                Assert(!engine.Route(Signal("pause", Day1)).Accepted,
+                    "manual pause blocks trades");
+                engine.SetManualPause("A1", false);
+                engine.SetGlobalKill(true);
+                Assert(!engine.Route(Signal("kill", Day1.AddSeconds(1))).Accepted,
+                    "global kill blocks trades");
+                engine.SetGlobalKill(false);
+                Assert(!engine.Route(Signal("not-armed", Day1.AddSeconds(2))).Accepted,
+                    "emergency reset never auto-arms");
+                engine.ArmSimulation();
+                Assert(engine.Route(Signal("armed", Day1.AddSeconds(3))).Accepted,
+                    "explicit rearming required");
+            }
+            using (var engine = new RotationEngine(new MemoryStore(
+                DefaultProfiles.CreateSimulationDefaults())))
+            {
+                engine.Register(Account("unverified"));
+                engine.BeginTradingDay("2026-06-01", Day1);
+                engine.ArmSimulation();
+                Assert(!engine.Route(Signal("unknown-profile-permissions", Day1)).Accepted,
+                    "unconfirmed account permissions fail closed");
+            }
+        }
+
+        private static void TestRestartPersistence()
+        {
+            string dir = Path.Combine(Path.GetTempPath(),
+                "prop-rotation-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, "state.xml");
+            try
+            {
+                using (var engine = new RotationEngine(new AtomicXmlStore(file)))
+                {
+                    engine.Register(Account("durable"));
+                    engine.ConfirmSimulatedAccount("durable", Day1);
+                    engine.SetManualPause("durable", false);
+                    engine.BeginTradingDay("2026-06-01", Day1);
+                    engine.ArmSimulation();
+                    Assert(engine.Route(Signal("persist-me", Day1)).Accepted,
+                        "original route accepted");
+                }
+                using (var restarted = new RotationEngine(new AtomicXmlStore(file)))
+                {
+                    Assert(!restarted.Route(Signal("restart", Day1)).Accepted,
+                        "restart cannot auto-arm");
+                    restarted.ArmSimulation();
+                    Assert(!restarted.Route(Signal("persist-me", Day1)).Accepted,
+                        "dedupe survives process restart");
+                    Assert(!restarted.Route(Signal("new", Day1)).Accepted,
+                        "unresolved reservation cannot route same account");
+                    Assert(restarted.Snapshot().Reservations.Count == 1,
+                        "reservation restored from durable snapshot");
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch (IOException) { }
+            }
+        }
+
+        private static void TestEvaluationLifecycle()
+        {
+            using (var engine = Setup(1))
+            {
+                DateTime day = Day1;
+                for (int i = 0; i < 3; i++)
+                {
+                    engine.BeginTradingDay(day.ToString("yyyy-MM-dd"), day);
+                    RouteDecision r = engine.Route(Signal("win-" + i, day));
+                    Assert(r.Accepted, "evaluation entry day " + i);
+                    engine.CompleteSyntheticTrade(r.ReservationId, 450m,
+                        day.AddSeconds(30));
+                    day = day.AddDays(1);
+                }
+                engine.BeginTradingDay(day.ToString("yyyy-MM-dd"), day);
+                var a = engine.Snapshot().Accounts.Single();
+                Assert(a.Status == AccountStatus.PassedReview,
+                    "evaluation pauses on target+days+consistency");
+                Assert(a.TodayTradeCount == 0, "daily count resets");
+                Assert(a.LargestProfitDay == 450m, "largest day tracked");
+                engine.PromotePassedEvaluation(a.Id, day);
+                Assert(engine.Snapshot().Accounts.Single().Status == AccountStatus.Paused,
+                    "funding requires manual activation");
+            }
+        }
+
+        private static void TestFundedPayout()
+        {
+            var state = DefaultProfiles.CreateSimulationDefaults();
+            using (var engine = new RotationEngine(new MemoryStore(state)))
+            {
+                var a = Account("FUNDED", AccountStage.Funded);
+                engine.Register(a);
+                engine.ConfirmSimulatedAccount(a.Id, Day1);
+                engine.SetManualPause(a.Id, false);
+                engine.ArmSimulation();
+                DateTime day = Day1;
+                for (int i = 0; i < 5; i++)
+                {
+                    engine.BeginTradingDay(day.ToString("yyyy-MM-dd"), day);
+                    RouteDecision r = engine.Route(Signal("funded-" + i, day));
+                    Assert(r.Accepted, "funded qualifying day allocation");
+                    engine.CompleteSyntheticTrade(r.ReservationId, 500m,
+                        day.AddSeconds(30));
+                    day = day.AddDays(1);
+                }
+                engine.BeginTradingDay(day.ToString("yyyy-MM-dd"), day);
+                a = engine.Snapshot().Accounts.Single();
+                Assert(a.Status == AccountStatus.PayoutReview,
+                    "5 qualifying days + payout threshold pause account");
+                Assert(a.FrozenScalingMicroContracts == 20,
+                    "funded scaling updates after completed session");
+                decimal net = engine.RecordReviewedPayout(a.Id, 1000m, day);
+                Assert(net == 900m, "90/10 payout split applied");
+                Assert(engine.Snapshot().Accounts.Single().DrawdownFloor == 25100m,
+                    "post payout locks drawdown floor");
+                Assert(engine.Snapshot().Accounts.Single().Status == AccountStatus.Paused,
+                    "post payout manually reviewed before resume");
+            }
+        }
+
+        private static void TestSimulationAndLimits()
+        {
+            var scenario = new Scenario { Accounts = 5, Days = 8,
+                SignalsPerDay = 10, Runs = 1, Seed = 99 };
+            var first = MonteCarlo.Run(scenario, 0);
+            var second = MonteCarlo.Run(scenario, 0);
+            Assert(first.CompletedTrades == second.CompletedTrades
+                && first.NetProfit == second.NetProfit
+                && first.Evaluations == second.Evaluations,
+                "seeded runs deterministic");
+            Assert(first.AllocatedSignals <= first.ReceivedSignals,
+                "signal utilization cannot exceed 100 percent");
+            Assert(first.CompletedTrades == first.AllocatedSignals,
+                "synthetic settled trades match reservations");
+            var multiFirm = new Scenario { Accounts = 25, Days = 2,
+                SignalsPerDay = 40, Runs = 1, Seed = 12 };
+            var result = MonteCarlo.Run(multiFirm, 0);
+            Assert(result.Evaluations >= 25,
+                "25-account simulated 3-firm capacity works");
+        }
+
+        public static void RunAll()
+        {
+            count = 0;
+            TestDuplicateAndRotation();
+            TestRiskAndContractCap();
+            TestHedgingAndStaleness();
+            TestSafetyAndManualPause();
+            TestRestartPersistence();
+            TestEvaluationLifecycle();
+            TestFundedPayout();
+            TestSimulationAndLimits();
+            Console.WriteLine("SELF-TEST PASS: " + count
+                + " assertions across 8 deterministic suites.");
+        }
+    }
+}
