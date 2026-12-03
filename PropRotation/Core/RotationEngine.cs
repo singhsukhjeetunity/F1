@@ -23,9 +23,19 @@ namespace PropRotation.Core
             state = loaded ?? DefaultProfiles.CreateSimulationDefaults();
             if (state.SchemaVersion != 1)
                 throw new InvalidOperationException("Unknown state schema; fail closed");
-            // A restart must never auto-arm accounts for real or simulated routing.
+            // Any previous broker confirmation EXPIRES on process restart.
+            // Reconciliation/confirmation must occur again before routing,
+            // even if the saved account timestamp was only seconds old.
             runtimeArmed = false;
-            if (loaded == null) store.Save(state);
+            if (loaded != null)
+            {
+                foreach (AccountRecord a in state.Accounts)
+                {
+                    a.BrokerReconciled = false;
+                    a.BrokerDataAuthoritative = false;
+                }
+            }
+            store.Save(state);
         }
 
         public EngineState Snapshot()
