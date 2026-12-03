@@ -495,6 +495,44 @@ namespace PropRotation.Core
             }
         }
 
+        public void RecordSyntheticEvaluationFee(decimal fee)
+        {
+            if (fee < 0) throw new ArgumentException("Negative fee");
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Live purchasing prohibited");
+                var draft = StateCodec.Copy(state);
+                if (draft.SimulationBankroll < fee)
+                    throw new InvalidOperationException("Insufficient simulation bankroll");
+                draft.SimulationBankroll -= fee;
+                draft.TotalEvaluationFees += fee;
+                draft.EvaluationPurchases++;
+                Commit(draft);
+            }
+        }
+
+        // Guard against accidental re-use of an unconfirmed cancelled entry.
+        public void ConfirmSyntheticCancellation(string reservationId)
+        {
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Simulated cancellations only");
+                var draft = StateCodec.Copy(state);
+                Reservation r = draft.Reservations.FirstOrDefault(x => x.Id == reservationId);
+                if (r == null || r.State != ReservationState.Reserved)
+                    throw new InvalidOperationException("Cancellation not provably unfilled");
+                AccountRecord a = Find(draft, r.AccountId);
+                a.WorkingOrders = Math.Max(0, a.WorkingOrders - 1);
+                a.ReservedWorstCaseLoss = Math.Max(0m,
+                    a.ReservedWorstCaseLoss - r.CashRisk);
+                // Conservatively keep the per-day signal slot consumed.
+                r.State = ReservationState.Cancelled;
+                Commit(draft);
+            }
+        }
+
         public void MarkClosed(string accountId)
         {
             lock (sync)
