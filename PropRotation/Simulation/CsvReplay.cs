@@ -189,7 +189,9 @@ namespace PropRotation.Simulation
                     engine.RecordSyntheticEvaluationFee(options.EvalFee);
                     engine.ConfirmSimulatedAccount(account.Id, start);
                     engine.SetManualPause(account.Id, false);
-                    result.Months.TryAdd(start.ToString("yyyy-MM"), new MonthlyStats());
+                    string startingMonth = start.ToString("yyyy-MM");
+                    if (!result.Months.ContainsKey(startingMonth))
+                        result.Months.Add(startingMonth, new MonthlyStats());
                     var month = result.Months[start.ToString("yyyy-MM")];
                     month.Evaluations++;
                     month.Fees += options.EvalFee;
