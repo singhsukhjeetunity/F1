@@ -179,6 +179,25 @@ namespace PropRotation.Core
             }
         }
 
+        public void AddSyntheticFirm(FirmProfile profile)
+        {
+            if (profile == null || String.IsNullOrWhiteSpace(profile.Id))
+                throw new ArgumentException("Profile ID required");
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Synthetic profiles forbidden in live mode");
+                var draft = StateCodec.Copy(state);
+                if (draft.Firms.Any(x => x.Id == profile.Id))
+                    throw new InvalidOperationException("Duplicate profile");
+                if (!profile.Firm.StartsWith("SYNTHETIC-", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Synthetic firm name required");
+                profile.Reviewed = true; // SIMULATION ONLY; not a real firm review
+                draft.Firms.Add(profile);
+                Commit(draft);
+            }
+        }
+
         public void BeginTradingDay(string day, DateTime nowUtc)
         {
             if (String.IsNullOrWhiteSpace(day))
