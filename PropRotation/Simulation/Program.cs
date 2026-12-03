@@ -393,6 +393,29 @@ namespace PropRotation.Simulation
                 if (options.StartingBankroll < options.Accounts * options.EvalFee)
                     throw new ArgumentException("Initial bankroll cannot purchase accounts");
 
+                string historicalCsv = Get(args, "--csv", "");
+                if (!String.IsNullOrWhiteSpace(historicalCsv))
+                {
+                    SimResult replay = CsvReplay.Run(options, historicalCsv);
+                    Console.WriteLine("NORMALIZED HISTORICAL SIGNAL REPLAY — NO LIVE BROKER ORDERS");
+                    Console.WriteLine("Signals=" + replay.ReceivedSignals
+                        + " Allocated=" + replay.AllocatedSignals
+                        + " Utilization=" + replay.Utilization.ToString("F2") + "%"
+                        + " Trades=" + replay.CompletedTrades);
+                    Console.WriteLine("Evaluations=" + replay.Evaluations
+                        + " Passed=" + replay.Passed
+                        + " PayoutCycles=" + replay.PayoutCycles);
+                    Console.WriteLine("Net payouts=$" + replay.NetPayouts.ToString("F2")
+                        + " Eval fees=$" + replay.Fees.ToString("F2")
+                        + " Net profit=$" + replay.NetProfit.ToString("F2")
+                        + " ROI=" + replay.RoiPercent.ToString("F2") + "%");
+                    foreach (var item in replay.Months.OrderBy(x => x.Key))
+                        Console.WriteLine(item.Key + " evals=" + item.Value.Evaluations
+                            + " payouts=" + item.Value.Payouts
+                            + " profit=$" + item.Value.Profit.ToString("F2"));
+                    return 0;
+                }
+
                 if (args.Contains("--sweep"))
                 {
                     ScenarioSweep.Run(options);
