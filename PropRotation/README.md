@@ -1,129 +1,89 @@
 # Futures Prop Manager — native NinjaTrader AddOn
 
-**Primary interface:** `PropRotation/NinjaTrader/PropRotationManagerAddOn.cs`.
-Launches one in-process tabbed `NTWindow` via NinjaTrader
-**Control Center → New → Futures Prop Manager**.
+## Primary operator interface
 
-The external WPF dashboard has been removed from `main`.
-Developer-only .NET 8 CLI tests remain in `Simulation/`; these
-are NOT necessary for day-to-day operation.
+**Control Center → New → Futures Prop Manager**
 
-## Modules
+Only three native tabs: **Accounts / Rotation / Settings**.
+The external WPF desktop app has been removed. Historical/Monte Carlo
+simulator files are retained as **developer-only regression tools**,
+not packaged for the daily-use AddOn.
 
-| Module | Responsibility |
-| --- | --- |
-| `Core/Models.cs` | Firm profiles, account lifecycle, signals, settings |
-| `Core/RulesAndRisk.cs` | Firm checks, conservative risk sizing, queues |
-| `Core/RotationEngine.cs` | Priority, deduplication, atomic reservations, lifecycle |
-| `Core/Persistence.cs` | Restart-safe atomic XML state and exclusive process lease |
-| `Core/Ports.cs` | Signal, broker health and disabled execution abstractions |
-| `Simulation/Program.cs` | Synthetic Monte Carlo sharing the SAME engine |
-| `Simulation/CsvReplay.cs` | Historical normalized signal CSV replay |
-| `Simulation/Sweep.cs` | Developer-only scenario sensitivity search |
-| `NinjaTrader/PropRotationManagerAddOn.cs` | Native five-tab NinjaTrader UI |
+## Components
 
-No regular user command prompt, hosted server, separate desktop app,
-webpage, custom trading strategy, or credentials are required to run
-the **simulation** tabs.
+| File | Purpose |
+|---|---|
+| `Core/Models.cs` | Account, firm, signal and state models |
+| `Core/RulesAndRisk.cs` | Firm eligibility, dollar risk and queue classification |
+| `Core/RotationEngine.cs` | Priority, atomic reservation, lifecycle and de-duplication |
+| `Core/Persistence.cs` | Fail-closed XML persistence and process lock |
+| `Core/Ports.cs` | Disabled broker execution / signal interfaces |
+| `NinjaTrader/PropRotationManagerAddOn.cs` | Native three-tab account manager |
+| `Simulation/` | Offline engineering simulation, CSV replay and safety tests |
+| `.github/workflows/prop-rotation.yml` | CI, shim typecheck and 6-file GUI installer |
 
-## Current behavior
+Only **six C# sources** (five Core files and the AddOn) are in
+the user installation artifact; no simulator C# is installed by the
+new procedure. No normal-use command prompt is required.
 
-The AddOn runs *inside the NinjaTrader 8 process* and owns one
-`RotationEngine` with local state at
-`%LOCALAPPDATA%\NinjaTrader 8\FuturesPropManager\account-state.xml`.
-Closing the window does not destroy account state. Restart always
-requires new simulated confirmation and explicit arm; an engaged
-global kill persists.
+## Account registration and removal
 
-Accounts tab: register SIM accounts (paused by default), explicitly
-confirm SIM, resume/pause, close flat accounts, see positions/fees,
-drawdown, projected priority and executable risk based on the stop
-entered in Rotation.
+**Adding:** First create/connect a supported broker/Tradovate prop
+connection from NinjaTrader Control Center → Connections. Under
+Control Center → Accounts, confirm that your intended accounts
+appear. Open Futures Prop Manager → Accounts. Select one or more
+accounts with Ctrl/Shift, choose a reviewed firm profile and stage,
+click **Track selected NT accounts**. The AddOn uses
+connection name + account name as the mapping key to avoid silent
+duplicates between providers. All new registrations are **PAUSED**,
+have zero authorized contracts, and have **UNVERIFIED** broker
+balances/drawdown because no live reconciliation adapter exists.
 
-Rotation tab: supply a synthetic MNQ entry with adjustable stop,
-direction and gross R result; the shared engine chooses one
-eligible account, persists a reservation and settles the simulated
-trade. Duplicate signal IDs remain blocked. No broker calls exist.
+**Removing:** Pause a mapped account, confirm no positions/orders/
+reservations, then click **Remove from manager**. It is archived in
+local state (audit history retained) and no longer participates in
+account selection. The broker account remains under NinjaTrader's
+Control Center. Disconnect a shared broker connection only if
+other accounts do not need it; hiding a provider-owned live account
+from NinjaTrader may require provider assistance.
 
-Risk tab: edit evaluation/funded drawdown fractions, daily trade
-cap, 25K normal/recovery risk, stage maximums and safety reserve;
-all bounded by hard firm and sizing checks.
+Re-adding an archived account creates a new paused local mapping
+while preserving the previous record. One nonclosed mapping per
+connection/account key is enforced.
 
-Simulation tab: run Monte Carlo for 1–25 synthetic accounts over
-up to 60 simulated trading days with configurable signal frequency,
-win probability, R:R and fees. Run normalized signal CSV replay
-through a standard Windows file picker; this is not a generic
-NinjaTrader closed-trades export parser. Simulation results are not
-measured market edge, prop payouts or guaranteed ROI.
+## Configuration and state
 
-Settings tab: precise simulation and production limitations, local
-state path, and read-only NT8 account *names*. No account balances,
-drawdown or prop status are taken from NT8 yet.
+Risk fractions, daily trade count and 25K risk bands can be changed
+through **Settings** without editing source code. The current
+LucidFlex 25K research profile is the only built-in reviewed firm
+profile. Adding 50K/150K or other firms as production trading profiles
+requires verified rules and a safe profile-editing interface;
+experimental 50K/150K risk bands alone do not authorize routing.
 
-Global STOP blocks NEW simulated routes only; cannot cancel/flatten
-broker orders. Do not confuse it with a production risk kill switch.
+State: `%LOCALAPPDATA%\NinjaTrader 8\FuturesPropManager\account-state.xml`.
+State is locked against two concurrent writers; broker confirmation
+expires on restart and no live routing is armed.
 
-## Install (GUI only)
+## What works and what is blocked
 
-The workflow `.github/workflows/prop-rotation.yml` builds a single
-downloadable GitHub Actions artifact:
-`PropRotation_NT8_Source_Install`.
-The ZIP contains the 10 needed standalone C# files under
-`AddOns/`. Extract, copy those files into
-`Documents\NinjaTrader 8\bin\Custom\AddOns\`, press **F5**
-in NinjaScript Editor, open the native menu item. See
-`NinjaTrader/NT8_INSTALL.txt`.
+Built/tested with developer GitHub Windows CI: shared .NET Framework
+4.8 core, account management and rotation simulations, duplicate
+reservation protection, per-account risk classification, synthetic
+5- and 25-account smoke runs, and WPF GUI C# syntax against **NT8 API
+shims**. The AddOn still needs compilation against actual NT8
+assemblies on the VPS and a full Sim101 integration test.
 
-This is NOT an official NT8 exported NinjaScript archive; do not
-use NinjaTrader's AddOn Import wizard on it. This install procedure
-still requires **actual NinjaTrader compilation** on the VPS.
+**No live routing has been implemented.** The manager does not
+subscribe to real Four-Model signals; does not manage Tradovate
+positions, partial fills, stop/target OCO orders, prop account
+firm status, withdrawals or emergency broker flattening. Its STOP
+switch only stops its own future routing, NOT unrelated NinjaTrader
+strategies. Broker account names are visible read-only.
 
-CI checks: shared core net48, synthetic logic net48, native
-WPF AddOn typecheck against **NT8 API stubs only**, deterministic
-fail-closed tests, sample 5/25-account scenarios and normalized
-CSV replay. Stubs are **NOT** actual NinjaTrader assemblies.
-Passing CI does NOT prove NT8 runtime or Tradovate compatibility.
+The current Four-Model trading strategy has been preserved unchanged.
+A production signal-adapter and broker gateway must be verified in
+NT8 and Sim101 before the manager can control any real account.
+100% net ROI remains a business target, not a tested claim.
 
-## Live deployment still BLOCKED
-
-The existing Four-Model strategy `MNQFourModelPortfolio.cs` has not
-been changed. It directly submits managed orders; it does not yet
-publish neutral signal events or wait for manager account selection.
-
-A live integration requires:
-1. Strategy-neutral signal adapter with complete setup stream and
-   frozen stop/target, without strategy execution changes.
-2. NT8 API compile and Sim101 qualification.
-3. Authoritative Tradovate order/fill/position and firm's drawdown,
-   day and payout state reconciliation.
-4. Broker-side bracket/OCO protection, partial fill management,
-   unknown outcome idempotency, disconnection recovery.
-5. Cross-firm antihedging enforcement and firm-specific 25K/50K/150K
-   account restrictions verified before profile enablement.
-6. A production emergency stop with real broker cancel/flatten
-   attempts and verified confirmations.
-7. Explicit authorization to enable live order routing.
-
-Everything remains intentionally **simulation-only** until those gates.
-
-## LucidFlex 25K starting profile
-
-Profile dates and account-specific checkout choices must be
-revalidated before any production use. Baseline: $1,250 evaluation
-target, $1,000 end-of-day trailing max loss, 40% evaluation
-consistency (50% optional configuration), five qualifying funded
-profitable days, $500 minimum payout, $1,000 capped payout, 90%
-trader split, funded EOD scaling 10→20 MNQ micros after threshold,
-10 combined accounts / up to 5 funded.
-
-Verified source references at design time:
-- https://support.lucidtrading.com/en/articles/12945790-lucidflex-evaluation-account
-- https://support.lucidtrading.com/en/articles/12945808-lucidflex-scaling-plan
-- https://support.lucidtrading.com/en/articles/12945796-lucidflex-payouts
-
-Risk bands for 25K/50K/150K remain editable research defaults.
-More firms require review and compatibility checks. Synthetic
-"SYNTHETIC-" provider profiles are fictional tests, not live approvals.
-
-The 100% NET ROI benchmark is an aspiration, not a verified
-forecast; strategy expectancy and account turnover remain unknown.
+[GUI installation and exact operating steps](NinjaTrader/NT8_INSTALL.txt) ·
+[Normalized signal data for engineering testing](Simulation/CSV_FORMAT.md)
