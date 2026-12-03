@@ -8,6 +8,18 @@ namespace PropRotation.Core
 {
     public static class StateCodec
     {
+        public static AccountRecord CopyAccount(AccountRecord account)
+        {
+            if (account == null) throw new ArgumentNullException("account");
+            var serializer = new XmlSerializer(typeof(AccountRecord));
+            using (var stream = new MemoryStream())
+            {
+                serializer.Serialize(stream, account);
+                stream.Position = 0;
+                return (AccountRecord)serializer.Deserialize(stream);
+            }
+        }
+
         public static EngineState Copy(EngineState state)
         {
             if (state == null) return new EngineState();
