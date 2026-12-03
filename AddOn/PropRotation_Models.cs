@@ -116,6 +116,9 @@ namespace PropRotation.Core
         public AccountStage Stage { get; set; }
         public AccountStatus Status { get; set; }
         public bool ManuallyEnabled { get; set; }
+        // Additional opt-in for LOCAL NinjaTrader simulator routing, never live.
+        public bool LocalSimApproved { get; set; }
+        public decimal LocalSimDayOpeningCash { get; set; }
         public bool PermissionsConfirmed { get; set; }
         public bool RuleSettingsConfirmed { get; set; }
         public bool NewsPermissionConfirmed { get; set; }
