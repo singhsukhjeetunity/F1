@@ -521,6 +521,58 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestRealLocalSimRouting()
+        {
+            using (var engine = new RotationEngine(
+                new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+            {
+                var first = Account("sim-a");
+                first.BrokerAccountId = "Simulation :: Sim101";
+                var second = Account("sim-b");
+                second.BrokerAccountId = "Simulation :: Sim102";
+                engine.Register(first);
+                engine.Register(second);
+                engine.BeginLocalSimulationDay("2026-06-01", Day1);
+                foreach (string broker in new[] { first.BrokerAccountId, second.BrokerAccountId })
+                {
+                    engine.ReconcileLocalSim(new LocalSimulationSnapshot
+                    {
+                        AccountId = broker, AsOfUtc = Day1, LocalSimulatorVerified = true,
+                        Connected = true, Complete = true, Cash = 25000m,
+                        Equity = 25000m, Positions = 0, WorkingOrders = 0
+                    });
+                }
+                engine.ApproveLocalSimAccount(first.Id, true);
+                engine.ApproveLocalSimAccount(second.Id, true);
+                engine.ArmSimulation();
+                RouteDecision one = engine.RouteApprovedLocalSim(Signal("sim-entry-1", Day1));
+                RouteDecision two = engine.RouteApprovedLocalSim(Signal("sim-entry-2", Day1));
+                Assert(one.Accepted && two.Accepted && one.AccountId != two.AccountId,
+                    "two unique SIM signals rotate to different approved accounts");
+                Assert(!engine.RouteApprovedLocalSim(Signal("sim-entry-3", Day1)).Accepted,
+                    "daily one-trade/account limit enforced for local SIM");
+                Assert(!engine.RouteApprovedLocalSim(Signal("sim-entry-1", Day1)).Accepted,
+                    "SIM duplicate signal never routes twice");
+                // Reconciliation with a disconnected account blocks all new
+                // allocations, never silently trusts an old broker cache.
+                bool stopped = false;
+                try
+                {
+                    engine.ReconcileLocalSim(new LocalSimulationSnapshot
+                    {
+                        AccountId = first.BrokerAccountId,
+                        AsOfUtc = Day1.AddSeconds(4),
+                        LocalSimulatorVerified = true,
+                        Connected = false, Complete = false
+                    });
+                }
+                catch (InvalidOperationException) { stopped = true; }
+                Assert(stopped, "SIM connection loss must disarm the engine");
+                Assert(!engine.RouteApprovedLocalSim(Signal("after-disconnect", Day1)).Accepted,
+                    "SIM routing cannot resume after disconnection");
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -539,8 +591,9 @@ namespace PropRotation.Simulation
             TestExecutionProtectionLifecycle();
             TestUnknownAccountGlobalHedgeLock();
             TestDurableExecutionLedger();
+            TestRealLocalSimRouting();
             Console.WriteLine("SELF-TEST PASS: " + count
-                + " assertions across 15 deterministic suites.");
+                + " assertions across 16 deterministic suites.");
         }
     }
 }
