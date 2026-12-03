@@ -67,6 +67,9 @@ namespace NinjaTrader.Core
 namespace NinjaTrader.Cbi
 {
     public enum Mode { Live, Simulation }
+    // Real NT8 also declares AccountStatus in NinjaTrader.Cbi.
+    // Include it so a future unqualified core AccountStatus use fails CI.
+    public enum AccountStatus { Connected, Disconnected, Unknown }
     public enum ConnectionStatus { Disconnected, Connected, ConnectionLost }
     public enum Currency { UsDollar }
     public enum AccountItem { CashValue, NetLiquidation, RealizedProfitLoss, UnrealizedProfitLoss }
