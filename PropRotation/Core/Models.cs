@@ -231,6 +231,7 @@ namespace PropRotation.Core
         public List<AccountRecord> Accounts { get; set; }
         public List<Reservation> Reservations { get; set; }
         public List<SignalAuditEntry> SignalAudit { get; set; }
+        public List<EntryProtectionRecord> ExecutionProtection { get; set; }
         public List<string> SeenSignalIds { get; set; }
         public decimal SimulationBankroll { get; set; }
         public decimal TotalEvaluationFees { get; set; }
@@ -251,6 +252,7 @@ namespace PropRotation.Core
             Accounts = new List<AccountRecord>();
             Reservations = new List<Reservation>();
             SignalAudit = new List<SignalAuditEntry>();
+            ExecutionProtection = new List<EntryProtectionRecord>();
             SeenSignalIds = new List<string>();
         }
     }
