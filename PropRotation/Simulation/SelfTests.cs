@@ -439,6 +439,46 @@ namespace PropRotation.Simulation
             finally { SignalBus.SignalPublished -= receiver; }
         }
 
+        private static void TestExecutionProtectionLifecycle()
+        {
+            var reservation = new Reservation
+            {
+                Id = "broker-safety-1",
+                AccountId = "A1",
+                Contracts = 4
+            };
+            var e = ExecutionSafety.Reserve(reservation, Day1);
+            Assert(e.RequiresImmediateOperatorAttention,
+                "unreconciled reservation must be blocked");
+            ExecutionSafety.Accepted(e, "entry-id", Day1.AddSeconds(1));
+            ExecutionSafety.EntryFill(e, "fill-a", 2, Day1.AddSeconds(2));
+            Assert(e.FilledContracts == 2 && !e.Protected,
+                "partial fill is unsafe until stops and targets verified");
+            ExecutionSafety.EntryFill(e, "fill-a", 2, Day1.AddSeconds(2));
+            Assert(e.FilledContracts == 2,
+                "duplicate broker execution event must not double-count");
+            ExecutionSafety.ConfirmProtection(e, "stop", "target",
+                2, 2, Day1.AddSeconds(3));
+            Assert(e.Protected, "partial fill with matched brackets becomes protected");
+            ExecutionSafety.EntryFill(e, "fill-b", 2, Day1.AddSeconds(4));
+            Assert(!e.Protected && e.RequiresImmediateOperatorAttention,
+                "additional fill invalidates prior bracket coverage");
+            ExecutionSafety.ConfirmProtection(e, "stop", "target",
+                4, 4, Day1.AddSeconds(5));
+            Assert(e.Protected, "full position requires full broker-confirmed coverage");
+            ExecutionSafety.ConnectionLost(e, Day1.AddSeconds(6));
+            Assert(!e.Protected && e.RequiresImmediateOperatorAttention,
+                "connection loss re-locks execution");
+            bool releaseDenied = false;
+            try
+            {
+                ExecutionSafety.ConfirmFullyClosed(e, true, true, Day1.AddSeconds(7));
+            }
+            catch (InvalidOperationException) { releaseDenied = true; }
+            Assert(releaseDenied,
+                "cannot auto-release an account after disconnect without reconciliation");
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -454,8 +494,9 @@ namespace PropRotation.Simulation
             TestAccountRegistrationAndArchive();
             TestUnverifiedFirmProfiles();
             TestNeutralSignalAudit();
+            TestExecutionProtectionLifecycle();
             Console.WriteLine("SELF-TEST PASS: " + count
-                + " assertions across 12 deterministic suites.");
+                + " assertions across 13 deterministic suites.");
         }
     }
 }
