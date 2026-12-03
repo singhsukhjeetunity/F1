@@ -65,6 +65,7 @@ namespace NinjaTrader.Core
 }
 namespace NinjaTrader.Cbi
 {
+    public enum Mode { Live, Simulation }
     public enum ConnectionStatus { Disconnected, Connected, ConnectionLost }
     public enum Currency { UsDollar }
     public enum AccountItem { CashValue, NetLiquidation, RealizedProfitLoss, UnrealizedProfitLoss }
@@ -73,6 +74,7 @@ namespace NinjaTrader.Cbi
     public sealed class ConnectionOptions
     {
         public string Name { get; set; }
+        public Mode Mode { get; set; } = Mode.Simulation;
     }
     public sealed class Connection
     {
