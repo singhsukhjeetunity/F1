@@ -1,0 +1,317 @@
+// PropRotation/Core/RulesAndRisk.cs
+using System;
+using System.Linq;
+
+namespace PropRotation.Core
+{
+    public sealed class Candidate
+    {
+        public AccountRecord Account;
+        public FirmProfile Profile;
+        public RiskQueue Queue;
+        public int Contracts;
+        public decimal Budget;
+        public decimal ExecutableRisk;
+        public decimal UnitRisk;
+        public int Tier;
+        public decimal Score;
+        public string Rejection;
+        public Candidate() { Rejection = ""; }
+        public bool Eligible { get { return Rejection == ""; } }
+    }
+
+    public static class AccountRules
+    {
+        public static FirmProfile ProfileFor(EngineState state, AccountRecord account)
+        {
+            return state.Firms.FirstOrDefault(p => p.Id == account.ProfileId);
+        }
+
+        public static RiskBands RiskFor(EngineState state, AccountRecord account, FirmProfile profile)
+        {
+            return state.Bands.FirstOrDefault(p => p.AccountSize == profile.AccountSize);
+        }
+
+        // Broker-origin floor is authoritative for live use. The simulation
+        // updates floor on its appropriate EOD or intraday schedule.
+        public static decimal RemainingDrawdown(AccountRecord account)
+        {
+            decimal conservativeEquity = Math.Min(account.Equity, account.Balance);
+            return Math.Max(0m, conservativeEquity - account.DrawdownFloor);
+        }
+
+        public static decimal EvalProfit(AccountRecord a)
+        {
+            return a.Balance - a.InitialBalance;
+        }
+
+        public static decimal EvaluationProgress(AccountRecord a, FirmProfile p)
+        {
+            return p.EvaluationProfitTarget <= 0 ? 0m
+                : Math.Max(0m, EvalProfit(a) / p.EvaluationProfitTarget);
+        }
+
+        public static decimal ConsistencyRatio(AccountRecord a)
+        {
+            decimal profit = EvalProfit(a);
+            if (profit <= 0) return Decimal.MaxValue;
+            return Math.Max(0m, a.LargestProfitDay) / profit;
+        }
+
+        public static bool CanPassEvaluation(AccountRecord a, FirmProfile p)
+        {
+            return a.Stage == AccountStage.Evaluation
+                && EvalProfit(a) >= p.EvaluationProfitTarget
+                && a.TradingDays >= p.MinimumTradingDays
+                && ConsistencyRatio(a) <= p.ConsistencyLimit
+                && a.OpenPositions == 0 && a.WorkingOrders == 0;
+        }
+
+        public static decimal AvailablePayout(AccountRecord a, FirmProfile p)
+        {
+            if (a.Stage != AccountStage.Funded) return 0m;
+            decimal halfProfit = Math.Max(0m, a.PayoutCycleProfit)
+                * p.PayoutFraction;
+            // If broker-reported withdrawable figure is lower, respect it.
+            return Math.Max(0m, Math.Min(p.MaximumPayout,
+                Math.Min(halfProfit, a.WithdrawableProfit)));
+        }
+
+        public static bool CanRequestPayout(AccountRecord a, FirmProfile p)
+        {
+            return a.Stage == AccountStage.Funded
+                && a.PayoutCycleQualifyingDays >= p.ProfitableDaysForPayout
+                && a.PayoutCycleProfit > 0
+                && AvailablePayout(a, p) >= p.MinimumPayout
+                && a.OpenPositions == 0 && a.WorkingOrders == 0;
+        }
+
+        public static int MaxMicroContracts(AccountRecord a, FirmProfile p)
+        {
+            int permitted = a.Stage == AccountStage.Evaluation
+                ? p.EvaluationMaxMicro : a.FrozenScalingMicroContracts;
+            return Math.Max(0, Math.Min(permitted,
+                a.BrokerPermittedMicroContracts));
+        }
+
+        public static string Check(EngineState state, AccountRecord a,
+            FirmProfile p, TradeSignal signal, DateTime nowUtc)
+        {
+            if (state.GlobalKill) return "Global emergency stop";
+            if (state.Mode == ExecutionMode.Live)
+                return "Live routing is not implemented or authorized";
+            if (p == null || !p.Reviewed)
+                return "Unverified firm profile";
+            if (!p.AutomatedTradingPermitted || !p.CrossAccountAllocationPermitted)
+                return "Firm automation/rotation not permitted";
+            if (a.Status != AccountStatus.Active || !a.ManuallyEnabled)
+                return "Paused or inactive account";
+            if (!a.PermissionsConfirmed || !a.RuleSettingsConfirmed
+                || !a.DailyLossLimitSettingConfirmed || !a.TradingHoursConfirmed
+                || !a.NewsPermissionConfirmed)
+                return "Account rules unconfirmed";
+            if (!a.BrokerConnected || !a.BrokerReconciled
+                || !a.BrokerDataAuthoritative)
+                return "Unreconciled broker/account state";
+            if (nowUtc < a.LastBrokerUpdateUtc ||
+                (nowUtc - a.LastBrokerUpdateUtc).TotalSeconds
+                    > state.Settings.StaleAfterSeconds)
+                return "Stale broker snapshot";
+            if (!signal.SessionAndNewsVerified)
+                return "News or trading session restriction unresolved";
+            if (signal.TradingDay != a.TradingDay)
+                return "Unverified trading-day boundary";
+            if (a.OpenPositions != 0 || a.WorkingOrders != 0
+                || a.OpenSide != TradeSide.Flat || a.ReservedWorstCaseLoss > 0)
+                return "Account already has position, order, or reservation";
+            if (a.TodayTradeCount >= state.Settings.TradesPerAccountPerDay)
+                return "Daily per-account trade cap reached";
+            if (RemainingDrawdown(a) <= 0) return "Drawdown breached";
+            if (a.DailyLossLimit > 0 && a.DailyPnl <= -a.DailyLossLimit)
+                return "Daily loss limit reached";
+            if (a.Stage == AccountStage.Evaluation && CanPassEvaluation(a, p))
+                return "Evaluation passed; review required";
+            if (a.Stage == AccountStage.Funded && CanRequestPayout(a, p))
+                return "Payout ready; review required";
+
+            int registeredFirm = state.Accounts.Count(x =>
+                x.ProfileId != null &&
+                state.Firms.Any(fp => fp.Id == x.ProfileId && fp.Firm == p.Firm)
+                && x.Status != AccountStatus.Closed && x.Status != AccountStatus.Failed);
+            int fundedFirm = state.Accounts.Count(x =>
+                x.Stage == AccountStage.Funded &&
+                x.Status != AccountStatus.Closed && x.Status != AccountStatus.Failed
+                && state.Firms.Any(fp => fp.Id == x.ProfileId && fp.Firm == p.Firm));
+            if (registeredFirm > p.MaxFirmAccounts || fundedFirm > p.MaxFundedAccounts)
+                return "Firm account-capacity rule breached";
+            return "";
+        }
+
+        public static bool GloballySafe(EngineState state, TradeSignal signal)
+        {
+            // Unreconciled open exposure is unknown => never assume flat.
+            foreach (AccountRecord a in state.Accounts)
+            {
+                if (a.OpenPositions > 0 &&
+                    (!a.BrokerReconciled || a.OpenSide == TradeSide.Flat))
+                    return false;
+                if (a.OpenPositions > 0 && a.OpenSymbolGroup == signal.ExposureGroup
+                    && a.OpenSide != signal.Direction)
+                    return false;
+            }
+            foreach (Reservation r in state.Reservations)
+            {
+                if (r.State != ReservationState.Completed
+                    && r.State != ReservationState.Cancelled
+                    && r.ExposureGroup == signal.ExposureGroup
+                    && r.Direction != signal.Direction)
+                    return false;
+            }
+            return true;
+        }
+    }
+
+    public static class DynamicRisk
+    {
+        public static Candidate Evaluate(EngineState state, AccountRecord account,
+            TradeSignal signal, DateTime nowUtc)
+        {
+            var c = new Candidate { Account = account };
+            FirmProfile profile = AccountRules.ProfileFor(state, account);
+            c.Profile = profile;
+            c.Rejection = AccountRules.Check(state, account, profile,
+                signal, nowUtc);
+            if (c.Rejection != "") return c;
+            RiskBands bands = AccountRules.RiskFor(state, account, profile);
+            if (bands == null)
+            {
+                c.Rejection = "Missing risk bands for account size";
+                return c;
+            }
+            if (signal.Direction == TradeSide.Flat || signal.Id == ""
+                || signal.ExposureGroup == "" || signal.StopPoints <= 0
+                || signal.TargetPoints <= 0 || signal.PointValue <= 0
+                || signal.TickSize <= 0 || signal.RoundTripCommissionPerContract < 0
+                || signal.ExpectedSlippageTicksPerSide < 0)
+            {
+                c.Rejection = "Invalid/incomplete signal specifications";
+                return c;
+            }
+
+            decimal remaining = AccountRules.RemainingDrawdown(account);
+            if (account.DailyLossLimit > 0)
+            {
+                decimal dailyCapacity = account.DailyLossLimit
+                    + Math.Min(0m, account.DailyPnl);
+                remaining = Math.Min(remaining, dailyCapacity);
+            }
+
+            // Deduct reserves and all known committed risk BEFORE applying
+            // the percentage. No minimum threshold can raise this budget.
+            decimal available = remaining - bands.SafetyReserve
+                - account.OtherCommittedRisk - account.ReservedWorstCaseLoss;
+            if (available <= 0m)
+            {
+                c.Rejection = "No usable drawdown after reserve";
+                return c;
+            }
+            decimal maxRisk = account.Stage == AccountStage.Evaluation
+                ? bands.EvaluationMax : bands.FundedMax;
+            decimal fraction = account.Stage == AccountStage.Evaluation
+                ? state.Settings.EvaluationRiskFraction
+                : state.Settings.FundedRiskFraction;
+            if (fraction <= 0 || fraction > 1)
+            {
+                c.Rejection = "Invalid risk percentage";
+                return c;
+            }
+            decimal budget = Math.Min(maxRisk, fraction * available);
+
+            // Slow down near objectives only when other non-profit
+            // prerequisites are met. Never raise risk to 'recover'.
+            decimal distance;
+            bool otherConditionsMet = false;
+            if (account.Stage == AccountStage.Evaluation)
+            {
+                distance = Math.Max(0m,
+                    profile.EvaluationProfitTarget - AccountRules.EvalProfit(account));
+                otherConditionsMet = account.TradingDays >= profile.MinimumTradingDays
+                    && AccountRules.ConsistencyRatio(account) <= profile.ConsistencyLimit;
+            }
+            else
+            {
+                // Payout cycle profit must support the MINIMUM payout:
+                // payout fraction may be less than one.
+                decimal needed = profile.PayoutFraction <= 0 ? Decimal.MaxValue
+                    : profile.MinimumPayout / profile.PayoutFraction;
+                distance = Math.Max(0m, needed - account.PayoutCycleProfit);
+                otherConditionsMet = account.PayoutCycleQualifyingDays
+                    >= profile.ProfitableDaysForPayout;
+            }
+            if (otherConditionsMet && distance > 0
+                && distance < maxRisk / state.Settings.NearObjectiveProgress)
+                budget = Math.Min(budget, Math.Max(0m,
+                    distance * state.Settings.NearObjectiveFraction));
+
+            // Round the signal stop UP to an actual tradable tick.
+            decimal stopTicks = Math.Ceiling(signal.StopPoints / signal.TickSize);
+            decimal stopMoney = stopTicks * signal.TickSize * signal.PointValue;
+            decimal totalSlip = 2m * signal.ExpectedSlippageTicksPerSide
+                * signal.TickSize * signal.PointValue;
+            decimal perContract = stopMoney
+                + signal.RoundTripCommissionPerContract + totalSlip;
+            int limit = AccountRules.MaxMicroContracts(account, profile);
+            if (perContract <= 0 || limit <= 0)
+            {
+                c.Rejection = "No permissible contract size";
+                return c;
+            }
+            c.Contracts = (int)Math.Min((decimal)limit, Math.Floor(budget / perContract));
+            c.Budget = budget;
+            c.UnitRisk = perContract;
+            c.ExecutableRisk = c.Contracts * perContract;
+
+            if (c.Contracts <= 0 || c.ExecutableRisk < bands.RecoveryMinimum)
+            {
+                c.Queue = RiskQueue.Parked;
+                c.Rejection = "Executable risk below recovery minimum";
+                return c;
+            }
+            c.Queue = c.ExecutableRisk >= bands.NormalMinimum
+                ? RiskQueue.Normal : RiskQueue.Recovery;
+            decimal progress = account.Stage == AccountStage.Evaluation
+                ? AccountRules.EvaluationProgress(account, profile)
+                : Math.Min(1m, account.PayoutCycleProfit /
+                    Math.Max(1m, profile.MinimumPayout /
+                        Math.Max(0.01m, profile.PayoutFraction)));
+            bool nearGoal = progress >= state.Settings.NearObjectiveProgress;
+            // Absolute priority across NORMAL, then recovery only when
+            // no higher-priority eligible account can accept the signal.
+            c.Tier = c.Queue == RiskQueue.Recovery ? 5
+                : account.Stage == AccountStage.Funded
+                    ? (nearGoal ? 1 : 3)
+                    : (nearGoal ? 2 : 4);
+
+            decimal pWin = signal.HasCalibratedWinProbability
+                ? signal.EstimatedWinProbability
+                : state.Settings.AssumedWinProbability;
+            if (pWin < 0m || pWin > 1m)
+            {
+                c.Rejection = "Invalid win probability"; return c;
+            }
+            decimal rewardMoney = (signal.TargetPoints * signal.PointValue)
+                * c.Contracts;
+            decimal lossMoney = (stopTicks * signal.TickSize * signal.PointValue)
+                * c.Contracts;
+            decimal tradeCosts = (signal.RoundTripCommissionPerContract + totalSlip)
+                * c.Contracts;
+            decimal expectedPnl = pWin * rewardMoney
+                - (1m - pWin) * lossMoney - tradeCosts;
+            // Economic utility is a heuristic, not calibrated payout EV.
+            decimal improvement = nearGoal ? 1.3m : 1m;
+            c.Score = expectedPnl * improvement
+                + Math.Min(20m, account.StarvationTicks * 0.5m);
+            return c;
+        }
+    }
+}
