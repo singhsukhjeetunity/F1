@@ -56,12 +56,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                 // NinjaTrader local SIM names are system-prefixed "Sim".
                 // Name is only one layer of defense: explicit account opt-in,
                 // broker snapshot validation, and SIM-only engine also apply.
-                result.CandidateLocalSim = account.Name.StartsWith("Sim",
-                    StringComparison.OrdinalIgnoreCase)
-                    && account.Name.Length > 3 && account.Name.Length <= 40
-                    && account.Connection != null
-                    && account.Connection.Options != null
-                    && account.Connection.Options.Mode == Mode.Simulation;
+                // Local simulator accounts are identified by the
+                // account provider, NOT market-data connection Mode.
+                result.CandidateLocalSim = account.Provider == Provider.Simulator
+                    && account.Name != null
+                    && account.Name.StartsWith("Sim",
+                        StringComparison.OrdinalIgnoreCase)
+                    && account.Name.Length >= 6 && account.Name.Length <= 40
+                    && account.Name.Substring(3).All(c => c >= '0' && c <= '9');
                 result.OrderFeedConnected = account.Connection != null
                     && account.Connection.Status == ConnectionStatus.Connected;
                 result.PriceFeedConnected = account.Connection != null
