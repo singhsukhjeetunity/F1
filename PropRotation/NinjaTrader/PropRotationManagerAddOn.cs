@@ -518,7 +518,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 DecimalInput(fundedMaximum), DecimalInput(safetyReserve));
             engine.UpdateRiskBands(bands);
             engine.UpdateSettings(settings);
-            Log("SIM risk settings updated; not broker account limits.");
+            status.Text = "Saved experimental risk settings. Live trading remains disabled.";
             Refresh();
         }
 
