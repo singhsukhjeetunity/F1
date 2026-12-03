@@ -1,0 +1,614 @@
+// Dedicated local NinjaTrader Simulation Account execution adapter.
+// NEVER use with brokerage demo, prop evaluation or real funded accounts.
+// Hard gate: "Sim"-prefixed LOCAL account + connection Mode.Simulation.
+// Orders are submitted only after explicit per-account approval + arming.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NinjaTrader.Cbi;
+using PropRotation.Core;
+
+namespace NinjaTrader.NinjaScript.AddOns
+{
+    public sealed class PropRotationSimExecutor : IDisposable
+    {
+        private readonly object gate = new object();
+        private readonly RotationEngine engine;
+        private readonly Dictionary<string, TradeSession> sessions
+            = new Dictionary<string, TradeSession>();
+        private readonly HashSet<Account> observedAccounts = new HashSet<Account>();
+        private bool armed;
+        private bool disposed;
+        public string LastMessage { get; private set; }
+        public bool Armed { get { lock (gate) return armed; } }
+        public int ActiveSessions { get { lock (gate) return sessions.Count; } }
+
+        private sealed class Bracket
+        {
+            public Order Stop, Target;
+            public int Quantity;
+            public bool Closed;
+        }
+        private sealed class TradeSession
+        {
+            public string LocalAccountId;
+            public Account Account;
+            public Instrument Instrument;
+            public Reservation Reservation;
+            public Order Entry;
+            public TradeSignal Signal;
+            public EntryProtectionRecord Protection;
+            public List<Bracket> Brackets = new List<Bracket>();
+            public HashSet<string> ExitExecutionIds = new HashSet<string>();
+            public int ExitedContracts;
+            public decimal StartingCash;
+            public DateTime LastProgressUtc;
+            public bool FlattenRequested;
+        }
+
+        public PropRotationSimExecutor(RotationEngine manager)
+        {
+            engine = manager ?? throw new ArgumentNullException("manager");
+            LastMessage = "DISARMED: simulated broker orders not yet enabled";
+        }
+
+        private static string EasternDay()
+        {
+            var zone = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+            return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone)
+                .ToString("yyyy-MM-dd");
+        }
+
+        private static int EasternClock()
+        {
+            var zone = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+            var et = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone);
+            return et.Hour * 10000 + et.Minute * 100 + et.Second;
+        }
+
+        private static Account FindAccount(string key)
+        {
+            lock (Account.All)
+                return Account.All.FirstOrDefault(a =>
+                    ReadOnlyAccountTelemetry.Key(a) == key);
+        }
+
+        // Do not weaken this with a string-only "Sim" test.
+        // The official NinjaTrader Cbi connection must actually be
+        // configured in Simulation mode; live connection ALWAYS refused.
+        private static bool IsLocalSim(Account a)
+        {
+            return a != null && a.Name != null
+                && a.Name.StartsWith("Sim", StringComparison.OrdinalIgnoreCase)
+                && a.Name.Length > 3 && a.Name.Length <= 40
+                && a.Connection != null
+                && a.Connection.Options != null
+                && a.Connection.Options.Mode == Mode.Simulation
+                && a.Connection.Status == ConnectionStatus.Connected;
+        }
+
+        private static LocalSimulationSnapshot SnapshotFor(Account a)
+        {
+            if (!IsLocalSim(a))
+                throw new InvalidOperationException(
+                    "Only locally simulated NinjaTrader accounts on Simulation-mode connections");
+            ObservedAccount o = ReadOnlyAccountTelemetry.Snapshot(
+                ReadOnlyAccountTelemetry.Key(a));
+            return new LocalSimulationSnapshot
+            {
+                AccountId = o.Key,
+                AsOfUtc = o.CapturedUtc,
+                Connected = o.OrderFeedConnected && o.PriceFeedConnected,
+                Complete = o.SnapshotRead,
+                LocalSimulatorVerified = o.CandidateLocalSim,
+                Cash = o.Cash,
+                Equity = o.NetLiquidation,
+                Positions = o.Positions,
+                WorkingOrders = o.WorkingOrders,
+                UnknownOrders = o.UnknownOrders,
+                PositionSide = o.PositionSide,
+                PositionExposureGroup = o.PositionExposureGroup
+            };
+        }
+
+        public void RefreshBrokerStates()
+        {
+            lock (gate)
+            {
+                if (disposed) return;
+                EngineState current = engine.Snapshot();
+                if (current.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Never reconcile live mode");
+                engine.BeginLocalSimulationDay(EasternDay(), DateTime.UtcNow);
+                current = engine.Snapshot();
+                foreach (AccountRecord a in current.Accounts.Where(x =>
+                    x.Status != AccountStatus.Closed && x.Status != AccountStatus.Failed))
+                {
+                    // Unapproved/paused accounts are still reconciled so that
+                    // cross-account hedging/unknown exposure cannot be hidden.
+                    Account acc = FindAccount(a.BrokerAccountId);
+                    if (!IsLocalSim(acc))
+                    {
+                        armed = false;
+                        LastMessage = "BROKER DISCONNECTED/NOT SIM: " + a.BrokerAccountId;
+                        throw new InvalidOperationException(LastMessage);
+                    }
+                    try
+                    {
+                        engine.ReconcileLocalSim(SnapshotFor(acc));
+                    }
+                    catch (Exception ex)
+                    {
+                        armed = false;
+                        LastMessage = "SIM reconciliation stopped: " + ex.Message;
+                        throw;
+                    }
+                }
+                foreach (TradeSession session in sessions.Values.ToArray())
+                    ReconcileTrade(session);
+            }
+        }
+
+        public void Approve(string managerAccountId)
+        {
+            lock (gate)
+            {
+                AccountRecord a = engine.Snapshot().Accounts
+                    .FirstOrDefault(x => x.Id == managerAccountId);
+                if (a == null) throw new InvalidOperationException("Unknown selected account");
+                Account acc = FindAccount(a.BrokerAccountId);
+                if (!IsLocalSim(acc))
+                    throw new InvalidOperationException("Not a LOCAL NinjaTrader SIM account");
+                RefreshBrokerStates();
+                ObservedAccount status = ReadOnlyAccountTelemetry.Snapshot(a.BrokerAccountId);
+                if (!status.SnapshotRead || status.Positions > 0 || status.WorkingOrders > 0)
+                    throw new InvalidOperationException(
+                        "Account must be flat with zero working orders before SIM approval");
+                engine.ApproveLocalSimAccount(managerAccountId, true);
+                LastMessage = "Approved LOCAL SIM only: " + a.BrokerAccountId;
+            }
+        }
+
+        public void Arm()
+        {
+            lock (gate)
+            {
+                if (disposed) throw new ObjectDisposedException("SimExecutor");
+                if (sessions.Count != 0)
+                    throw new InvalidOperationException("Unresolved simulation positions/orders");
+                if (engine.Snapshot().Reservations.Any(r =>
+                    r.State != ReservationState.Completed
+                    && r.State != ReservationState.Cancelled))
+                    throw new InvalidOperationException(
+                        "Old reservation requires manual broker reconciliation before arming");
+                RefreshBrokerStates();
+                var accounts = engine.Snapshot().Accounts.Where(a =>
+                    a.LocalSimApproved && a.ManuallyEnabled
+                    && a.Status == AccountStatus.Active).ToArray();
+                if (accounts.Length == 0)
+                    throw new InvalidOperationException("Approve at least one local SIM account");
+                foreach (AccountRecord a in accounts)
+                    if (!IsLocalSim(FindAccount(a.BrokerAccountId)) ||
+                        !a.BrokerReconciled)
+                        throw new InvalidOperationException("No verified local SIM connection");
+                if (engine.Snapshot().GlobalKill)
+                    throw new InvalidOperationException("Manager STOP is engaged");
+                engine.ArmSimulation();
+                armed = true;
+                LastMessage = "ARMED FOR LOCAL SIM ACCOUNTS ONLY";
+            }
+        }
+
+        public void StopNew()
+        {
+            lock (gate)
+            {
+                armed = false;
+                engine.SetGlobalKill(true);
+                LastMessage = "STOPPED new SIM routing. Existing brackets remain managed.";
+            }
+        }
+
+        public void ResetStop()
+        {
+            lock (gate)
+            {
+                armed = false;
+                engine.SetGlobalKill(false);
+                LastMessage = "STOP cleared; SIM still DISARMED. Arm again explicitly.";
+            }
+        }
+
+        public void StopAndFlattenSim()
+        {
+            lock (gate)
+            {
+                StopNew();
+                foreach (TradeSession s in sessions.Values.ToArray())
+                    RequestSimFlatten(s, "Operator STOP + FLATTEN");
+            }
+        }
+
+        private void Subscribe(Account account)
+        {
+            if (observedAccounts.Add(account))
+            {
+                account.ExecutionUpdate += OnExecution;
+                account.OrderUpdate += OnOrder;
+            }
+        }
+
+        // Call from completed REALTIME strategy candle. No accounts may be
+        // selected or risk computed from the strategy's own chart account.
+        public void ReceiveSignal(TradeSignal source)
+        {
+            if (source == null) return;
+            lock (gate)
+            {
+                if (disposed) return;
+                if (!armed)
+                {
+                    engine.ObserveSignal(source, "BLOCKED: SIM rotation not armed");
+                    return;
+                }
+                try
+                {
+                    if (DateTime.UtcNow.Subtract(source.CreatedUtc).TotalSeconds > 20 ||
+                        source.CreatedUtc > DateTime.UtcNow.AddSeconds(2) ||
+                        source.Instrument == null || !source.Instrument.StartsWith("MNQ ",
+                            StringComparison.Ordinal) ||
+                        source.TradingDay != EasternDay() ||
+                        EasternClock() >= 155600)
+                        throw new InvalidOperationException(
+                            "Stale signal, wrong contract/trading day, or after entry cutoff");
+                    RefreshBrokerStates();
+                    // Only this local SIM adapter can verify virtual simulator
+                    // session rules. It does NOT verify real firm news calendars.
+                    TradeSignal signal = PropRotationSignalCopy(source);
+                    signal.CreatedUtc = DateTime.UtcNow;
+                    signal.SessionAndNewsVerified = true; // LOCAL SIM TEST ONLY
+                    RouteDecision route = engine.Route(signal);
+                    if (!route.Accepted)
+                    {
+                        engine.ObserveSignal(source, "SKIPPED: " + route.Reason);
+                        LastMessage = route.Reason;
+                        return;
+                    }
+                    EngineState current = engine.Snapshot();
+                    AccountRecord selected = current.Accounts.First(
+                        a => a.Id == route.AccountId);
+                    Account account = FindAccount(selected.BrokerAccountId);
+                    if (!IsLocalSim(account) || sessions.ContainsKey(selected.Id))
+                        throw new InvalidOperationException(
+                            "Selected account cannot be safely addressed as local SIM");
+                    ObservedAccount o = ReadOnlyAccountTelemetry.Snapshot(selected.BrokerAccountId);
+                    if (!o.SnapshotRead || o.Positions != 0 || o.WorkingOrders != 0)
+                        throw new InvalidOperationException("Selected SIM has foreign exposure");
+                    Instrument instrument = Instrument.GetInstrument(signal.Instrument);
+                    if (instrument == null || instrument.MasterInstrument == null
+                        || instrument.MasterInstrument.Name != "MNQ")
+                        throw new InvalidOperationException("Unable to resolve exact MNQ contract");
+                    Reservation reservation = current.Reservations.Single(
+                        r => r.Id == route.ReservationId);
+                    var session = new TradeSession
+                    {
+                        LocalAccountId = selected.Id,
+                        Account = account,
+                        Instrument = instrument,
+                        Signal = signal,
+                        Reservation = reservation,
+                        StartingCash = o.Cash,
+                        LastProgressUtc = DateTime.UtcNow,
+                        Protection = ExecutionSafety.Reserve(reservation, DateTime.UtcNow)
+                    };
+                    // Make reservation and protection durable before any submit.
+                    engine.PersistProtection(session.Protection);
+                    sessions.Add(selected.Id, session);
+                    Subscribe(account);
+                    OrderAction action = signal.Direction == TradeSide.Long
+                        ? OrderAction.Buy : OrderAction.SellShort;
+                    session.Entry = account.CreateOrder(
+                        instrument, action, OrderType.Market,
+                        OrderEntry.Automated, TimeInForce.Day,
+                        route.Contracts, 0, 0, "",
+                        "PR-ENTRY-" + route.ReservationId,
+                        NinjaTrader.Core.Globals.MaxDate, null);
+                    engine.SetReservationState(route.ReservationId,
+                        ReservationState.Submitted, null);
+                    account.Submit(new[] { session.Entry });
+                    engine.ObserveSignal(source, "SIM SUBMITTED to " +
+                        selected.BrokerAccountId + " qty=" + route.Contracts);
+                    LastMessage = "SIM ENTRY " + selected.BrokerAccountId +
+                        " contracts=" + route.Contracts;
+                }
+                catch (Exception ex)
+                {
+                    armed = false;
+                    engine.SetGlobalKill(true);
+                    LastMessage = "SIM FAIL-CLOSED: " + ex.Message;
+                    try { engine.ObserveSignal(source, "BLOCKED: " + ex.Message); }
+                    catch { }
+                    foreach (TradeSession s in sessions.Values.ToArray())
+                        RequestSimFlatten(s, "Uncertain submission");
+                }
+            }
+        }
+
+        private static TradeSignal PropRotationSignalCopy(TradeSignal x)
+        {
+            return new TradeSignal
+            {
+                Id=x.Id, StrategyId=x.StrategyId, Instrument=x.Instrument,
+                ExposureGroup=x.ExposureGroup, TradingDay=x.TradingDay,
+                Direction=x.Direction, CreatedUtc=x.CreatedUtc,
+                StopPoints=x.StopPoints, TargetPoints=x.TargetPoints,
+                TickSize=x.TickSize, PointValue=x.PointValue,
+                RoundTripCommissionPerContract=x.RoundTripCommissionPerContract,
+                ExpectedSlippageTicksPerSide=x.ExpectedSlippageTicksPerSide
+            };
+        }
+
+        private void OnExecution(object sender, ExecutionEventArgs e)
+        {
+            if (e == null || e.Execution == null || e.Execution.Order == null)
+                return;
+            lock (gate)
+            {
+                foreach (TradeSession session in sessions.Values.ToArray())
+                {
+                    try
+                    {
+                        Execution fill = e.Execution;
+                        string executionId = fill.ExecutionId;
+                        if (fill.Order == session.Entry)
+                        {
+                            ExecutionSafety.EntryFill(session.Protection,
+                                executionId, e.Quantity, DateTime.UtcNow);
+                            engine.PersistProtection(session.Protection);
+                            engine.SetReservationState(session.Reservation.Id,
+                                session.Protection.FilledContracts ==
+                                session.Reservation.Contracts ?
+                                ReservationState.Filled : ReservationState.PartiallyFilled,
+                                session.Entry.OrderId);
+                            SubmitBracket(session, e.Price, e.Quantity);
+                            return;
+                        }
+                        Bracket bracket = session.Brackets.FirstOrDefault(
+                            b => b.Stop == fill.Order || b.Target == fill.Order);
+                        if (bracket == null) continue;
+                        if (!session.ExitExecutionIds.Add(executionId)) return;
+                        session.ExitedContracts += e.Quantity;
+                        session.LastProgressUtc = DateTime.UtcNow;
+                        if (session.ExitedContracts > session.Protection.FilledContracts)
+                            throw new InvalidOperationException("SIM exit overfilled");
+                        // The paired OCO sibling should be cancelled automatically.
+                        // Polling independently verifies all orders terminal.
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        RequestSimFlatten(session, "Execution uncertainty: " + ex.Message);
+                        return;
+                    }
+                }
+            }
+        }
+
+        private static bool OrderReady(Order order)
+        {
+            return order != null && (order.OrderState == OrderState.Accepted
+                || order.OrderState == OrderState.Working
+                || order.OrderState == OrderState.PartFilled
+                || order.OrderState == OrderState.Filled);
+        }
+
+        private static bool OrderTerminal(Order order)
+        {
+            return order != null && (order.OrderState == OrderState.Filled
+                || order.OrderState == OrderState.Cancelled
+                || order.OrderState == OrderState.Rejected);
+        }
+
+        private static double ToTick(double price, double tick)
+        {
+            return Math.Round(price / tick, 0, MidpointRounding.AwayFromZero) * tick;
+        }
+
+        private void SubmitBracket(TradeSession session, double fillPrice, int qty)
+        {
+            if (!IsLocalSim(session.Account) || qty < 1)
+                throw new InvalidOperationException("Not a local SIM fill");
+            double tick = session.Instrument.MasterInstrument.TickSize;
+            double stopPoints = (double)session.Signal.StopPoints;
+            double targetPoints = (double)session.Signal.TargetPoints;
+            bool longSide = session.Signal.Direction == TradeSide.Long;
+            double stopPrice = ToTick(longSide ? fillPrice-stopPoints : fillPrice+stopPoints, tick);
+            double targetPrice = ToTick(longSide ? fillPrice+targetPoints : fillPrice-targetPoints, tick);
+            string oco = "PR-" + Guid.NewGuid().ToString("N");
+            OrderAction exitAction = longSide ? OrderAction.Sell : OrderAction.BuyToCover;
+            var bracket = new Bracket { Quantity=qty };
+            bracket.Stop = session.Account.CreateOrder(
+                session.Instrument, exitAction, OrderType.StopMarket,
+                OrderEntry.Automated, TimeInForce.Day, qty,
+                0, stopPrice, oco, "PR-STOP",
+                NinjaTrader.Core.Globals.MaxDate, null);
+            bracket.Target = session.Account.CreateOrder(
+                session.Instrument, exitAction, OrderType.Limit,
+                OrderEntry.Automated, TimeInForce.Day, qty,
+                targetPrice, 0, oco, "PR-TARGET",
+                NinjaTrader.Core.Globals.MaxDate, null);
+            session.Brackets.Add(bracket);
+            session.Account.Submit(new[] { bracket.Stop, bracket.Target });
+            session.LastProgressUtc = DateTime.UtcNow;
+        }
+
+        private void OnOrder(object sender, OrderEventArgs e)
+        {
+            if (e == null || e.Order == null) return;
+            lock (gate)
+            {
+                foreach (TradeSession session in sessions.Values.ToArray())
+                {
+                    bool ours = session.Entry == e.Order ||
+                        session.Brackets.Any(b =>
+                            b.Stop == e.Order || b.Target == e.Order);
+                    if (!ours) continue;
+                    bool protectionOrder = session.Brackets.Any(b =>
+                        b.Stop == e.Order || b.Target == e.Order);
+                    if (e.OrderState == OrderState.Rejected ||
+                        e.OrderState == OrderState.Unknown ||
+                        (protectionOrder && e.OrderState == OrderState.Cancelled
+                         && session.ExitedContracts < session.Protection.FilledContracts))
+                        RequestSimFlatten(session,
+                            "Unexpected order state: " + e.OrderState);
+                    return;
+                }
+            }
+        }
+
+        private void RequestSimFlatten(TradeSession session, string reason)
+        {
+            armed = false;
+            LastMessage = "STOPPED / FLATTEN SIM: " + reason;
+            try { engine.SetGlobalKill(true); }
+            catch { }
+            if (session.FlattenRequested) return; // at-most-once request
+            session.FlattenRequested = true;
+            try
+            {
+                if (!IsLocalSim(session.Account))
+                    throw new InvalidOperationException(
+                        "SIM identity no longer verified; manual intervention required");
+                ExecutionSafety.RejectOrUnknown(session.Protection,
+                    false, DateTime.UtcNow);
+                engine.PersistProtection(session.Protection);
+                engine.SetReservationState(session.Reservation.Id,
+                    ReservationState.Uncertain, null);
+                session.Account.Flatten(new[] { session.Instrument });
+            }
+            catch (Exception ex)
+            {
+                LastMessage += " / MANUAL FLATTEN REQUIRED: " + ex.Message;
+            }
+        }
+
+        private void ReconcileTrade(TradeSession session)
+        {
+            if (!IsLocalSim(session.Account))
+            {
+                RequestSimFlatten(session, "SIM connection dropped");
+                return;
+            }
+            if (!session.FlattenRequested && EasternClock() >= 155800)
+            {
+                RequestSimFlatten(session, "15:58 ET scheduled SIM flatten");
+                return;
+            }
+            if (session.Protection.FilledContracts == 0 &&
+                (DateTime.UtcNow-session.LastProgressUtc).TotalSeconds > 20)
+            {
+                RequestSimFlatten(session, "SIM entry acknowledgement timeout");
+                return;
+            }
+            if (session.Protection.FilledContracts > 0 && !session.FlattenRequested)
+            {
+                if (session.Brackets.Sum(b=>b.Quantity) <
+                    session.Protection.FilledContracts)
+                {
+                    RequestSimFlatten(session, "SIM fill missing protective bracket");
+                    return;
+                }
+                if (session.Brackets.All(b=>OrderReady(b.Stop)&&OrderReady(b.Target))
+                    && session.ExitedContracts == 0)
+                {
+                    int protectedQty = session.Brackets.Sum(b=>b.Quantity);
+                    if (!session.Protection.Protected &&
+                        session.Protection.FilledContracts == protectedQty)
+                    {
+                        try
+                        {
+                            ExecutionSafety.ConfirmProtection(session.Protection,
+                                "STOPS-" + session.Reservation.Id,
+                                "TARGETS-" + session.Reservation.Id,
+                                protectedQty, protectedQty, DateTime.UtcNow);
+                            engine.PersistProtection(session.Protection);
+                        }
+                        catch (Exception ex)
+                        {
+                            RequestSimFlatten(session, "Protection not accepted: " + ex.Message);
+                        }
+                    }
+                }
+                else if (session.ExitedContracts == 0 &&
+                         (DateTime.UtcNow-session.LastProgressUtc).TotalSeconds > 5)
+                    RequestSimFlatten(session, "Unconfirmed stop/target after 5s");
+            }
+
+            if (session.Protection.FilledContracts > 0 &&
+                session.ExitedContracts == session.Protection.FilledContracts &&
+                OrderTerminal(session.Entry) &&
+                session.Brackets.All(b=>OrderTerminal(b.Stop)&&OrderTerminal(b.Target)))
+            {
+                ObservedAccount snap = ReadOnlyAccountTelemetry.Snapshot(
+                    ReadOnlyAccountTelemetry.Key(session.Account));
+                if (snap.SnapshotRead && snap.Positions == 0 && snap.WorkingOrders == 0)
+                {
+                    try
+                    {
+                        // Verified flat order/position + broker cash:
+                        // never infer P&L from hypothetical stop/target.
+                        ExecutionSafety.ConfirmFullyClosed(session.Protection,
+                            true, true, DateTime.UtcNow);
+                        engine.PersistProtection(session.Protection);
+                        engine.CompleteVerifiedLocalSimTrade(
+                            session.Reservation.Id, snap.Cash-session.StartingCash,
+                            snap.Cash, DateTime.UtcNow);
+                        sessions.Remove(session.LocalAccountId);
+                        LastMessage = "SIM TRADE CLOSED " + session.LocalAccountId +
+                            " net cash $" + (snap.Cash-session.StartingCash).ToString("F2");
+                    }
+                    catch (Exception ex)
+                    {
+                        RequestSimFlatten(session, "Close/settlement uncertain: " + ex.Message);
+                    }
+                }
+            }
+        }
+
+        public void Tick()
+        {
+            lock (gate)
+            {
+                if (disposed) return;
+                try
+                {
+                    RefreshBrokerStates();
+                    if (engine.Snapshot().GlobalKill) armed = false;
+                }
+                catch (Exception ex)
+                {
+                    armed = false;
+                    LastMessage = "HALTED: " + ex.Message;
+                }
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (gate)
+            {
+                if (disposed) return;
+                disposed = true;
+                armed = false;
+                foreach (Account a in observedAccounts)
+                {
+                    a.ExecutionUpdate -= OnExecution;
+                    a.OrderUpdate -= OnOrder;
+                }
+                observedAccounts.Clear();
+                // Persisted reservations stay locked after restart until
+                // verified; never assume a closed NinjaTrader window means flat.
+            }
+        }
+    }
+}
