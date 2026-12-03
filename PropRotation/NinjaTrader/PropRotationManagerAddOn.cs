@@ -19,7 +19,6 @@ using NinjaTrader.Gui;
 using NinjaTrader.Gui.Tools;
 using NinjaTrader.NinjaScript;
 using PropRotation.Core;
-using PropRotation.Simulation;
 
 namespace NinjaTrader.NinjaScript.AddOns
 {
@@ -164,15 +163,10 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBlock rotationSummary = new TextBlock();
         private readonly TextBlock riskSummary = new TextBlock();
         private readonly TextBlock brokerNames = new TextBlock();
-        private readonly TextBox log = new TextBox();
 
-        private readonly TextBox accountId = Field("SIM-001", 145);
         private readonly ListBox ntAccountChoices = new ListBox();
         private readonly ComboBox profileId = new ComboBox();
         private readonly ComboBox accountStage = new ComboBox();
-        private readonly TextBox signalStop = Field("25", 75);
-        private readonly TextBox signalResultR = Field("1.5", 75);
-        private readonly ComboBox direction = new ComboBox();
 
         private readonly TextBox evalRisk = Field("0.50", 75);
         private readonly TextBox fundedRisk = Field("0.25", 75);
@@ -183,16 +177,6 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBox fundedMaximum = Field("400", 65);
         private readonly TextBox safetyReserve = Field("50", 65);
 
-        private readonly TextBox simAccounts = Field("5", 55);
-        private readonly TextBox simDays = Field("20", 55);
-        private readonly TextBox simSignals = Field("20", 55);
-        private readonly TextBox simRuns = Field("3", 55);
-        private readonly TextBox simPwin = Field("0.46", 65);
-        private readonly TextBox simRR = Field("1.5", 55);
-        private readonly TextBox simBankroll = Field("10000", 85);
-        private readonly TextBox simEvalFee = Field("56", 55);
-        private readonly TextBox simulationOutput = new TextBox();
-        private readonly Button runSimulation;
 
         // NinjaTrader requires an NTWindow subclass with a parameterless constructor.
         public PropRotationManagerWindow() : this(PropRotationManagerAddOn.SharedEngine) { }
@@ -396,34 +380,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             return panel;
         }
 
-        private UIElement BuildSimulation()
-        {
-            var panel = Page();
-            panel.Children.Add(Note("Synthetic Monte Carlo: entirely inside NinjaTrader using the SAME core routing/risk engine. Results are NOT live prop-return forecasts."));
-            var options = new WrapPanel();
-            Add(options, "Accounts", simAccounts);
-            Add(options, "Days", simDays);
-            Add(options, "Signals/day", simSignals);
-            Add(options, "Runs", simRuns);
-            Add(options, "Win probability", simPwin);
-            Add(options, "Target R:R", simRR);
-            Add(options, "Bankroll ($)", simBankroll);
-            Add(options, "Evaluation fee ($)", simEvalFee);
-            panel.Children.Add(options);
-            panel.Children.Add(new WrapPanel()); // Run button inserted by constructor
-            simulationOutput.IsReadOnly = true;
-            simulationOutput.AcceptsReturn = true;
-            simulationOutput.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            simulationOutput.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
-            simulationOutput.TextWrapping = TextWrapping.Wrap;
-            simulationOutput.MinHeight = 300;
-            simulationOutput.Margin = new Thickness(6);
-            simulationOutput.FontFamily = new FontFamily("Consolas");
-            simulationOutput.Text = "Set a synthetic scenario above and click Run. No trading strategy or broker is contacted.";
-            panel.Children.Add(simulationOutput);
-            return panel;
-        }
-
         private UIElement BuildSettings()
         {
             var panel = Page();
@@ -455,13 +411,6 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static int IntInput(TextBox text)
         {
             return int.Parse(text.Text, CultureInfo.InvariantCulture);
-        }
-
-        private static string EasternTradingDay()
-        {
-            var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
-            return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz)
-                .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
 
         private static string BrokerAccountKey(NinjaTrader.Cbi.Account account)
@@ -533,13 +482,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             Refresh();
         }
 
-        private void ConfirmSelected()
-        {
-            engine.ConfirmSimulatedAccount(SelectedAccount(), DateTime.UtcNow);
-            Log("Simulated confirmation stored, NOT broker verification.");
-            Refresh();
-        }
-
         private void PauseSelected(bool paused)
         {
             engine.SetManualPause(SelectedAccount(), paused);
@@ -564,68 +506,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             Refresh();
         }
 
-        private void CloseSelected()
-        {
-            engine.MarkClosed(SelectedAccount());
-            Refresh();
-        }
-
-        private void BeginDay()
-        {
-            engine.BeginTradingDay(EasternTradingDay(), DateTime.UtcNow);
-            Refresh();
-        }
-
-        private TradeSignal TestSignal(decimal stop, TradeSide side)
-        {
-            string day = EasternTradingDay();
-            return new TradeSignal
-            {
-                Id = "NT8-SIM-" + Guid.NewGuid().ToString("N"),
-                StrategyId = "MANUAL-SIM-TEST",
-                Instrument = "MNQ",
-                ExposureGroup = "NQ",
-                TradingDay = day,
-                CreatedUtc = DateTime.UtcNow,
-                Direction = side,
-                StopPoints = stop,
-                TargetPoints = stop * 1.5m,
-                TickSize = 0.25m, PointValue = 2m,
-                RoundTripCommissionPerContract = 1.50m,
-                ExpectedSlippageTicksPerSide = 2m,
-                SessionAndNewsVerified = true
-            };
-        }
-
-        private void SendSyntheticSignal()
-        {
-            decimal stop = DecimalInput(signalStop);
-            decimal resultR = DecimalInput(signalResultR);
-            if (stop <= 0) throw new ArgumentException("Stop must be positive");
-            TradeSide side = direction.SelectedIndex == 1
-                ? TradeSide.Short : TradeSide.Long;
-            var signal = TestSignal(stop, side);
-            RouteDecision allocation = engine.Route(signal);
-            if (!allocation.Accepted)
-            {
-                Log("SKIP: " + allocation.Reason);
-                Refresh();
-                return;
-            }
-            decimal fees = signal.RoundTripCommissionPerContract
-                + 2m * signal.ExpectedSlippageTicksPerSide
-                * signal.TickSize * signal.PointValue;
-            decimal cashNet = allocation.Contracts *
-                (resultR * signal.StopPoints * signal.PointValue - fees);
-            engine.CompleteSyntheticTrade(allocation.ReservationId,
-                cashNet, DateTime.UtcNow);
-            Log("SIM " + allocation.AccountId + ": " + allocation.Contracts
-                + " MNQ, " + allocation.Queue + ", risk $"
-                + allocation.ExecutableRisk.ToString("F2")
-                + ", synthetic P&L $" + cashNet.ToString("F2"));
-            Refresh();
-        }
-
         private void SaveRisk()
         {
             EngineState snapshot = engine.Snapshot();
@@ -642,152 +522,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             Refresh();
         }
 
-        private void StartMonteCarlo()
-        {
-            var options = new Scenario
-            {
-                Accounts = IntInput(simAccounts),
-                Days = IntInput(simDays),
-                SignalsPerDay = IntInput(simSignals),
-                Runs = IntInput(simRuns),
-                WinProbability = DecimalInput(simPwin),
-                RewardRisk = DecimalInput(simRR),
-                StartingBankroll = DecimalInput(simBankroll),
-                EvalFee = DecimalInput(simEvalFee)
-            };
-            if (options.Accounts < 1 || options.Accounts > 25 ||
-                options.Days < 1 || options.Days > 60 ||
-                options.SignalsPerDay < 1 || options.SignalsPerDay > 100 ||
-                options.Runs < 1 || options.Runs > 20 ||
-                options.WinProbability < 0 || options.WinProbability > 1 ||
-                options.RewardRisk <= 0 ||
-                options.StartingBankroll < options.Accounts * options.EvalFee ||
-                options.EvalFee < 0)
-                throw new ArgumentException("Invalid scenario or above safe UI limits");
-            EngineState snapshot = engine.Snapshot();
-            options.MaxDailyTrades = snapshot.Settings.TradesPerAccountPerDay;
-            options.EvaluationRiskFraction = snapshot.Settings.EvaluationRiskFraction;
-            options.FundedRiskFraction = snapshot.Settings.FundedRiskFraction;
-            RiskBands risk = snapshot.Bands.FirstOrDefault(x => x.AccountSize == 25000);
-            if (risk == null) throw new InvalidOperationException("No 25K risk bands");
-            options.NormalMinimum25K = risk.NormalMinimum;
-            options.RecoveryMinimum25K = risk.RecoveryMinimum;
-            options.EvalMax25K = risk.EvaluationMax;
-            options.FundedMax25K = risk.FundedMax;
-            options.SafetyReserve25K = risk.SafetyReserve;
-
-            runSimulation.IsEnabled = false;
-            simulationOutput.Text = "Running synthetic-only Monte Carlo in memory; persistent accounts untouched.";
-            Task.Run(() =>
-            {
-                var outcomes = new List<SimResult>();
-                for (int i = 0; i < options.Runs; i++)
-                    outcomes.Add(MonteCarlo.Run(options, i));
-                return outcomes;
-            }).ContinueWith(t =>
-            {
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    runSimulation.IsEnabled = true;
-                    if (t.IsFaulted)
-                    {
-                        simulationOutput.Text = "Simulation failed closed: "
-                            + t.Exception.GetBaseException().Message;
-                        return;
-                    }
-                    List<SimResult> results = t.Result;
-                    simulationOutput.Text =
-                        "SIMULATED ACCOUNT ROTATION — NOT LIVE PERFORMANCE\r\n"
-                        + "Accounts=" + options.Accounts + " Days=" + options.Days
-                        + " Runs=" + options.Runs + "\r\n\r\n"
-                        + "Mean eval pass rate: "
-                        + results.Average(x => x.PassRate).ToString("F2") + "%\r\n"
-                        + "Funded-to-payout rate: "
-                        + results.Average(x => x.FundedToPayoutRate).ToString("F2") + "%\r\n"
-                        + "Eval-to-payout rate: "
-                        + results.Average(x => x.OverallPayoutRate).ToString("F2") + "%\r\n"
-                        + "Mean payout cycles: "
-                        + results.Average(x => x.PayoutCycles).ToString("F2") + "\r\n"
-                        + "Mean evaluation purchases: "
-                        + results.Average(x => x.Evaluations).ToString("F2") + "\r\n"
-                        + "Mean signal utilization: "
-                        + results.Average(x => x.Utilization).ToString("F2") + "%\r\n"
-                        + "Mean net profit: $"
-                        + results.Average(x => x.NetProfit).ToString("F2") + "\r\n"
-                        + "Mean NET ROI: "
-                        + results.Average(x => x.RoiPercent).ToString("F2") + "%\r\n"
-                        + "Bankroll ruin runs: " + results.Count(x => x.Ruined)
-                        + "/" + results.Count + "\r\n"
-                        + "100% ROI target runs: "
-                        + results.Count(x => x.RoiPercent >= 100m)
-                        + "/" + results.Count + "\r\n\r\n"
-                        + "CAUTION: synthetic win rate and R:R were user assumptions.";
-                }));
-            });
-        }
-
-        private void StartCsvReplay()
-        {
-            var dialog = new Microsoft.Win32.OpenFileDialog
-            {
-                Title = "Choose a normalized signal CSV (NOT ordinary NinjaTrader Trades export)",
-                Filter = "Normalized signal CSV (*.csv)|*.csv",
-                CheckFileExists = true,
-                Multiselect = false
-            };
-            if (dialog.ShowDialog() != true) return;
-            var scenario = new Scenario
-            {
-                Accounts = IntInput(simAccounts),
-                StartingBankroll = DecimalInput(simBankroll),
-                EvalFee = DecimalInput(simEvalFee)
-            };
-            if (scenario.Accounts < 1 || scenario.Accounts > 25 ||
-                scenario.EvalFee < 0 ||
-                scenario.StartingBankroll < scenario.Accounts * scenario.EvalFee)
-                throw new ArgumentException("Invalid historical replay account/bankroll settings");
-            EngineState current = engine.Snapshot();
-            scenario.MaxDailyTrades = current.Settings.TradesPerAccountPerDay;
-            scenario.EvaluationRiskFraction = current.Settings.EvaluationRiskFraction;
-            scenario.FundedRiskFraction = current.Settings.FundedRiskFraction;
-            RiskBands b = current.Bands.FirstOrDefault(x => x.AccountSize == 25000);
-            if (b == null) throw new InvalidOperationException("Missing 25K risk bands");
-            scenario.NormalMinimum25K = b.NormalMinimum;
-            scenario.RecoveryMinimum25K = b.RecoveryMinimum;
-            scenario.EvalMax25K = b.EvaluationMax;
-            scenario.FundedMax25K = b.FundedMax;
-            scenario.SafetyReserve25K = b.SafetyReserve;
-
-            simulationOutput.Text = "Reading normalized historical signals... No live orders.";
-            Task.Run(() => CsvReplay.Run(scenario, dialog.FileName)).ContinueWith(t =>
-            {
-                Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    if (t.IsFaulted)
-                    {
-                        simulationOutput.Text = "Historical replay rejected: "
-                            + t.Exception.GetBaseException().Message;
-                        return;
-                    }
-                    SimResult r = t.Result;
-                    simulationOutput.Text =
-                        "HISTORICAL SIGNAL CSV REPLAY (NORMALIZED) — NO LIVE BROKER ORDERS\r\n"
-                        + "Signal opportunities: " + r.ReceivedSignals + "\r\n"
-                        + "Account allocations: " + r.AllocatedSignals + "\r\n"
-                        + "Signal utilization: " + r.Utilization.ToString("F2") + "%\r\n"
-                        + "Simulated trades: " + r.CompletedTrades + "\r\n"
-                        + "Evaluation purchases: " + r.Evaluations + "\r\n"
-                        + "Passed evaluations: " + r.Passed + "\r\n"
-                        + "Payout cycles: " + r.PayoutCycles + "\r\n"
-                        + "Net cash payouts: $" + r.NetPayouts.ToString("F2") + "\r\n"
-                        + "Evaluation fees: $" + r.Fees.ToString("F2") + "\r\n"
-                        + "Net cash profit: $" + r.NetProfit.ToString("F2") + "\r\n"
-                        + "Net ROI: " + r.RoiPercent.ToString("F2") + "%\r\n\r\n"
-                        + "CAUTION: replay is signal-level, settles without realistic intratrade durations.";
-                }));
-            });
-        }
-
         private void ShowBrokerAccountNames()
         {
             // Read-only enumeration only; this is NOT brokerage reconciliation.
@@ -799,13 +533,6 @@ namespace NinjaTrader.NinjaScript.AddOns
                 ? "No accounts found in this NT8 session."
                 : "CONNECTED/LISTED BY NT8 (NOT VERIFIED FOR ROUTING):\n"
                     + string.Join("\n", names);
-        }
-
-        private void Log(string line)
-        {
-            log.Text = DateTime.Now.ToString("HH:mm:ss") + "  " + line
-                + Environment.NewLine + log.Text;
-            if (log.Text.Length > 12000) log.Text = log.Text.Substring(0, 12000);
         }
 
         private void Refresh()
@@ -875,13 +602,6 @@ namespace NinjaTrader.NinjaScript.AddOns
                     + ", Eval cap $" + b.EvaluationMax
                     + ", Funded cap $" + b.FundedMax
                     + ", Reserve $" + b.SafetyReserve;
-        }
-
-        private decimal SafeStop()
-        {
-            decimal n;
-            return decimal.TryParse(signalStop.Text, NumberStyles.Float,
-                CultureInfo.InvariantCulture, out n) && n > 0m ? n : 25m;
         }
 
         public sealed class AccountRow
