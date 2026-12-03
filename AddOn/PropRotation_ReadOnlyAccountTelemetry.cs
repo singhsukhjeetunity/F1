@@ -57,8 +57,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                 // Name is only one layer of defense: explicit account opt-in,
                 // broker snapshot validation, and SIM-only engine also apply.
                 result.CandidateLocalSim = account.Name.StartsWith("Sim",
-                    StringComparison.OrdinalIgnoreCase) &&
-                    account.Name.Length > 3 && account.Name.Length <= 40;
+                    StringComparison.OrdinalIgnoreCase)
+                    && account.Name.Length > 3 && account.Name.Length <= 40
+                    && account.Connection != null
+                    && account.Connection.Options != null
+                    && account.Connection.Options.Mode == Mode.Simulation;
                 result.OrderFeedConnected = account.Connection != null
                     && account.Connection.Status == ConnectionStatus.Connected;
                 result.PriceFeedConnected = account.Connection != null
