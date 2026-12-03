@@ -162,21 +162,23 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
     }
 
-    // Native NT8 tab page wrapper for a fixed five-tab management surface.
-    // No instrument link, drag-to-new-window or workspace duplication.
+    // Native NT8 tab pages use GetHeaderPart() for their display title.
+    // NTTabPage is not a WPF TabItem and has no Header property.
     public sealed class PropRotationTabPage : NTTabPage
     {
-        public PropRotationTabPage() { }
+        private readonly string tabTitle;
+
+        public PropRotationTabPage() { tabTitle = "Futures Prop Manager"; }
 
         public PropRotationTabPage(string title, UIElement body)
         {
-            Header = title;
+            tabTitle = title;
             Content = body;
         }
 
         protected override string GetHeaderPart(string variable)
         {
-            return variable;
+            return tabTitle ?? variable;
         }
 
         protected override void Restore(XElement element) { }
