@@ -393,6 +393,12 @@ namespace PropRotation.Simulation
                 if (options.StartingBankroll < options.Accounts * options.EvalFee)
                     throw new ArgumentException("Initial bankroll cannot purchase accounts");
 
+                if (args.Contains("--sweep"))
+                {
+                    ScenarioSweep.Run(options);
+                    return 0;
+                }
+
                 var outcomes = new List<SimResult>();
                 for (int run = 0; run < options.Runs; run++)
                     outcomes.Add(MonteCarlo.Run(options, run));
