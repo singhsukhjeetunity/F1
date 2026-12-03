@@ -23,6 +23,7 @@ namespace PropRotation.CompileCheck
             return new Account
             {
                 Name = name,
+                Provider = Provider.Simulator,
                 Cash = 25000,
                 Connection = new Connection
                 {
@@ -30,7 +31,9 @@ namespace PropRotation.CompileCheck
                     PriceStatus = ConnectionStatus.Connected,
                     Options = new ConnectionOptions
                     {
-                        Name = "Local Simulation", Mode = Mode.Simulation
+                        // The DATA connection can report Live although
+                        // this account uses the local Simulator provider.
+                        Name = "Simulated Data Feed", Mode = Mode.Live
                     }
                 }
             };
@@ -184,8 +187,9 @@ namespace PropRotation.CompileCheck
                 }
                 // A named 'Sim' account on a LIVE connection MUST fail.
                 Account.All.Clear();
-                var misleading = CreateSim("SimMisleading");
-                misleading.Connection.Options.Mode = Mode.Live;
+                var misleading = CreateSim("Sim103");
+                misleading.Provider = Provider.Broker;
+                misleading.Connection.Options.Mode = Mode.Simulation;
                 Account.All.Add(misleading);
                 using (var engine = new RotationEngine(
                     new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
@@ -196,7 +200,7 @@ namespace PropRotation.CompileCheck
                     try { sim.Approve(mapping.Id); }
                     catch (InvalidOperationException) { rejected = true; }
                     Verify(rejected && !sim.Armed,
-                        "live-connection account named Sim is never approved");
+                        "Sim-named broker account rejected even when data mode is Simulation");
                 }
                 Console.WriteLine("SIM ORDER HARNESS PASS: " + checks +
                     " assertions against Cbi stubs; NOT ACTUAL NINJATRADER");
