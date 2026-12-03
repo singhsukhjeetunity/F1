@@ -13,5 +13,6 @@
     <Compile Include="Program.cs" />
     <Compile Include="SelfTests.cs" />
     <Compile Include="Sweep.cs" />
+    <Compile Include="CsvReplay.cs" />
   </ItemGroup>
 </Project>
