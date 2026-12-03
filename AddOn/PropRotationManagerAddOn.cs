@@ -103,7 +103,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private void OnNeutralSignal(object sender, SignalEventArgs e)
         {
             if (engine == null || e == null || e.Signal == null) return;
-            // Local-simulation executor enforces Connection.Options.Mode
+            // Local-simulation executor enforces Account.Provider == Provider.Simulator
             // == Simulation and per-account approvals. Real/live route blocked.
             if (simExecutor != null) simExecutor.ReceiveSignal(e.Signal);
             else engine.ObserveSignal(e.Signal, "BLOCKED: SIM executor missing");
@@ -471,7 +471,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             profiles.Children.Add(ActionButton("Add UNVERIFIED firm", AddCustomFirm, false));
             panel.Children.Add(profiles);
             panel.Children.Add(Note("LOCAL SIM entry + protective OCO routing is available behind explicit SIM approval and ARM. Actual funded, prop and live-account routing remains permanently blocked. The original Four-Model Portfolio trades independently and is not stopped by these controls."));
-            panel.Children.Add(Note("For this SIM test, create local accounts named Sim101, Sim102, etc., reset their cash to the selected firm size, and use a Simulation-mode connection (Simulated Data Feed or supported Playback). Real-provider accounts cannot be approved."));
+            panel.Children.Add(Note("For this SIM test, create local accounts named Sim101, Sim102, etc., reset their cash to the selected firm size, and use the Simulated Data Feed or Playback for market data. Account.Provider must be Simulator; brokerage/demo accounts are never approved."));
             panel.Children.Add(Note("To add/remove connections use NinjaTrader Control Center > Connections. The manager cannot add or delete brokerage accounts."));
             panel.Children.Add(Note("Persisted state: %LOCALAPPDATA%\\NinjaTrader 8\\FuturesPropManager\\account-state.xml. Engine starts disarmed after restarts."));
             panel.Children.Add(ActionButton("List NinjaTrader account names (read-only)", ShowBrokerAccountNames, false));
