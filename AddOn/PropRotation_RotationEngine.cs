@@ -120,6 +120,212 @@ namespace PropRotation.Core
             }
         }
 
+        // Dedicated local SIM trade-day rollover. Unlike Monte Carlo's
+        // BeginTradingDay, this NEVER fabricates broker confirmations.
+        public void BeginLocalSimulationDay(string day, DateTime nowUtc)
+        {
+            if (String.IsNullOrWhiteSpace(day) ||
+                nowUtc.Kind != DateTimeKind.Utc)
+                throw new ArgumentException("Valid UTC trading day required");
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("No live calendar path");
+                var draft = StateCodec.Copy(state);
+                bool changed = false;
+                foreach (AccountRecord a in draft.Accounts)
+                {
+                    if (a.Status == AccountStatus.Closed || a.Status == AccountStatus.Failed
+                        || a.TradingDay == day) continue;
+                    if (a.TradingDay != "")
+                    {
+                        // A simulator restart, pending brackets or day rollover
+                        // with unsettled exposure blocks new allocations.
+                        if (draft.Reservations.Any(r => r.AccountId == a.Id
+                            && r.State != ReservationState.Completed
+                            && r.State != ReservationState.Cancelled))
+                            throw new InvalidOperationException(
+                                "Unresolved SIM reservation crosses day boundary");
+                        FinalizePreviousDay(a, AccountRules.ProfileFor(draft, a));
+                    }
+                    a.TradingDay = day;
+                    a.LocalSimDayOpeningCash = a.Balance;
+                    a.TodayTradeCount = 0;
+                    a.DayNetProfit = 0m;
+                    a.DailyPnl = 0m;
+                    a.BrokerReconciled = false;
+                    a.BrokerDataAuthoritative = false;
+                    changed = true;
+                }
+                if (changed) Commit(draft);
+            }
+        }
+
+        // Reconcile *actual local simulator* cash, net liquidation and
+        // exposures. This is NOT authoritative firm status for live trading.
+        public void ReconcileLocalSim(LocalSimulationSnapshot snap)
+        {
+            if (snap == null || String.IsNullOrWhiteSpace(snap.AccountId)
+                || snap.AsOfUtc.Kind != DateTimeKind.Utc
+                || snap.AsOfUtc > DateTime.UtcNow.AddSeconds(15))
+                throw new ArgumentException("Invalid local SIM snapshot");
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Cannot reconcile live account as SIM");
+                var draft = StateCodec.Copy(state);
+                AccountRecord a = draft.Accounts.FirstOrDefault(
+                    x => x.BrokerAccountId == snap.AccountId
+                        && x.Status != AccountStatus.Closed);
+                if (a == null) throw new InvalidOperationException("Unknown local SIM mapping");
+                FirmProfile profile = AccountRules.ProfileFor(draft, a);
+                bool valid = snap.LocalSimulatorVerified && snap.Connected
+                    && snap.Complete && snap.UnknownOrders == 0
+                    && snap.Cash > 0 && snap.Equity > 0
+                    && profile != null && profile.Reviewed
+                    && snap.Positions >= 0 && snap.WorkingOrders >= 0
+                    && (snap.Positions == 0 || (snap.Positions == 1
+                        && snap.PositionSide != TradeSide.Flat
+                        && !String.IsNullOrWhiteSpace(snap.PositionExposureGroup)));
+                if (!valid)
+                {
+                    a.BrokerReconciled = false;
+                    a.BrokerDataAuthoritative = false;
+                    a.BrokerConnected = false;
+                    runtimeArmed = false;
+                    Commit(draft);
+                    throw new InvalidOperationException(
+                        "Local SIM disconnected, incomplete, unverified firm, or unknown position/order");
+                }
+                // The first account sync must start with a clean $25K / $50K
+                // simulator. No hidden PnL or real provider values accepted.
+                if (a.LastBrokerUpdateUtc == default(DateTime)
+                    && Math.Abs(snap.Cash - profile.AccountSize) > 1m)
+                {
+                    a.BrokerReconciled = false;
+                    runtimeArmed = false;
+                    Commit(draft);
+                    throw new InvalidOperationException(
+                        "Set local simulation initial cash to $" + profile.AccountSize);
+                }
+                if (a.PeakEndOfDayBalance <= 0)
+                    a.PeakEndOfDayBalance = profile.AccountSize;
+                if (a.DrawdownFloor <= 0)
+                    a.DrawdownFloor = profile.AccountSize - profile.MaxLoss;
+                if (a.TradingDay == "")
+                    throw new InvalidOperationException("Begin SIM trading day before reconciliation");
+                if (a.LastBrokerUpdateUtc == default(DateTime))
+                    a.LocalSimDayOpeningCash = snap.Cash;
+                a.Balance = snap.Cash;
+                a.Equity = snap.Equity;
+                a.RealizedPnl = snap.Cash - a.InitialBalance;
+                a.UnrealizedPnl = snap.Equity - snap.Cash;
+                a.PeakIntradayEquity = Math.Max(a.PeakIntradayEquity, snap.Equity);
+                if (profile.Drawdown == DrawdownKind.IntradayTrailing)
+                    a.DrawdownFloor = Math.Max(a.DrawdownFloor,
+                        Math.Min(a.InitialBalance + profile.LockedFloorOffset,
+                            a.PeakIntradayEquity - profile.MaxLoss));
+                a.DailyPnl = snap.Equity - a.LocalSimDayOpeningCash;
+                a.OpenPositions = snap.Positions;
+                a.WorkingOrders = snap.WorkingOrders;
+                a.OpenSide = snap.PositionSide;
+                a.OpenSymbolGroup = snap.PositionExposureGroup;
+                a.BrokerPermittedMicroContracts = a.Stage == AccountStage.Evaluation
+                    ? profile.EvaluationMaxMicro : profile.FundedStartingMicro;
+                a.FrozenScalingMicroContracts = a.Stage == AccountStage.Evaluation
+                    ? profile.EvaluationMaxMicro : profile.FundedStartingMicro;
+                a.BrokerConnected = true;
+                a.BrokerDataAuthoritative = true;
+                a.BrokerReconciled = true;
+                a.LastBrokerUpdateUtc = snap.AsOfUtc;
+                a.PermissionsConfirmed = true; // ONLY local SIM, never live
+                a.RuleSettingsConfirmed = true; // virtual firm model
+                a.DailyLossLimitSettingConfirmed = true;
+                a.TradingHoursConfirmed = true;
+                a.NewsPermissionConfirmed = true; // SIM TEST ignores news
+                if (a.Equity <= a.DrawdownFloor)
+                {
+                    a.Status = AccountStatus.Failed;
+                    a.ManuallyEnabled = false;
+                    runtimeArmed = false;
+                }
+                Commit(draft);
+            }
+        }
+
+        public void ApproveLocalSimAccount(string accountId, bool approved)
+        {
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Local simulation only");
+                var draft = StateCodec.Copy(state);
+                AccountRecord a = Find(draft, accountId);
+                if (approved && (!a.BrokerReconciled || !a.BrokerDataAuthoritative
+                    || a.OpenPositions != 0 || a.WorkingOrders != 0
+                    || a.Status == AccountStatus.Closed || a.Status == AccountStatus.Failed))
+                    throw new InvalidOperationException(
+                        "First reconcile a clean, connected LOCAL SIM account");
+                a.LocalSimApproved = approved;
+                a.Status = approved ? AccountStatus.Active : AccountStatus.Paused;
+                a.ManuallyEnabled = approved;
+                if (!approved) runtimeArmed = false;
+                Commit(draft);
+            }
+        }
+
+        // Settles from broker-reported local SIM cash AFTER entry, exit and
+        // all OCO orders are verified terminal. Never a synthetic win guess.
+        public void CompleteVerifiedLocalSimTrade(string reservationId,
+            decimal netCashPnl, decimal verifiedCash, DateTime nowUtc)
+        {
+            if (nowUtc.Kind != DateTimeKind.Utc || verifiedCash <= 0)
+                throw new ArgumentException("Valid broker cash/UTC required");
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("No live settlement");
+                var draft = StateCodec.Copy(state);
+                Reservation r = draft.Reservations.FirstOrDefault(
+                    x => x.Id == reservationId);
+                if (r == null || r.State == ReservationState.Completed ||
+                    r.State == ReservationState.Cancelled)
+                    throw new InvalidOperationException("Duplicate/missing SIM settlement");
+                EntryProtectionRecord entry = draft.ExecutionProtection.FirstOrDefault(
+                    x => x.ReservationId == reservationId);
+                if (entry == null || entry.Lifecycle != EntryLifecycle.ClosedVerified
+                    || !entry.PositionFlatVerified || !entry.BrokerOrdersTerminalVerified)
+                    throw new InvalidOperationException(
+                        "Broker flat position and terminal brackets not verified");
+                AccountRecord a = Find(draft, r.AccountId);
+                a.ReservedWorstCaseLoss = Math.Max(0m, a.ReservedWorstCaseLoss-r.CashRisk);
+                a.OpenPositions = 0;
+                a.WorkingOrders = 0;
+                a.OpenSide = TradeSide.Flat;
+                a.OpenSymbolGroup = "";
+                a.Balance = verifiedCash;
+                a.Equity = verifiedCash;
+                a.RealizedPnl = verifiedCash-a.InitialBalance;
+                a.UnrealizedPnl = 0m;
+                a.DailyPnl = verifiedCash-a.LocalSimDayOpeningCash;
+                a.DayNetProfit += netCashPnl;
+                if (a.Stage == AccountStage.Funded)
+                {
+                    a.PayoutCycleProfit += netCashPnl;
+                    a.WithdrawableProfit = Math.Max(0m, a.PayoutCycleProfit);
+                }
+                if (a.Equity <= a.DrawdownFloor)
+                {
+                    a.Status = AccountStatus.Failed;
+                    a.ManuallyEnabled = false;
+                    runtimeArmed = false;
+                }
+                r.State = ReservationState.Completed;
+                draft.CompletedTrades++;
+                Commit(draft);
+            }
+        }
+
         public void ConfirmSimulatedAccount(string accountId, DateTime nowUtc)
         {
             lock (sync)
