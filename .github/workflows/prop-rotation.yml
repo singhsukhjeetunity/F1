@@ -48,7 +48,12 @@ jobs:
           Copy-Item "PropRotation/Core/RotationEngine.cs" "$out/PropRotation_RotationEngine.cs"
           Copy-Item "PropRotation/Core/Persistence.cs" "$out/PropRotation_Persistence.cs"
           Copy-Item "PropRotation/Core/Ports.cs" "$out/PropRotation_Ports.cs"
+          Copy-Item "PropRotation/Core/SignalBus.cs" "$out/PropRotation_SignalBus.cs"
           Copy-Item "PropRotation/NinjaTrader/PropRotationManagerAddOn.cs" "$out/PropRotationManagerAddOn.cs"
+          Copy-Item "PropRotation/NinjaTrader/ReadOnlyAccountTelemetry.cs" "$out/PropRotation_ReadOnlyAccountTelemetry.cs"
+          $strategies = "dist/PropRotation_NT8_Source_Install/Strategies"
+          New-Item -ItemType Directory -Force -Path $strategies | Out-Null
+          Copy-Item "PropRotation/NinjaTrader/MNQFourModelSignalOnly.cs" "$strategies/MNQFourModelSignalOnly.cs"
           Copy-Item "PropRotation/NinjaTrader/NT8_INSTALL.txt" "dist/PropRotation_NT8_Source_Install/READ_ME_FIRST.txt"
       - name: Publish one-click-download source install files
         uses: actions/upload-artifact@v4
