@@ -256,9 +256,14 @@ namespace PropRotation.Core
             }
             // Funded scaling uses PREVIOUS COMPLETED EOD profit only.
             if (a.Stage == AccountStage.Funded)
+            {
                 a.FrozenScalingMicroContracts =
                     a.Balance - a.InitialBalance >= p.FundedIncreaseProfit
                         ? p.FundedHigherMicro : p.FundedStartingMicro;
+                // Synthetic broker mirror ONLY. A future LIVE adapter must
+                // read the actual confirmed limit; never invent upgrades.
+                a.BrokerPermittedMicroContracts = a.FrozenScalingMicroContracts;
+            }
 
             // Check drawdown before progress. Do not promote or pay
             // automatically; put the account into manual review.
@@ -501,6 +506,7 @@ namespace PropRotation.Core
                 a.PayoutCycleQualifyingDays = 0;
                 a.DrawdownFloor = a.InitialBalance + p.LockedFloorOffset;
                 a.FrozenScalingMicroContracts = p.FundedStartingMicro;
+                a.BrokerPermittedMicroContracts = p.FundedStartingMicro;
                 a.Status = AccountStatus.Paused;
                 a.ManuallyEnabled = false;
                 a.BrokerReconciled = false; // withdrawal changes account rules
