@@ -65,9 +65,14 @@ namespace NinjaTrader.Core
 }
 namespace NinjaTrader.Cbi
 {
+    public sealed class Connection
+    {
+        public string Name { get; set; }
+    }
     public sealed class Account
     {
         public static readonly IList<Account> All = new List<Account>();
         public string Name { get; set; }
+        public Connection Connection { get; set; }
     }
 }
