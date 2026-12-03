@@ -10,6 +10,9 @@
   <ItemGroup>
     <Compile Include="../../Core/*.cs" />
     <Compile Include="../PropRotationManagerAddOn.cs" />
+    <Compile Include="../ReadOnlyAccountTelemetry.cs" />
+    <Compile Include="../MNQFourModelSignalOnly.cs" />
+    <Compile Include="StrategyApiStub.cs" />
     <Compile Include="NinjaTraderApiStub.cs" />
   </ItemGroup>
 </Project>
