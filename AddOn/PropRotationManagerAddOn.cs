@@ -258,7 +258,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             });
             header.Children.Add(new TextBlock
             {
-                Text = "LOCAL SIM ORDERS ONLY | BROKER CONNECTION MUST BE IN SIMULATION MODE | REAL/PROP ACCOUNTS BLOCKED",
+                Text = "LOCAL SIM ORDERS ONLY | ACCOUNT PROVIDER MUST BE SIMULATOR | REAL/PROP ACCOUNTS BLOCKED",
                 Foreground = Brushes.DarkRed,
                 FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 5, 0, 0)
@@ -327,12 +327,26 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private static Button ActionButton(string text, Action action, bool danger)
         {
+            // NinjaTrader skins can render white default button text on a
+            // light custom background. Set BOTH content and button colors
+            // explicitly, independent of the active NT8 theme.
             var b = new Button
             {
-                Content = text, Margin = new Thickness(3),
-                Padding = new Thickness(10, 6, 10, 6),
-                Background = danger ? Brushes.MistyRose : Brushes.LightGray,
-                MinWidth = 80
+                Content = new TextBlock
+                {
+                    Text = text,
+                    Foreground = Brushes.White,
+                    FontWeight = FontWeights.SemiBold,
+                    TextAlignment = TextAlignment.Center
+                },
+                Foreground = Brushes.White,
+                Background = danger ? Brushes.Firebrick : Brushes.DarkSlateGray,
+                BorderBrush = danger ? Brushes.DarkRed : Brushes.SlateGray,
+                BorderThickness = new Thickness(1),
+                MinWidth = 110,
+                MinHeight = 34,
+                Margin = new Thickness(3),
+                Padding = new Thickness(10, 6, 10, 6)
             };
             b.Click += (sender, args) =>
             {
@@ -544,7 +558,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (MessageBox.Show(
                 "Arm automatic MNQ entry and protective OCO orders on ONLY"
                 + " your explicitly approved LOCAL SIM accounts?"
-                + " NinjaTrader connection mode must be Simulation.",
+                + " NinjaTrader must identify each account as a local Simulator account.",
                 "ARM SIM TRADING", MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
             simExecutor.Arm();
