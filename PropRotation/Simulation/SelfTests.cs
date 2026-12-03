@@ -209,8 +209,11 @@ namespace PropRotation.Simulation
                     Assert(!restarted.Route(Signal("new", Day1)).Accepted,
                         "all accounts require fresh reconciliation after restart");
                     restarted.ConfirmSimulatedAccount("idle", Day1);
+                    Assert(!restarted.Route(Signal("only-one-reconciled", Day1)).Accepted,
+                        "unknown other-account exposure blocks global routing");
+                    restarted.ConfirmSimulatedAccount("durable", Day1);
                     Assert(restarted.Route(Signal("reconciled", Day1)).Accepted,
-                        "unused account may route after explicit reconfirmation");
+                        "unused account routes only after ALL accounts reconcile");
                     Assert(restarted.Snapshot().Reservations.Count == 2,
                         "persisted reservation plus new reconciled reservation");
                 }
