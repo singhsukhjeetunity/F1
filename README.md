@@ -1,60 +1,74 @@
 # Futures Prop ROI — NinjaTrader 8
 
-**Trading strategy:** `NinjaTrader/Strategies/MNQFourModelPortfolio.cs`
-(UNCHANGED). The four deterministic MNQ M1 models are independent of
-the prop account manager.
+The repository contains one trading strategy,
+`NinjaTrader/Strategies/MNQFourModelPortfolio.cs`, and the
+**Futures Prop Manager** AddOn under `PropRotation/`.
 
-## Futures Prop Manager — INSIDE NinjaTrader
+## The intended user interface
 
-Open from **Control Center → New → Futures Prop Manager** after the
-one-time GUI installation. One native NinjaTrader window contains
-five tabs:
+NinjaTrader **Control Center → New → Futures Prop Manager**
 
-- **Accounts** — register simulated eval/funded accounts, view
-  P&L/drawdown/risk/progress, pause/resume, close flat accounts.
-- **Rotation** — test a synthetic signal, view its single-account
-  assignment and prior reservations.
-- **Risk** — configure normal/recovery minimums, firm-size caps,
-  risk percentages, 1-trade/day defaults and reserves.
-- **Simulation** — Monte Carlo scenarios and normalized signal CSV
-  replays **within NinjaTrader**.
-- **Settings** — simulator status and read-only connected account
-  names (NOT broker reconciliation).
+Exactly **three tabs**:
 
-The engine remembers accounts, deduplicates signals, and starts
-disarmed after a restart. A global stop blocks **new simulator
-decisions only**, not broker orders.
+- **Accounts:** discover accounts already listed in NinjaTrader,
+  select one or several, assign reviewed firm/size profile and stage,
+  register as PAUSED, pause/resume tracking, archive a flat account
+  from the local registry.
+- **Rotation:** read-only reservations and routing audit; the actual
+  strategy signal and broker execution adapter are NOT connected yet.
+- **Settings:** configurable experimental risk fractions, thresholds,
+  stage caps, daily trade limit and stop status.
 
-### Install on your Windows VPS — no command prompt
+No separate desktop dashboard, webpage or command prompt for normal
+manager use. The simulation code remains in `PropRotation/Simulation/`
+for engineering regression testing only. **No Simulation tab**.
 
-1. In GitHub, open [the latest successful build](https://github.com/singhsukhjeetunity/F1/actions/workflows/prop-rotation.yml).
-2. Under **Artifacts**, download `PropRotation_NT8_Source_Install`.
-3. Extract the downloaded ZIP. In `AddOns`, select all **ten**
-   source `.cs` files and copy them into:
-   `Documents\NinjaTrader 8\bin\Custom\AddOns\`.
-4. In NinjaTrader, open **New → NinjaScript Editor** and press **F5**
-   to compile.
-5. Open **Control Center → New → Futures Prop Manager**.
+## One-time installation (GUI-only)
 
-Read the package's `READ_ME_FIRST.txt` and
-[NT8 installation guide](PropRotation/NinjaTrader/NT8_INSTALL.txt).
+1. Open the latest **successful**
+   [GitHub Actions run](https://github.com/singhsukhjeetunity/F1/actions/workflows/prop-rotation.yml).
+2. Download artifact `PropRotation_NT8_Source_Install`.
+3. Extract it; copy the **six** `.cs` files in its `AddOns`
+   directory into `Documents\NinjaTrader 8\bin\Custom\AddOns\`.
+4. In NinjaTrader select **New → NinjaScript Editor**, then F5.
+5. If there are zero errors, select
+   **Control Center → New → Futures Prop Manager**.
 
-**Important:** The ZIP is a *source installer*, not an official
-NinjaScript Tools → Import archive. The AddOn is not yet compiled
-against actual NinjaTrader binaries; run the F5 check on your VPS.
-A separate external Windows application is **not required**.
+If previously installed the 10-file edition, remove its four
+`PropRotation_Sim*.cs`/other old simulation C# files as specified in
+the installer guide. Avoid duplicate C# class definitions.
 
-### Safety and release status
+See [detailed install and account steps](PropRotation/NinjaTrader/NT8_INSTALL.txt).
 
-**SIMULATION ONLY.** There is no live signal adapter, broker routing,
-protective OCO transmission, automated payouts, or broker emergency
-flatten. Your Four-Model trading strategy remains unchanged and
-continues to execute independently when enabled: the manager does
-not intercept it. **Do not trade evaluation/funded accounts through
-this prototype.**
+## Adding/removing an account — no code changes
 
-[Architecture, rule engine and tests](PropRotation/README.md) ·
-[Original Four-Model rules](docs/MNQ_FOUR_MODEL_PORTFOLIO.md)
+To add a prop account, first configure/connect its supported provider in
+NinjaTrader **Control Center → Connections → configure**. Ensure it
+appears in Control Center's **Accounts** tab. In the manager's
+**Accounts** tab, select one or several accounts, choose the firm and
+evaluation/funded status, then click **Track selected NT accounts**.
+All new mappings start paused and unreconciled.
 
-Developer-only CI uses the same shared engine to build and test
-synthetic simulations on Windows. Day-to-day users need only NT8.
+To remove an account from rotation, **Pause** it and click
+**Remove from manager**. That archives the local mapping without
+removing the brokerage account or its audit history. Disconnect
+unneeded connections under NinjaTrader Connections; broker-owned
+accounts may require provider action to disappear from NinjaTrader.
+
+You do **not** add or delete strategy source files or GitHub branches
+as accounts change. The deleted original F1 Opening Candle strategy is
+not in this repository's current branch.
+
+## Safety / actual readiness
+
+This is currently an **account registration and configuration
+prototype**. It does NOT execute orders, read authoritative prop-firm
+equity/drawdown, route actual strategy signals, protect broker
+positions, or cancel/flatten broker orders. The Four-Model trading
+strategy is unchanged and still submits its own trades independently.
+**STOP NEW ROUTING does not stop that strategy.**
+
+GitHub CI validates shared-core and WPF/NT8-shim compilation only.
+Real NinjaTrader 8 installation/compile, Sim101 integration and
+firm/provider validation remain mandatory before any live operation.
+The 100% net ROI goal is unverified.
