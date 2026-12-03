@@ -20,10 +20,13 @@ namespace NinjaTrader.NinjaScript.AddOns
         public decimal Realized { get; set; }
         public decimal Unrealized { get; set; }
         public int Positions { get; set; }
+        public PropRotation.Core.TradeSide PositionSide { get; set; }
+        public string PositionExposureGroup { get; set; }
+        public bool CandidateLocalSim { get; set; }
         public int WorkingOrders { get; set; }
         public int UnknownOrders { get; set; }
         public string Error { get; set; }
-        public ObservedAccount() { Key = ""; Error = ""; }
+        public ObservedAccount() { Key = ""; Error = ""; PositionExposureGroup = ""; }
     }
 
     public static class ReadOnlyAccountTelemetry
@@ -50,6 +53,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                     result.Error = "Account not listed by NinjaTrader";
                     return result;
                 }
+                // NinjaTrader local SIM names are system-prefixed "Sim".
+                // Name is only one layer of defense: explicit account opt-in,
+                // broker snapshot validation, and SIM-only engine also apply.
+                result.CandidateLocalSim = account.Name.StartsWith("Sim",
+                    StringComparison.OrdinalIgnoreCase) &&
+                    account.Name.Length > 3 && account.Name.Length <= 40;
                 result.OrderFeedConnected = account.Connection != null
                     && account.Connection.Status == ConnectionStatus.Connected;
                 result.PriceFeedConnected = account.Connection != null
@@ -68,8 +77,20 @@ namespace NinjaTrader.NinjaScript.AddOns
                 result.Unrealized = Checked(account.Get(
                     AccountItem.UnrealizedProfitLoss, Currency.UsDollar));
                 lock (account.Positions)
-                    result.Positions = account.Positions.Count(p =>
-                        p.MarketPosition != MarketPosition.Flat && p.Quantity != 0);
+                {
+                    var open = account.Positions.Where(p =>
+                        p.MarketPosition != MarketPosition.Flat && p.Quantity != 0).ToArray();
+                    result.Positions = open.Length;
+                    if (open.Length == 1 && open[0].Instrument != null)
+                    {
+                        result.PositionSide = open[0].MarketPosition == MarketPosition.Long
+                            ? PropRotation.Core.TradeSide.Long
+                            : PropRotation.Core.TradeSide.Short;
+                        string symbol = open[0].Instrument.MasterInstrument.Name;
+                        result.PositionExposureGroup =
+                            (symbol == "MNQ" || symbol == "NQ") ? "NQ" : symbol;
+                    }
+                }
                 lock (account.Orders)
                     foreach (Order order in account.Orders)
                     {
