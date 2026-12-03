@@ -1,0 +1,31 @@
+name: Prop Rotation - Build and Safety Tests
+
+on:
+  push:
+    paths:
+      - 'PropRotation/**'
+      - '.github/workflows/prop-rotation.yml'
+  pull_request:
+    paths:
+      - 'PropRotation/**'
+      - '.github/workflows/prop-rotation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  simulator-safety:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build shared-core simulator
+        run: dotnet build PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release
+      - name: Deterministic fail-closed safety tests
+        run: dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release --no-build -- --self-test
+      - name: Five-account synthetic smoke simulation
+        run: dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release --no-build -- --accounts 5 --days 5 --signals 15 --runs 1 --seed 417
+      - name: Twenty-five-account multi-firm synthetic smoke test
+        run: dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release --no-build -- --accounts 25 --days 2 --signals 35 --runs 1 --seed 417
