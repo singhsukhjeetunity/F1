@@ -23,6 +23,10 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Build standalone .NET Framework 4.8 core library
         run: dotnet build PropRotation/Core/PropRotation.Core.csproj --configuration Release
+      - name: Compile shared simulation logic against .NET Framework 4.8
+        run: dotnet build PropRotation/NinjaTrader/CompileCheck/PropRotation.Net48.Simulation.csproj --configuration Release
+      - name: WPF typecheck of native AddOn (NT8 API SHIMS ONLY)
+        run: dotnet build PropRotation/NinjaTrader/CompileCheck/PropRotation.NT8.CompileCheck.csproj --configuration Release
       - name: Build shared-core simulator
         run: dotnet build PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release
       - name: Build Windows WPF simulation dashboard
@@ -35,3 +39,26 @@ jobs:
         run: dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release --no-build -- --accounts 25 --days 2 --signals 35 --runs 1 --seed 417
       - name: Historical signal CSV replay smoke test
         run: dotnet run --project PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release --no-build -- --accounts 5 --csv PropRotation/Simulation/sample_signals.csv
+
+      - name: Assemble no-command-line NinjaTrader SOURCE installer
+        shell: pwsh
+        run: |
+          $out = "dist/PropRotation_NT8_Source_Install/AddOns"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item "PropRotation/Core/Models.cs" "$out/PropRotation_Models.cs"
+          Copy-Item "PropRotation/Core/RulesAndRisk.cs" "$out/PropRotation_RulesAndRisk.cs"
+          Copy-Item "PropRotation/Core/RotationEngine.cs" "$out/PropRotation_RotationEngine.cs"
+          Copy-Item "PropRotation/Core/Persistence.cs" "$out/PropRotation_Persistence.cs"
+          Copy-Item "PropRotation/Core/Ports.cs" "$out/PropRotation_Ports.cs"
+          Copy-Item "PropRotation/Simulation/Program.cs" "$out/PropRotation_SimProgram.cs"
+          Copy-Item "PropRotation/Simulation/CsvReplay.cs" "$out/PropRotation_CsvReplay.cs"
+          Copy-Item "PropRotation/Simulation/Sweep.cs" "$out/PropRotation_Sweep.cs"
+          Copy-Item "PropRotation/Simulation/SelfTests.cs" "$out/PropRotation_SelfTests.cs"
+          Copy-Item "PropRotation/NinjaTrader/PropRotationManagerAddOn.cs" "$out/PropRotationManagerAddOn.cs"
+          Copy-Item "PropRotation/NinjaTrader/NT8_INSTALL.txt" "dist/PropRotation_NT8_Source_Install/READ_ME_FIRST.txt"
+      - name: Publish one-click-download source install files
+        uses: actions/upload-artifact@v4
+        with:
+          name: PropRotation_NT8_Source_Install
+          path: dist/PropRotation_NT8_Source_Install/
+          retention-days: 30
