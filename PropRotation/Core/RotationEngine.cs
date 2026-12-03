@@ -143,6 +143,23 @@ namespace PropRotation.Core
             }
         }
 
+        public void ConfigureSimulationBankroll(decimal amount)
+        {
+            if (amount < 0) throw new ArgumentException("Bankroll cannot be negative");
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation ||
+                    state.Accounts.Count != 0 || state.TotalEvaluationFees != 0 ||
+                    state.TotalPayoutsNet != 0 || state.Reservations.Count != 0)
+                    throw new InvalidOperationException(
+                        "Initial bankroll can only be set before simulation activity");
+                var draft = StateCodec.Copy(state);
+                draft.SimulationBankroll = amount;
+                draft.Settings.InitialBankroll = amount;
+                Commit(draft);
+            }
+        }
+
         public void UpdateSettings(EngineSettings settings)
         {
             if (settings == null || settings.TradesPerAccountPerDay < 1 ||
