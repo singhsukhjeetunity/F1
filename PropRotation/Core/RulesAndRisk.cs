@@ -152,8 +152,15 @@ namespace PropRotation.Core
             // Unreconciled open exposure is unknown => never assume flat.
             foreach (AccountRecord a in state.Accounts)
             {
+                if (a.Status == AccountStatus.Closed || a.Status == AccountStatus.Failed)
+                    continue;
+                // Prevent hedging while any registered account's exposure
+                // is UNKNOWN, even if its stale local count says zero.
+                if (!a.BrokerReconciled || !a.BrokerDataAuthoritative)
+                    return false;
                 if (a.OpenPositions > 0 &&
-                    (!a.BrokerReconciled || a.OpenSide == TradeSide.Flat))
+                    (a.OpenSide == TradeSide.Flat
+                    || String.IsNullOrWhiteSpace(a.OpenSymbolGroup)))
                     return false;
                 if (a.OpenPositions > 0 && a.OpenSymbolGroup == signal.ExposureGroup
                     && a.OpenSide != signal.Direction)
