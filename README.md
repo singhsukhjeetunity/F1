@@ -29,7 +29,7 @@ then **Control Center → New → Futures Prop Manager**.
   independent and NOT managed by the rotation engine.
 
 **SIM ONLY.** Execution requires account name beginning `Sim`,
-NinjaTrader **Connection.Options.Mode.Simulation**, explicit approval
+NinjaTrader **Account.Provider == Provider.Simulator**, explicit approval
 and explicit arming. This is a local paper-trading test implementation,
 not a Tradovate/prop-firm execution product. NT8 real-environment F5
 and end-to-end simulated fills are **still to be verified on the VPS**;
