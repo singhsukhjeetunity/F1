@@ -189,8 +189,11 @@ namespace PropRotation.Simulation
                 using (var engine = new RotationEngine(new AtomicXmlStore(file)))
                 {
                     engine.Register(Account("durable"));
+                    engine.Register(Account("idle"));
                     engine.ConfirmSimulatedAccount("durable", Day1);
+                    engine.ConfirmSimulatedAccount("idle", Day1);
                     engine.SetManualPause("durable", false);
+                    engine.SetManualPause("idle", false);
                     engine.BeginTradingDay("2026-06-01", Day1);
                     engine.ArmSimulation();
                     Assert(engine.Route(Signal("persist-me", Day1)).Accepted,
@@ -204,9 +207,12 @@ namespace PropRotation.Simulation
                     Assert(!restarted.Route(Signal("persist-me", Day1)).Accepted,
                         "dedupe survives process restart");
                     Assert(!restarted.Route(Signal("new", Day1)).Accepted,
-                        "unresolved reservation cannot route same account");
-                    Assert(restarted.Snapshot().Reservations.Count == 1,
-                        "reservation restored from durable snapshot");
+                        "all accounts require fresh reconciliation after restart");
+                    restarted.ConfirmSimulatedAccount("idle", Day1);
+                    Assert(restarted.Route(Signal("reconciled", Day1)).Accepted,
+                        "unused account may route after explicit reconfirmation");
+                    Assert(restarted.Snapshot().Reservations.Count == 2,
+                        "persisted reservation plus new reconciled reservation");
                 }
             }
             finally
