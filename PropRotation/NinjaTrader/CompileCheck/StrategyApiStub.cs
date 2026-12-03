@@ -16,7 +16,7 @@ namespace NinjaTrader.NinjaScript
         protected StartBehavior StartBehavior { get; set; }
         protected int BarsInProgress { get; set; }
         protected BarsPeriod BarsPeriod { get; set; } = new BarsPeriod();
-        protected Instrument Instrument { get; set; } = new Instrument();
+        protected NinjaTrader.Cbi.Instrument Instrument { get; set; } = new NinjaTrader.Cbi.Instrument();
         protected double TickSize { get; set; } = 0.25;
         protected int CurrentBar { get; set; }
         protected double[] Close { get; set; } = new double[1024];
@@ -34,16 +34,6 @@ namespace NinjaTrader.NinjaScript
     {
         public NinjaTrader.Data.BarsPeriodType BarsPeriodType { get; set; }
         public int Value { get; set; }
-    }
-    public class Instrument
-    {
-        public MasterInstrument MasterInstrument { get; set; } = new MasterInstrument();
-        public string FullName { get; set; } = "MNQ 03-27";
-    }
-    public class MasterInstrument
-    {
-        public string Name { get; set; } = "MNQ";
-        public double PointValue { get; set; } = 2.0;
     }
 }
 namespace NinjaTrader.Data
