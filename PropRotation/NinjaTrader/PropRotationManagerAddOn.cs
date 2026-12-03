@@ -213,7 +213,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             tabs.Items.Add(new TabItem { Header = "Settings", Content = BuildSettings() });
 
             runSimulation = ActionButton("Run synthetic scenario", StartMonteCarlo, false);
-            ((WrapPanel)((StackPanel)((TabItem)tabs.Items[3]).Content).Children[1]).Children.Add(runSimulation);
+            var simulationButtons = (WrapPanel)((StackPanel)((TabItem)tabs.Items[3]).Content).Children[1];
+            simulationButtons.Children.Add(runSimulation);
+            simulationButtons.Children.Add(ActionButton("Replay historical signal CSV...", StartCsvReplay, false));
 
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             timer.Tick += (sender, args) => Refresh();
@@ -639,6 +641,68 @@ namespace NinjaTrader.NinjaScript.AddOns
                         + results.Count(x => x.RoiPercent >= 100m)
                         + "/" + results.Count + "\r\n\r\n"
                         + "CAUTION: synthetic win rate and R:R were user assumptions.";
+                }));
+            });
+        }
+
+        private void StartCsvReplay()
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Choose a normalized signal CSV (NOT ordinary NinjaTrader Trades export)",
+                Filter = "Normalized signal CSV (*.csv)|*.csv",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+            if (dialog.ShowDialog() != true) return;
+            var scenario = new Scenario
+            {
+                Accounts = IntInput(simAccounts),
+                StartingBankroll = DecimalInput(simBankroll),
+                EvalFee = DecimalInput(simEvalFee)
+            };
+            if (scenario.Accounts < 1 || scenario.Accounts > 25 ||
+                scenario.EvalFee < 0 ||
+                scenario.StartingBankroll < scenario.Accounts * scenario.EvalFee)
+                throw new ArgumentException("Invalid historical replay account/bankroll settings");
+            EngineState current = engine.Snapshot();
+            scenario.MaxDailyTrades = current.Settings.TradesPerAccountPerDay;
+            scenario.EvaluationRiskFraction = current.Settings.EvaluationRiskFraction;
+            scenario.FundedRiskFraction = current.Settings.FundedRiskFraction;
+            RiskBands b = current.Bands.FirstOrDefault(x => x.AccountSize == 25000);
+            if (b == null) throw new InvalidOperationException("Missing 25K risk bands");
+            scenario.NormalMinimum25K = b.NormalMinimum;
+            scenario.RecoveryMinimum25K = b.RecoveryMinimum;
+            scenario.EvalMax25K = b.EvaluationMax;
+            scenario.FundedMax25K = b.FundedMax;
+            scenario.SafetyReserve25K = b.SafetyReserve;
+
+            simulationOutput.Text = "Reading normalized historical signals... No live orders.";
+            Task.Run(() => CsvReplay.Run(scenario, dialog.FileName)).ContinueWith(t =>
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (t.IsFaulted)
+                    {
+                        simulationOutput.Text = "Historical replay rejected: "
+                            + t.Exception.GetBaseException().Message;
+                        return;
+                    }
+                    SimResult r = t.Result;
+                    simulationOutput.Text =
+                        "HISTORICAL SIGNAL CSV REPLAY (NORMALIZED) — NO LIVE BROKER ORDERS\r\n"
+                        + "Signal opportunities: " + r.ReceivedSignals + "\r\n"
+                        + "Account allocations: " + r.AllocatedSignals + "\r\n"
+                        + "Signal utilization: " + r.Utilization.ToString("F2") + "%\r\n"
+                        + "Simulated trades: " + r.CompletedTrades + "\r\n"
+                        + "Evaluation purchases: " + r.Evaluations + "\r\n"
+                        + "Passed evaluations: " + r.Passed + "\r\n"
+                        + "Payout cycles: " + r.PayoutCycles + "\r\n"
+                        + "Net cash payouts: $" + r.NetPayouts.ToString("F2") + "\r\n"
+                        + "Evaluation fees: $" + r.Fees.ToString("F2") + "\r\n"
+                        + "Net cash profit: $" + r.NetProfit.ToString("F2") + "\r\n"
+                        + "Net ROI: " + r.RoiPercent.ToString("F2") + "%\r\n\r\n"
+                        + "CAUTION: replay is signal-level, settles without realistic intratrade durations.";
                 }));
             });
         }
