@@ -353,6 +353,38 @@ namespace PropRotation.Core
             }
         }
 
+        // Audit a real NinjaTrader signal without making any allocation.
+        // Production routing must not be inferred from audit visibility.
+        public void ObserveSignal(TradeSignal signal, string result)
+        {
+            if (signal == null || String.IsNullOrWhiteSpace(signal.Id))
+                throw new ArgumentException("Signal ID required");
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                if (draft.SignalAudit == null)
+                    draft.SignalAudit = new List<SignalAuditEntry>();
+                if (draft.SignalAudit.Any(x => x.Id == signal.Id))
+                    return; // repeated bar callbacks / restarts remain idempotent
+                draft.SignalAudit.Add(new SignalAuditEntry
+                {
+                    Id = signal.Id,
+                    Strategy = signal.StrategyId,
+                    Instrument = signal.Instrument,
+                    Day = signal.TradingDay,
+                    Direction = signal.Direction.ToString(),
+                    SignalUtc = signal.CreatedUtc,
+                    StopPoints = signal.StopPoints,
+                    TargetPoints = signal.TargetPoints,
+                    Result = result ?? "UNROUTED"
+                });
+                // Bound persistent snapshot size during long-running VPS use.
+                if (draft.SignalAudit.Count > 1000)
+                    draft.SignalAudit.RemoveRange(0, draft.SignalAudit.Count - 1000);
+                Commit(draft);
+            }
+        }
+
         public RouteDecision Route(TradeSignal signal)
         {
             if (signal == null || String.IsNullOrWhiteSpace(signal.Id))
