@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Build standalone .NET Framework 4.8 core library
+        run: dotnet build PropRotation/Core/PropRotation.Core.csproj --configuration Release
       - name: Build shared-core simulator
         run: dotnet build PropRotation/Simulation/PropRotation.Simulation.csproj --configuration Release
       - name: Build Windows WPF simulation dashboard
