@@ -1,0 +1,515 @@
+// PropRotation/Core/RotationEngine.cs
+// One decision engine for simulation and future broker adapters.
+// All changes are copy-on-write and persisted BEFORE returning a route.
+// Live execution deliberately fails closed; no account.Submit calls exist.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace PropRotation.Core
+{
+    public sealed class RotationEngine : IDisposable
+    {
+        private readonly object sync = new object();
+        private readonly IEngineStore store;
+        private EngineState state;
+        private bool runtimeArmed;
+
+        public RotationEngine(IEngineStore backingStore)
+        {
+            if (backingStore == null) throw new ArgumentNullException("backingStore");
+            store = backingStore;
+            EngineState loaded = store.Load();
+            state = loaded ?? DefaultProfiles.CreateSimulationDefaults();
+            if (state.SchemaVersion != 1)
+                throw new InvalidOperationException("Unknown state schema; fail closed");
+            // A restart must never auto-arm accounts for real or simulated routing.
+            runtimeArmed = false;
+            if (loaded == null) store.Save(state);
+        }
+
+        public EngineState Snapshot()
+        {
+            lock (sync) return StateCodec.Copy(state);
+        }
+
+        private void Commit(EngineState draft)
+        {
+            draft.Sequence++;
+            draft.LastSavedUtc = DateTime.UtcNow;
+            store.Save(draft);    // If persistence fails, no new routing decision.
+            state = draft;
+        }
+
+        private static AccountRecord Find(EngineState s, string id)
+        {
+            AccountRecord a = s.Accounts.FirstOrDefault(x => x.Id == id);
+            if (a == null) throw new ArgumentException("Unknown account: " + id);
+            return a;
+        }
+
+        public void ArmSimulation()
+        {
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Live routing is not implemented");
+                if (state.GlobalKill)
+                    throw new InvalidOperationException("Global kill is active");
+                runtimeArmed = true;
+            }
+        }
+
+        public void Register(AccountRecord account)
+        {
+            lock (sync)
+            {
+                if (account == null || String.IsNullOrWhiteSpace(account.Id))
+                    throw new ArgumentException("Account ID required");
+                var draft = StateCodec.Copy(state);
+                if (draft.Accounts.Any(a => a.Id == account.Id))
+                    throw new InvalidOperationException("Account already exists");
+                if (draft.Accounts.Count(x => x.Status != AccountStatus.Closed
+                    && x.Status != AccountStatus.Failed)
+                    >= draft.Settings.MaxAccountsAcrossFirms)
+                    throw new InvalidOperationException("Global account capacity reached");
+                FirmProfile p = AccountRules.ProfileFor(draft, account);
+                if (p == null || !p.Reviewed)
+                    throw new InvalidOperationException("Firm profile unverified");
+                int firmCount = draft.Accounts.Count(x => x.Status != AccountStatus.Closed
+                    && x.Status != AccountStatus.Failed
+                    && draft.Firms.Any(fp => fp.Id == x.ProfileId && fp.Firm == p.Firm));
+                int fundedCount = draft.Accounts.Count(x => x.Stage == AccountStage.Funded
+                    && x.Status != AccountStatus.Closed && x.Status != AccountStatus.Failed
+                    && draft.Firms.Any(fp => fp.Id == x.ProfileId && fp.Firm == p.Firm));
+                if (firmCount >= p.MaxFirmAccounts ||
+                    (account.Stage == AccountStage.Funded && fundedCount >= p.MaxFundedAccounts))
+                    throw new InvalidOperationException("Firm account capacity exceeded");
+                AccountRecord copy = StateCodec.CopyAccount(account);
+                copy.Status = AccountStatus.Paused; // always manually activate
+                copy.ManuallyEnabled = false;
+                copy.BrokerReconciled = false; // never trust registration alone
+                draft.Accounts.Add(copy);
+                Commit(draft);
+            }
+        }
+
+        public void ConfirmSimulatedAccount(string accountId, DateTime nowUtc)
+        {
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Simulation only");
+                var draft = StateCodec.Copy(state);
+                AccountRecord a = Find(draft, accountId);
+                a.PermissionsConfirmed = true;
+                a.RuleSettingsConfirmed = true;
+                a.NewsPermissionConfirmed = true;
+                a.TradingHoursConfirmed = true;
+                a.DailyLossLimitSettingConfirmed = true;
+                a.BrokerConnected = true;
+                a.BrokerReconciled = true;
+                a.BrokerDataAuthoritative = true;
+                a.LastBrokerUpdateUtc = nowUtc;
+                Commit(draft);
+            }
+        }
+
+        public void SetManualPause(string accountId, bool paused)
+        {
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                AccountRecord a = Find(draft, accountId);
+                if (!paused && (a.Status == AccountStatus.Failed ||
+                    a.Status == AccountStatus.Closed ||
+                    a.Status == AccountStatus.PassedReview ||
+                    a.Status == AccountStatus.PayoutReview))
+                    throw new InvalidOperationException("Account needs lifecycle review");
+                a.Status = paused ? AccountStatus.Paused : AccountStatus.Active;
+                a.ManuallyEnabled = !paused;
+                Commit(draft);
+            }
+        }
+
+        public void SetGlobalKill(bool engaged)
+        {
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                draft.GlobalKill = engaged;
+                Commit(draft);
+                if (engaged) runtimeArmed = false;
+            }
+        }
+
+        public void UpdateSettings(EngineSettings settings)
+        {
+            if (settings == null || settings.TradesPerAccountPerDay < 1 ||
+                settings.EvaluationRiskFraction <= 0 ||
+                settings.EvaluationRiskFraction > 1 ||
+                settings.FundedRiskFraction <= 0 ||
+                settings.FundedRiskFraction > 1 ||
+                settings.NearObjectiveProgress <= 0 ||
+                settings.NearObjectiveProgress >= 1 ||
+                settings.NearObjectiveFraction <= 0 ||
+                settings.NearObjectiveFraction > 1 ||
+                settings.StaleAfterSeconds < 1)
+                throw new ArgumentException("Unsafe settings");
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                draft.Settings = settings;
+                Commit(draft);
+            }
+        }
+
+        public void AddUnverifiedFirmProfile(FirmProfile profile)
+        {
+            if (profile == null || String.IsNullOrWhiteSpace(profile.Id))
+                throw new ArgumentException("Profile ID required");
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                if (draft.Firms.Any(x => x.Id == profile.Id))
+                    throw new InvalidOperationException("Existing profile ID");
+                profile.Reviewed = false;
+                draft.Firms.Add(profile);
+                Commit(draft);
+            }
+        }
+
+        public void BeginTradingDay(string day, DateTime nowUtc)
+        {
+            if (String.IsNullOrWhiteSpace(day))
+                throw new ArgumentException("Trading day required");
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Live broker calendar adapter missing");
+                var draft = StateCodec.Copy(state);
+                foreach (AccountRecord a in draft.Accounts)
+                {
+                    if (a.TradingDay == day)
+                    {
+                        a.LastBrokerUpdateUtc = nowUtc;
+                        continue;
+                    }
+                    if (a.TradingDay != "")
+                        FinalizePreviousDay(a, AccountRules.ProfileFor(draft, a));
+
+                    a.TradingDay = day;
+                    a.TodayTradeCount = 0;
+                    a.DayNetProfit = 0m;
+                    a.DailyPnl = 0m;
+                    a.LastBrokerUpdateUtc = nowUtc;
+                    a.BrokerConnected = true;
+                    a.BrokerReconciled = true;
+                    a.BrokerDataAuthoritative = true;
+                    if (a.Status == AccountStatus.Active &&
+                        a.OpenPositions + a.WorkingOrders > 0)
+                        a.Status = AccountStatus.Paused; // never carry unknown orders
+                }
+                Commit(draft);
+            }
+        }
+
+        private static void FinalizePreviousDay(AccountRecord a, FirmProfile p)
+        {
+            if (p == null) return;
+            if (a.TodayTradeCount > 0)
+            {
+                a.TradingDays++;
+                if (a.DayNetProfit > a.LargestProfitDay)
+                    a.LargestProfitDay = a.DayNetProfit;
+                if (a.DayNetProfit >= p.QualifyingDayProfit)
+                {
+                    a.QualifyingProfitableDays++;
+                    if (a.Stage == AccountStage.Funded)
+                        a.PayoutCycleQualifyingDays++;
+                }
+            }
+            if (p.Drawdown == DrawdownKind.EndOfDayTrailing)
+            {
+                a.PeakEndOfDayBalance = Math.Max(a.PeakEndOfDayBalance, a.Balance);
+                a.DrawdownFloor = Math.Min(a.InitialBalance + p.LockedFloorOffset,
+                    a.PeakEndOfDayBalance - p.MaxLoss);
+            }
+            // Funded scaling uses PREVIOUS COMPLETED EOD profit only.
+            if (a.Stage == AccountStage.Funded)
+                a.FrozenScalingMicroContracts =
+                    a.Balance - a.InitialBalance >= p.FundedIncreaseProfit
+                        ? p.FundedHigherMicro : p.FundedStartingMicro;
+
+            // Check drawdown before progress. Do not promote or pay
+            // automatically; put the account into manual review.
+            if (Math.Min(a.Equity, a.Balance) <= a.DrawdownFloor)
+            {
+                a.Status = AccountStatus.Failed;
+                a.ManuallyEnabled = false;
+            }
+            else if (a.Stage == AccountStage.Evaluation &&
+                AccountRules.CanPassEvaluation(a, p))
+            {
+                a.Status = AccountStatus.PassedReview;
+                a.ManuallyEnabled = false;
+            }
+            else if (a.Stage == AccountStage.Funded &&
+                AccountRules.CanRequestPayout(a, p))
+            {
+                a.Status = AccountStatus.PayoutReview;
+                a.ManuallyEnabled = false;
+            }
+        }
+
+        public RouteDecision Route(TradeSignal signal)
+        {
+            if (signal == null || String.IsNullOrWhiteSpace(signal.Id))
+                throw new ArgumentException("Unique signal ID required");
+            lock (sync)
+            {
+                var result = new RouteDecision();
+                if (!runtimeArmed)
+                {
+                    result.Reason = "Engine not armed after startup/restart";
+                    return result;
+                }
+                var draft = StateCodec.Copy(state);
+                if (draft.SeenSignalIds.Contains(signal.Id))
+                {
+                    result.Reason = "Duplicate signal ignored";
+                    return result;
+                }
+                draft.SeenSignalIds.Add(signal.Id);
+                draft.ReceivedSignals++;
+                if (signal.CreatedUtc.Kind != DateTimeKind.Utc)
+                    result.Reason = "Signal timestamp must be UTC";
+                else if (draft.GlobalKill)
+                    result.Reason = "Emergency kill enabled";
+                else if (!AccountRules.GloballySafe(draft, signal))
+                    result.Reason = "Cross-account hedge or unknown exposure";
+                else
+                {
+                    List<Candidate> choices = draft.Accounts
+                        .Select(a => DynamicRisk.Evaluate(draft, a,
+                            signal, signal.CreatedUtc))
+                        .Where(x => x.Eligible && x.Queue != RiskQueue.Parked)
+                        .OrderBy(x => x.Tier)
+                        .ThenByDescending(x => x.Score)
+                        .ThenBy(x => x.Account.LastAllocatedSequence)
+                        .ThenBy(x => x.Account.Id, StringComparer.Ordinal)
+                        .ToList();
+                    if (choices.Count == 0)
+                        result.Reason = "No eligible account at executable risk";
+                    else
+                    {
+                        Candidate pick = choices[0];
+                        string id = "r-" + (draft.Sequence + 1).ToString("D12");
+                        var reservation = new Reservation
+                        {
+                            Id = id,
+                            SignalId = signal.Id,
+                            AccountId = pick.Account.Id,
+                            TradingDay = signal.TradingDay,
+                            ExposureGroup = signal.ExposureGroup,
+                            Direction = signal.Direction,
+                            State = ReservationState.Reserved,
+                            ReservedUtc = signal.CreatedUtc,
+                            Contracts = pick.Contracts,
+                            CashRisk = pick.ExecutableRisk,
+                            Budget = pick.Budget,
+                            StopPoints = signal.StopPoints,
+                            TargetPoints = signal.TargetPoints
+                        };
+                        pick.Account.ReservedWorstCaseLoss += pick.ExecutableRisk;
+                        pick.Account.TodayTradeCount++;
+                        pick.Account.WorkingOrders++;
+                        pick.Account.LastAllocatedSequence = draft.Sequence + 1;
+                        pick.Account.StarvationTicks = 0;
+                        foreach (Candidate other in choices.Skip(1))
+                            other.Account.StarvationTicks++;
+                        draft.Reservations.Add(reservation);
+                        draft.AllocatedSignals++;
+                        result.Accepted = true;
+                        result.AccountId = reservation.AccountId;
+                        result.ReservationId = reservation.Id;
+                        result.Queue = pick.Queue;
+                        result.Contracts = pick.Contracts;
+                        result.RiskBudget = pick.Budget;
+                        result.ExecutableRisk = pick.ExecutableRisk;
+                        result.Tier = pick.Tier;
+                        result.Reason = "Atomic account reservation committed";
+                    }
+                }
+                Commit(draft); // dedupe/selection persists before any execution
+                return result;
+            }
+        }
+
+        public void SetReservationState(string reservationId,
+            ReservationState nextState, string brokerOrderId)
+        {
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                Reservation r = draft.Reservations.FirstOrDefault(x => x.Id == reservationId);
+                if (r == null) throw new InvalidOperationException("Unknown reservation");
+                if (r.State == ReservationState.Completed ||
+                    r.State == ReservationState.Cancelled)
+                    throw new InvalidOperationException("Terminal reservation immutable");
+                if (nextState == ReservationState.Completed ||
+                    nextState == ReservationState.Cancelled)
+                    throw new InvalidOperationException("Terminal state requires verification API");
+                r.State = nextState;
+                if (brokerOrderId != null) r.BrokerOrderId = brokerOrderId;
+                Commit(draft);
+            }
+        }
+
+        // Simulation-only completion; never invoke on uncertain live fills.
+        public void CompleteSyntheticTrade(string reservationId,
+            decimal netPnl, DateTime nowUtc)
+        {
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Broker outcome cannot be fabricated");
+                var draft = StateCodec.Copy(state);
+                Reservation r = draft.Reservations.FirstOrDefault(x => x.Id == reservationId);
+                if (r == null || r.State == ReservationState.Completed ||
+                    r.State == ReservationState.Cancelled)
+                    throw new InvalidOperationException("Invalid/duplicate settlement");
+                AccountRecord a = Find(draft, r.AccountId);
+                a.ReservedWorstCaseLoss = Math.Max(0m,
+                    a.ReservedWorstCaseLoss - r.CashRisk);
+                a.WorkingOrders = Math.Max(0, a.WorkingOrders - 1);
+                a.OpenPositions = 0;
+                a.OpenSide = TradeSide.Flat;
+                a.Balance += netPnl;
+                a.Equity = a.Balance;
+                a.RealizedPnl += netPnl;
+                a.DailyPnl += netPnl;
+                a.DayNetProfit += netPnl;
+                if (a.Stage == AccountStage.Funded)
+                {
+                    a.PayoutCycleProfit += netPnl;
+                    a.WithdrawableProfit = Math.Max(0m, a.PayoutCycleProfit);
+                }
+                a.PeakIntradayEquity = Math.Max(a.PeakIntradayEquity, a.Equity);
+                FirmProfile profile = AccountRules.ProfileFor(draft, a);
+                if (profile != null && profile.Drawdown == DrawdownKind.IntradayTrailing)
+                    a.DrawdownFloor = Math.Min(a.InitialBalance + profile.LockedFloorOffset,
+                        a.PeakIntradayEquity - profile.MaxLoss);
+                if (a.Equity <= a.DrawdownFloor ||
+                    (a.DailyLossLimit > 0 && a.DailyPnl <= -a.DailyLossLimit))
+                {
+                    a.Status = AccountStatus.Failed;
+                    a.ManuallyEnabled = false;
+                }
+                a.LastBrokerUpdateUtc = nowUtc;
+                r.State = ReservationState.Completed;
+                draft.CompletedTrades++;
+                Commit(draft);
+            }
+        }
+
+        public void PromotePassedEvaluation(string accountId, DateTime nowUtc)
+        {
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Manual broker confirmation required");
+                var draft = StateCodec.Copy(state);
+                AccountRecord a = Find(draft, accountId);
+                FirmProfile p = AccountRules.ProfileFor(draft, a);
+                if (a.Status != AccountStatus.PassedReview ||
+                    p == null || !AccountRules.CanPassEvaluation(a, p))
+                    throw new InvalidOperationException("Not a verified passed evaluation");
+                int funded = draft.Accounts.Count(x =>
+                    x.Stage == AccountStage.Funded && x.Status != AccountStatus.Closed
+                    && x.Status != AccountStatus.Failed
+                    && draft.Firms.Any(fp => fp.Id == x.ProfileId && fp.Firm == p.Firm));
+                if (funded >= p.MaxFundedAccounts)
+                    throw new InvalidOperationException("Funded capacity exceeded");
+                a.Stage = AccountStage.Funded;
+                a.Status = AccountStatus.Paused;
+                a.ManuallyEnabled = false;
+                a.Balance = a.InitialBalance;
+                a.Equity = a.Balance;
+                a.DrawdownFloor = a.InitialBalance - p.MaxLoss;
+                a.PeakEndOfDayBalance = a.InitialBalance;
+                a.PeakIntradayEquity = a.InitialBalance;
+                a.RealizedPnl = 0m;
+                a.UnrealizedPnl = 0m;
+                a.TradingDays = 0;
+                a.LargestProfitDay = 0m;
+                a.PayoutCycleQualifyingDays = 0;
+                a.PayoutCycleProfit = 0m;
+                a.WithdrawableProfit = 0m;
+                a.TodayTradeCount = 0;
+                a.DayNetProfit = 0;
+                a.DailyPnl = 0;
+                a.BrokerReconciled = false; // new funded account identity
+                a.FrozenScalingMicroContracts = p.FundedStartingMicro;
+                a.BrokerPermittedMicroContracts = p.FundedStartingMicro;
+                a.LastBrokerUpdateUtc = nowUtc;
+                draft.PassedEvaluations++;
+                Commit(draft);
+            }
+        }
+
+        public decimal RecordReviewedPayout(string accountId,
+            decimal requested, DateTime nowUtc)
+        {
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("No automated live payout requests");
+                var draft = StateCodec.Copy(state);
+                AccountRecord a = Find(draft, accountId);
+                FirmProfile p = AccountRules.ProfileFor(draft, a);
+                if (p == null || a.Status != AccountStatus.PayoutReview ||
+                    !AccountRules.CanRequestPayout(a, p) ||
+                    requested < p.MinimumPayout ||
+                    requested > AccountRules.AvailablePayout(a, p))
+                    throw new InvalidOperationException("Payout not eligible");
+                a.Balance -= requested;
+                a.Equity = a.Balance;
+                a.WithdrawnTotal += requested;
+                a.CompletedPayouts++;
+                a.PayoutCycleProfit = 0m;
+                a.WithdrawableProfit = 0m;
+                a.PayoutCycleQualifyingDays = 0;
+                a.DrawdownFloor = a.InitialBalance + p.LockedFloorOffset;
+                a.FrozenScalingMicroContracts = p.FundedStartingMicro;
+                a.Status = AccountStatus.Paused;
+                a.ManuallyEnabled = false;
+                a.BrokerReconciled = false; // withdrawal changes account rules
+                a.LastBrokerUpdateUtc = nowUtc;
+                decimal net = requested * p.TraderSplit;
+                draft.TotalPayoutsNet += net;
+                draft.SimulationBankroll += net;
+                draft.CompletedPayoutCycles++;
+                Commit(draft);
+                return net;
+            }
+        }
+
+        public void MarkClosed(string accountId)
+        {
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                AccountRecord a = Find(draft, accountId);
+                if (a.OpenPositions != 0 || a.WorkingOrders != 0
+                    || a.ReservedWorstCaseLoss != 0)
+                    throw new InvalidOperationException("Open exposure cannot close");
+                a.Status = AccountStatus.Closed;
+                a.ManuallyEnabled = false;
+                Commit(draft);
+            }
+        }
+
+        public void Dispose() { store.Dispose(); }
+    }
+}
