@@ -1,6 +1,6 @@
 // Dedicated local NinjaTrader Simulation Account execution adapter.
 // NEVER use with brokerage demo, prop evaluation or real funded accounts.
-// Hard gate: "Sim"-prefixed LOCAL account + connection Mode.Simulation.
+// Hard gate: "Sim"-prefixed LOCAL account + Account.Provider == Provider.Simulator.
 // Orders are submitted only after explicit per-account approval + arming.
 using System;
 using System.Collections.Generic;
@@ -73,18 +73,26 @@ namespace NinjaTrader.NinjaScript.AddOns
                     ReadOnlyAccountTelemetry.Key(a) == key);
         }
 
-        // Do not weaken this with a string-only "Sim" test.
-        // The official NinjaTrader Cbi connection must actually be
-        // configured in Simulation mode; live connection ALWAYS refused.
+        // NinjaTrader local Sim101/Sim102 accounts can follow a market-data
+        // connection whose Options.Mode is Live. That setting identifies
+        // the DATA connection, not the execution account. Require the
+        // actual account-level Provider.Simulator; never trust name alone.
         private static bool IsLocalSim(Account a)
         {
-            return a != null && a.Name != null
-                && a.Name.StartsWith("Sim", StringComparison.OrdinalIgnoreCase)
-                && a.Name.Length > 3 && a.Name.Length <= 40
-                && a.Connection != null
-                && a.Connection.Options != null
-                && a.Connection.Options.Mode == Mode.Simulation
-                && a.Connection.Status == ConnectionStatus.Connected;
+            if (a == null || String.IsNullOrEmpty(a.Name)
+                || a.Provider != Provider.Simulator
+                || a.Connection == null || a.Connection.Options == null
+                || a.Connection.Status != ConnectionStatus.Connected)
+                return false;
+            if (!a.Name.StartsWith("Sim", StringComparison.OrdinalIgnoreCase)
+                || a.Name.Length < 6 || a.Name.Length > 40)
+                return false;
+            // Restrict local execution to NinjaTrader's conventional
+            // Sim### accounts. A prop/demo account named "SimXYZ"
+            // can never satisfy the provider-level simulator guard.
+            for (int i = 3; i < a.Name.Length; i++)
+                if (a.Name[i] < '0' || a.Name[i] > '9') return false;
+            return true;
         }
 
         private static LocalSimulationSnapshot SnapshotFor(Account a)
