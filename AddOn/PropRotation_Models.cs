@@ -429,6 +429,7 @@ namespace PropRotation.Core
             int[] topstepMll = { 2000, 3000, 4500 };
             int[] topstepMicro = { 50, 100, 150 };
             for (int i = 0; i < topstepSizes.Length; i++)
+            {
                 // Topstep's best-day cap is 55% of the PROFIT TARGET,
                 // not 55% of total realized profit. Our legacy engine's
                 // ConsistencyLimit has different semantics, so do not
@@ -440,6 +441,7 @@ namespace PropRotation.Core
                 combine.TemplateNotes +=
                     " Topstep best-day requirement = 55% of profit target.";
                 presets.Add(combine);
+            }
 
             int[] tradeifyMll = { 1000, 2000, 3500, 5000 };
             int[] tradeifyGrowthMicro = { 10, 40, 80, 120 };
