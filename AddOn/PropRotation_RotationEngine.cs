@@ -658,7 +658,8 @@ namespace PropRotation.Core
                     result.Reason = "Signal timestamp must be UTC";
                 else if (draft.GlobalKill)
                     result.Reason = "Emergency kill enabled";
-                else if (!AccountRules.GloballySafe(draft, signal))
+                else if (!AccountRules.GloballySafe(draft, signal,
+                    approvedLocalSimOnly))
                     result.Reason = "Cross-account hedge or unknown exposure";
                 else
                 {
