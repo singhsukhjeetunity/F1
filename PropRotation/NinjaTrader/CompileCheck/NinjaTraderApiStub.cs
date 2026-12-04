@@ -1,6 +1,7 @@
 // Build-only stubs to typecheck the portable WPF portions of the AddOn.
 // NOT NinjaTrader SDK. A passing build does NOT establish NT8 compatibility.
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -156,6 +157,8 @@ namespace NinjaTrader.Cbi
         public event System.EventHandler<OrderEventArgs> OrderUpdate;
         public event System.EventHandler<ExecutionEventArgs> ExecutionUpdate;
         public double Cash { get; set; } = 25000;
+        public double SimEntryPrice { get; set; } = 20000;
+        public double SimFlattenPrice { get; set; } = 20010;
         public double Get(AccountItem item, Currency currency)
         {
             return item == AccountItem.CashValue || item == AccountItem.NetLiquidation
@@ -184,15 +187,42 @@ namespace NinjaTrader.Cbi
         }
         public void Flatten(System.Collections.Generic.ICollection<Instrument> instruments)
         {
-            foreach (Order o in Orders)
+            // NinjaTrader cancels the existing protective orders, then
+            // reports a *new* market order/Execution with Name == "Close".
+            // Simulate that sequence instead of mutating entry fills.
+            foreach (Order o in Orders.ToArray())
             {
+                if (!instruments.Any(i => i.FullName == o.Instrument.FullName))
+                    continue;
+                if (o.OrderState == OrderState.Filled ||
+                    o.OrderState == OrderState.Cancelled ||
+                    o.OrderState == OrderState.Rejected) continue;
                 o.OrderState = OrderState.Cancelled;
                 OrderUpdate?.Invoke(this, new OrderEventArgs
                 {
                     Order=o,OrderState=o.OrderState
                 });
             }
-            Positions.Clear();
+            foreach (Position p in Positions.ToArray())
+            {
+                if (p.MarketPosition == MarketPosition.Flat || p.Quantity < 1 ||
+                    !instruments.Any(i => i.FullName == p.Instrument.FullName))
+                    continue;
+                var close = new Order
+                {
+                    Name = "Close", Instrument = p.Instrument,
+                    OrderAction = p.MarketPosition == MarketPosition.Long
+                        ? OrderAction.Sell : OrderAction.BuyToCover,
+                    OrderType = OrderType.Market, Quantity = p.Quantity,
+                    OrderState = OrderState.Working
+                };
+                Orders.Add(close);
+                SimFill(close, p.Quantity, SimFlattenPrice);
+                double direction = p.MarketPosition == MarketPosition.Long ? 1 : -1;
+                Cash += (SimFlattenPrice-SimEntryPrice) * direction *
+                    p.Quantity * p.Instrument.MasterInstrument.PointValue;
+                Positions.Remove(p);
+            }
         }
         public void SimFill(Order o, int qty, double price)
         {
