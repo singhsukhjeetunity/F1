@@ -152,9 +152,29 @@ namespace NinjaTrader.NinjaScript.AddOns
                 foreach (AccountRecord a in current.Accounts.Where(x =>
                     x.Status != PropRotation.Core.AccountStatus.Closed && x.Status != PropRotation.Core.AccountStatus.Failed))
                 {
-                    // Unapproved/paused accounts are still reconciled so that
-                    // cross-account hedging/unknown exposure cannot be hidden.
                     Account acc = FindAccount(a.BrokerAccountId);
+                    if (!a.LocalSimApproved)
+                    {
+                        // Tracking-only templates are not SIM execution
+                        // accounts. Never require prop/logged accounts to
+                        // masquerade as local NinjaTrader Sim accounts.
+                        // Still refuse external positions on a tracked
+                        // local SIM account to prevent hidden hedge exposure.
+                        if (IsLocalSim(acc))
+                        {
+                            ObservedAccount unapproved = ReadOnlyAccountTelemetry
+                                .Snapshot(a.BrokerAccountId);
+                            if (!unapproved.SnapshotRead ||
+                                unapproved.Positions != 0 ||
+                                unapproved.WorkingOrders != 0)
+                            {
+                                armed = false;
+                                throw new InvalidOperationException(
+                                    "Unapproved tracked local SIM has unknown exposure");
+                            }
+                        }
+                        continue;
+                    }
                     if (!IsLocalSim(acc))
                     {
                         armed = false;
@@ -192,6 +212,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (!status.SnapshotRead || status.Positions > 0 || status.WorkingOrders > 0)
                     throw new InvalidOperationException(
                         "Account must be flat with zero working orders before SIM approval");
+                engine.ReconcileLocalSim(SnapshotFor(acc));
                 engine.ApproveLocalSimAccount(managerAccountId, true);
                 LastMessage = "Approved LOCAL SIM only: " + a.BrokerAccountId;
             }
