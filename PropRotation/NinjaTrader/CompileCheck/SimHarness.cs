@@ -150,6 +150,7 @@ namespace PropRotation.CompileCheck
             Account b = CreateSim("Sim102");
             a.SimFlattenPrice = 20012.5; // win by actual simulated cash
             b.SimFlattenPrice = 19991.5; // loss by actual simulated cash
+            b.SimFlattenWithoutOrder = true; // NT8 can omit Execution.Order
             Account.All.Add(a);
             Account.All.Add(b);
             using (var engine = new RotationEngine(
