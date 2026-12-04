@@ -135,6 +135,9 @@ namespace NinjaTrader.Cbi
     public sealed class Execution
     {
         public Order Order { get; set; }
+        public Account Account { get; set; }
+        public Instrument Instrument { get; set; }
+        public string Name { get; set; }
         public string ExecutionId { get; set; } = System.Guid.NewGuid().ToString("N");
         public double Price { get; set; }
         public int Quantity { get; set; }
@@ -159,6 +162,7 @@ namespace NinjaTrader.Cbi
         public double Cash { get; set; } = 25000;
         public double SimEntryPrice { get; set; } = 20000;
         public double SimFlattenPrice { get; set; } = 20010;
+        public bool SimFlattenWithoutOrder { get; set; } = false;
         public double Get(AccountItem item, Currency currency)
         {
             return item == AccountItem.CashValue || item == AccountItem.NetLiquidation
@@ -217,7 +221,28 @@ namespace NinjaTrader.Cbi
                     OrderState = OrderState.Working
                 };
                 Orders.Add(close);
-                SimFill(close, p.Quantity, SimFlattenPrice);
+                if (SimFlattenWithoutOrder)
+                {
+                    // Official NT8 docs: some execution events omit
+                    // Execution.Order. Name, Account and Instrument remain.
+                    close.OrderState = OrderState.Filled;
+                    ExecutionUpdate?.Invoke(this, new ExecutionEventArgs
+                    {
+                        Execution = new Execution
+                        {
+                            Account = this, Instrument = p.Instrument,
+                            Name = "Close", Order = null,
+                            Quantity = p.Quantity, Price = SimFlattenPrice
+                        },
+                        Quantity = p.Quantity, Price = SimFlattenPrice
+                    });
+                    OrderUpdate?.Invoke(this, new OrderEventArgs
+                    {
+                        Order = close, OrderState = close.OrderState
+                    });
+                }
+                else
+                    SimFill(close, p.Quantity, SimFlattenPrice);
                 double direction = p.MarketPosition == MarketPosition.Long ? 1 : -1;
                 Cash += (SimFlattenPrice-SimEntryPrice) * direction *
                     p.Quantity * p.Instrument.MasterInstrument.PointValue;
@@ -228,7 +253,8 @@ namespace NinjaTrader.Cbi
         {
             var execution = new Execution
             {
-                Order=o,Quantity=qty,Price=price
+                Order = o, Account = this, Instrument = o.Instrument,
+                Name = o.Name, Quantity = qty, Price = price
             };
             o.OrderState = qty==o.Quantity ? OrderState.Filled : OrderState.PartFilled;
             ExecutionUpdate?.Invoke(this,new ExecutionEventArgs {
