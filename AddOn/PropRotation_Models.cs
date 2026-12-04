@@ -377,6 +377,7 @@ namespace PropRotation.Core
             const string tradeifySelect = "https://help.tradeify.co/en/articles/12853921-select-evaluation-accounts";
             const string topstep = "https://help.topstep.com/en/articles/8284197-trading-combine-parameters";
             const string mffu = "https://help.myfundedfutures.com/en/articles/11802636-traders-evaluation-simplified";
+            const string tradeDay = "https://tradeday.freshdesk.com/en/support/solutions/articles/103000405228-what-is-quick-pay-";
 
             for (int i = 0; i < sizes.Length; i++)
             {
@@ -483,6 +484,28 @@ namespace PropRotation.Core
                         i == 1 ? 30 : i == 2 ? 60 : 90,
                         DrawdownKind.EndOfDayTrailing, 0.50m, 2,
                         mffu, "", i >= 2 ? 3 : 5));
+            }
+            // TradeDay: Quick Pay (EOD or Intraday eval) and Fast Pass
+            // share targets / drawdowns, but DIFFER in minimum days,
+            // consistency, and funded drawdown. Always tracking-only.
+            // Quick Pay Funded Sim trails INTRADAY regardless of eval mode.
+            int[] tradeDayMicro = { 20, 50, 100, 150 };
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                int target = i == 0 ? 1500 : i == 1 ? 3000
+                    : i == 2 ? 6000 : 9000;
+                presets.Add(Reference("TradeDay", "Quick Pay EOD",
+                    sizes[i], target, lucidMll[i], tradeDayMicro[i],
+                    DrawdownKind.EndOfDayTrailing, 0.30m, 5,
+                    tradeDay, ""));
+                presets.Add(Reference("TradeDay", "Quick Pay Intraday",
+                    sizes[i], target, lucidMll[i], tradeDayMicro[i],
+                    DrawdownKind.IntradayTrailing, 0.30m, 5,
+                    tradeDay, ""));
+                presets.Add(Reference("TradeDay", "Fast Pass EOD",
+                    sizes[i], target, lucidMll[i], tradeDayMicro[i],
+                    DrawdownKind.EndOfDayTrailing, 0.45m, 3,
+                    tradeDay, ""));
             }
             return presets;
         }
