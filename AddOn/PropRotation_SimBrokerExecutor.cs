@@ -382,25 +382,30 @@ namespace NinjaTrader.NinjaScript.AddOns
         // An unrelated manual or other-account execution must not settle
         // a manager reservation.
         private static bool IsTrackedFlattenClose(TradeSession session,
-            object sender, Order order)
+            Execution fill)
         {
-            if (!session.FlattenRequested || !Object.ReferenceEquals(sender, session.Account)
-                || !IsLocalSim(session.Account) || order == null
-                || order.Name == null
-                || !String.Equals(order.Name, "Close",
-                    StringComparison.OrdinalIgnoreCase)
-                || order.OrderType != OrderType.Market
-                || order.Instrument == null || session.Instrument == null
-                || !String.Equals(order.Instrument.FullName,
-                    session.Instrument.FullName, StringComparison.Ordinal))
+            if (!session.FlattenRequested || !IsLocalSim(session.Account)
+                || fill == null || !Object.ReferenceEquals(fill.Account, session.Account)
+                || fill.Instrument == null || session.Instrument == null
+                || !String.Equals(fill.Instrument.FullName,
+                    session.Instrument.FullName, StringComparison.Ordinal)
+                || !String.Equals(fill.Name, "Close",
+                    StringComparison.OrdinalIgnoreCase))
                 return false;
-            return order.OrderAction == (session.Signal.Direction == TradeSide.Long
-                ? OrderAction.Sell : OrderAction.BuyToCover);
+            // Some valid NT8 executions have no Order object. When one
+            // exists, additionally check its market exit side; an
+            // orderless Close must still pass the account/instrument,
+            // exit-quantity, flat-position, terminal-OCO and cash checks.
+            return fill.Order == null ||
+                (fill.Order.OrderType == OrderType.Market &&
+                 fill.Order.OrderAction ==
+                    (session.Signal.Direction == TradeSide.Long
+                        ? OrderAction.Sell : OrderAction.BuyToCover));
         }
 
         private void OnExecution(object sender, ExecutionEventArgs e)
         {
-            if (e == null || e.Execution == null || e.Execution.Order == null)
+            if (e == null || e.Execution == null)
                 return;
             lock (gate)
             {
@@ -426,7 +431,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                         Bracket bracket = session.Brackets.FirstOrDefault(
                             b => b.Stop == fill.Order || b.Target == fill.Order);
                         bool flattenClose = bracket == null &&
-                            IsTrackedFlattenClose(session, sender, fill.Order);
+                            IsTrackedFlattenClose(session, fill);
                         if (bracket == null && !flattenClose) continue;
                         if (String.IsNullOrWhiteSpace(executionId) || e.Quantity <= 0)
                             throw new InvalidOperationException("Invalid SIM exit execution");
@@ -436,7 +441,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                             session.ExitedContracts)
                             throw new InvalidOperationException("SIM exit overfilled");
                         session.ExitExecutionIds.Add(executionId);
-                        if (flattenClose)
+                        if (flattenClose && fill.Order != null)
                             session.FlattenCloseOrders.Add(fill.Order);
                         session.ExitedContracts += e.Quantity;
                         session.LastProgressUtc = DateTime.UtcNow;
