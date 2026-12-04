@@ -1,39 +1,59 @@
 # AddOn — NinjaTrader 8
 
-Copy the **11 `.cs` files** in this folder into:
+Copy the **11 `.cs` files** into:
 
 `Documents\NinjaTrader 8\bin\Custom\AddOns\`
 
-Copy the files, **not** the containing folder. Remove older duplicate
-`PropRotation_*.cs` sources first; never copy developer files from
-`PropRotation/`. Compile with **NinjaScript Editor → F5**.
+Copy the files themselves, not the folder. Remove old duplicate
+`PropRotation_*.cs` sources first. Compile in **NinjaScript Editor → F5**.
 
-## LOCAL SIM rotation test
+## Quick setup — local SIM rotation
 
-1. In NinjaTrader **Control Center → Accounts**, create **local** SIM
-   accounts (Sim101, Sim102, …). Reset each cash balance to the
-   selected virtual firm size (e.g. $25,000). Use dedicated flat accounts.
-2. Connect **Simulated Data Feed** for market data. Local accounts
-   must have NinjaTrader's **Simulator account provider**, regardless
-   of the data feed's reported connection mode. Disconnect real brokers.
-3. **New → Futures Prop Manager → Accounts**: select the SIM accounts;
-   choose their firm/size and stage; click **Track selected NT accounts**.
-4. Select each registered account and click **Approve selected LOCAL SIM**.
-5. Click **ARM LOCAL SIM ROUTING**. This does not survive a restart.
-6. Enable the separate **MNQ Four-Model Signal Publisher (NO ORDERS)**
-   on an **MNQ 1-minute ETH** chart with NinjaTrader timezone **Eastern**.
-7. Watch **Rotation** for signal assignments, **Accounts** for balances,
-   and NinjaTrader's **Orders/Executions/Positions** tabs for actual
-   simulated orders and OCO stop/target pairs.
+1. Open **New → Futures Prop Manager → Accounts**.
+2. Choose a **Firm**, a readable **Saved template**, and **Evaluation/Funded**.
+3. Click **Select all local SIM accounts**, then
+   **Add selected accounts / approve eligible SIMs**.
+4. Click **ARM LOCAL SIM ROUTING**. Enabling the
+   `MNQFourModelSignalOnly` strategy on an MNQ 1-minute chart then
+   publishes signals to those eligible local SIM accounts.
 
-**STOP NEW SIM ROUTES** halts new entries but retains open brackets.
-**STOP + FLATTEN LOCAL SIM** requests broker-side SIM liquidation.
-Verify the actual SIM order/position state after either operation.
+New registrations keep their chosen saved template. Reuse the same
+template for any number of accounts within the manager's configured
+capacity. No copying rules for every account, command prompt, or
+source-code editing. **Arming remains an explicit safety step.**
 
-Never enable the original order-submitting portfolio concurrently on
-these dedicated SIM accounts. The manager does not control that strategy.
+The catalog includes **Lucid** (Flex and Pro), **Apex** (EOD and
+Intraday), **Tradeify** (Growth and Select), **Topstep** (Combine),
+**MyFundedFutures** (Rapid, Builder and Pro), and **TradeDay** (Quick
+Pay and Fast Pass). Available sizes and important options appear in the
+Saved template dropdown. Each selection shows the evaluation target,
+max loss, drawdown type, consistency and contract limit. The catalog
+is built into the AddOn; only selected profiles are saved to the
+high-frequency account state file.
 
-**Status:** Windows CI uses NinjaTrader API shims, not your installed
-NT8 binaries. F5 compilation and real NinjaTrader Sim101 testing on your
-VPS have not yet been verified. This build has NO live/prop execution.
-A disconnected feed, uncertain order/fill or restart blocks new routing.
+**Important:** Non-Lucid preset plans are currently
+**[TRACK ONLY]**. They include reference evaluation figures from
+official provider documentation, but funded drawdown, dynamic scaling,
+DLL variants, purchased-plan rules, payouts and automation permissions
+are not fully verified by the execution engine. They **cannot receive
+orders**. The existing LucidFlex 25K SIM profiles remain the only
+built-in SIM-eligible family. No real or prop-account broker execution
+is enabled.
+
+To pause an account, select its row and click **Pause selected**.
+To restore an eligible local SIM, click **Approve / resume selected SIM**.
+To archive a flat account, use **Remove selected**. This keeps its audit
+history; the broker account remains in NinjaTrader.
+
+The **Rotation** tab shows signals, assignments and completed trade
+status. **Settings → Advanced** contains less frequently needed risk
+limits and custom tracking-only templates.
+
+**STOP NEW SIM ROUTES** blocks new entries; **STOP + FLATTEN LOCAL
+SIM** additionally requests liquidation of managed local SIM positions.
+After a stop, click **Reset STOP (disarmed)**, then arm explicitly.
+
+Windows CI uses API shims, not actual NinjaTrader binaries. All
+user-side NinjaScript compilation and Sim101 order/fill testing must
+still occur on your VPS. Keep real and prop brokerage connections
+disconnected during SIM tests.
