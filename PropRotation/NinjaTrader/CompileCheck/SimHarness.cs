@@ -49,12 +49,12 @@ namespace PropRotation.CompileCheck
             return et.ToString("yyyy-MM-dd");
         }
 
-        private static TradeSignal Signal(string key)
+        private static TradeSignal Signal(string key, string tradingDay = null)
         {
             return new TradeSignal
             {
                 Id = key, StrategyId = "NT8-STUB-SIM", Instrument = "MNQ 03-27",
-                ExposureGroup = "NQ", TradingDay = EasternDay(),
+                ExposureGroup = "NQ", TradingDay = tradingDay ?? EasternDay(),
                 CreatedUtc = DateTime.UtcNow, Direction = TradeSide.Long,
                 StopPoints = 25m, TargetPoints = 37.50m, TickSize = 0.25m,
                 PointValue = 2m, RoundTripCommissionPerContract = 1.50m,
@@ -132,6 +132,124 @@ namespace PropRotation.CompileCheck
                 "realized SIM cash is used, not guessed payoff");
         }
 
+        private static void TestScheduledFlattenRollover()
+        {
+            // Advance only the SIM executor's injected clock. Never change
+            // NinjaTrader's 15:58 cutoff, strategy targets or dashboard.
+            TimeZoneInfo tz = TimeZoneInfo.FindSystemTimeZoneById(
+                "Eastern Standard Time");
+            DateTime etDate = TimeZoneInfo.ConvertTimeFromUtc(
+                DateTime.UtcNow, tz).Date;
+            Func<DateTime, DateTime> toUtc = et => TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(et, DateTimeKind.Unspecified), tz);
+            DateTime now = toUtc(etDate.AddHours(15).AddMinutes(45));
+            string day1 = etDate.ToString("yyyy-MM-dd");
+
+            Account.All.Clear();
+            Account a = CreateSim("Sim101");
+            Account b = CreateSim("Sim102");
+            a.SimFlattenPrice = 20012.5; // win by actual simulated cash
+            b.SimFlattenPrice = 19991.5; // loss by actual simulated cash
+            Account.All.Add(a);
+            Account.All.Add(b);
+            using (var engine = new RotationEngine(
+                new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+            using (var sim = new PropRotationSimExecutor(engine, () => now))
+            {
+                AccountRecord first = Register(engine, a);
+                AccountRecord second = Register(engine, b);
+                sim.RefreshBrokerStates();
+                sim.Approve(first.Id);
+                sim.Approve(second.Id);
+                sim.Arm();
+                sim.ReceiveSignal(Signal("cutoff-open-1", day1));
+                sim.ReceiveSignal(Signal("cutoff-open-2", day1));
+                Verify(a.Orders.Any(o => o.Name.StartsWith("PR-ENTRY-")) &&
+                       b.Orders.Any(o => o.Name.StartsWith("PR-ENTRY-")),
+                    "both SIM accounts hold separate pre-cutoff entries");
+                FullStubFill(a);
+                FullStubFill(b);
+
+                foreach (Account account in new[] { a, b })
+                {
+                    Order entry = account.Orders.Single(o =>
+                        o.Name.StartsWith("PR-ENTRY-"));
+                    account.Positions.Add(new Position {
+                        Instrument = entry.Instrument, Quantity = entry.Quantity,
+                        MarketPosition = MarketPosition.Long
+                    });
+                }
+                sim.Tick();
+                Verify(engine.Snapshot().ExecutionProtection.Count(p => p.Protected) == 2,
+                    "both active SIM positions have accepted OCO protection");
+
+                now = toUtc(etDate.AddHours(15).AddMinutes(58));
+                sim.Tick(); // exact existing cutoff executes Account.Flatten()
+                sim.Tick(); // confirms Close fill, terminal OCO and cash snapshot
+
+                EngineState closed = engine.Snapshot();
+                Verify(!sim.Armed, "scheduled cutoff disarms new SIM routing");
+                Verify(sim.ActiveSessions == 0,
+                    "both scheduled flatten sessions reconciled and removed");
+                Verify(closed.Reservations.Count == 2 &&
+                       closed.Reservations.All(r => r.State == ReservationState.Completed),
+                    "both reservations settled instead of remaining Uncertain");
+                Verify(closed.CompletedTrades == 2,
+                    "each scheduled Close settlement counted exactly once");
+                Verify(closed.ExecutionProtection.Count(x =>
+                    x.Lifecycle == EntryLifecycle.ClosedVerified) == 2,
+                    "both close executions have verified terminal protection ledgers");
+
+                foreach (Account account in new[] { a, b })
+                {
+                    Verify(account.Positions.Count == 0,
+                        "scheduled cutoff leaves each SIM account flat");
+                    Verify(account.Orders.Count(o => o.Name == "Close" &&
+                        o.OrderState == OrderState.Filled) == 1,
+                        "NinjaTrader creates one separate Close fill per SIM");
+                    Verify(account.Orders.Where(o =>
+                        o.Name == "PR-STOP" || o.Name == "PR-TARGET").Count() == 2 &&
+                        account.Orders.Where(o =>
+                        o.Name == "PR-STOP" || o.Name == "PR-TARGET")
+                        .All(o => o.OrderState == OrderState.Cancelled),
+                        "both original OCO bracket orders cancel at cutoff");
+                    Verify(account.Orders.All(o =>
+                        o.OrderState == OrderState.Filled ||
+                        o.OrderState == OrderState.Cancelled),
+                        "no working orders remain after scheduled flatten");
+                    AccountRecord record = closed.Accounts.Single(x =>
+                        x.BrokerAccountId == ReadOnlyAccountTelemetry.Key(account));
+                    Verify(record.Balance == Convert.ToDecimal(account.Cash),
+                        "manager settlement matches actual broker SIM cash");
+                    Verify(record.DayNetProfit ==
+                        Convert.ToDecimal(account.Cash-25000d),
+                        "realized daily P&L equals actual SIM cash delta");
+                }
+                Verify(a.Cash > 25000 && b.Cash < 25000,
+                    "positive/negative actual P&L both settled");
+
+                DateTime nextTradingDay = etDate.AddDays(1);
+                while (nextTradingDay.DayOfWeek == DayOfWeek.Saturday ||
+                       nextTradingDay.DayOfWeek == DayOfWeek.Sunday)
+                    nextTradingDay = nextTradingDay.AddDays(1);
+                now = toUtc(nextTradingDay.AddHours(9).AddMinutes(45));
+                sim.ResetStop(); // normal operator STOP reset; NOT auto-arm
+                Verify(!sim.Armed, "next trading day starts disarmed");
+                sim.RefreshBrokerStates(); // safely rolls the day
+                Verify(engine.Snapshot().Accounts.All(x => x.TodayTradeCount == 0),
+                    "new trading day resets the per-account daily trade count");
+                sim.Arm();
+                Verify(sim.Armed, "normal operator rearming works after settlement");
+                sim.ReceiveSignal(Signal("next-day-new-signal",
+                    nextTradingDay.ToString("yyyy-MM-dd")));
+                Verify(engine.Snapshot().Reservations.Count == 3 &&
+                    engine.Snapshot().Reservations.Last().State ==
+                        ReservationState.Submitted,
+                    "new day can route again after verified scheduled flatten");
+                sim.StopAndFlattenSim();
+            }
+        }
+
         private static void CheckButtonContrast()
         {
             // Regresses the reported NT8 problem: white-on-light buttons.
@@ -160,6 +278,7 @@ namespace PropRotation.CompileCheck
             try
             {
                 CheckButtonContrast();
+                TestScheduledFlattenRollover();
                 var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
                 var et = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
                 // The engine only receives signals before 15:56 Eastern.
