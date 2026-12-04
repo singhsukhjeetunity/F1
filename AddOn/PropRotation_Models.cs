@@ -305,6 +305,8 @@ namespace PropRotation.Core
                 return p.TemplateLabel;
             // Preserve IDs of existing F1 installations without renaming or
             // overwriting purchased-account snapshots.
+            if (p.Id == "lucid-flex-25k-40-v2026-10")
+                return "Lucid Flex | $25K | Legacy (DLL choice not recorded)";
             if (p.Id.StartsWith("lucid-flex-25k-", StringComparison.Ordinal))
             {
                 string consistency = p.Id.Contains("-50-") ? "50%" : "40%";
