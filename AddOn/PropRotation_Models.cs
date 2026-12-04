@@ -2,6 +2,7 @@
 // Portable C# domain models. Compatible with .NET Framework 4.8-era C#.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace PropRotation.Core
 {
