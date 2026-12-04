@@ -491,11 +491,15 @@ namespace NinjaTrader.NinjaScript.AddOns
             ntAccountChoices.MaxHeight = 130;
             ntAccountChoices.Margin = new Thickness(8, 0, 8, 6);
             panel.Children.Add(ntAccountChoices);
+            panel.Children.Add(ActionButton("Select all local SIM accounts",
+                SelectLocalSims, false));
 
             var actions = new WrapPanel { Margin = new Thickness(4) };
             actions.Children.Add(ActionButton(
                 "Add selected accounts / approve eligible SIMs", RegisterAccount, false));
             actions.Children.Add(ActionButton("Pause selected", () => PauseSelected(true), false));
+            actions.Children.Add(ActionButton("Approve / resume selected SIM",
+                ApproveSelectedSim, false));
             actions.Children.Add(ActionButton("Remove selected", ArchiveSelected, true));
             panel.Children.Add(actions);
 
@@ -767,49 +771,124 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        private void SelectLocalSims()
+        {
+            ntAccountChoices.SelectedItems.Clear();
+            foreach (string key in AvailableAccountKeys())
+            {
+                ObservedAccount observation = ReadOnlyAccountTelemetry.Snapshot(key);
+                if (observation.CandidateLocalSim && observation.SnapshotRead &&
+                    observation.Positions == 0 && observation.WorkingOrders == 0 &&
+                    ntAccountChoices.Items.Contains(key))
+                    ntAccountChoices.SelectedItems.Add(key);
+            }
+        }
+
         private void RegisterAccount()
         {
             string[] selected = ntAccountChoices.SelectedItems.Cast<string>().ToArray();
             if (selected.Length == 0)
-                throw new InvalidOperationException("Select one or more accounts from NinjaTrader.");
+                throw new InvalidOperationException(
+                    "Select one or more NinjaTrader accounts, or click Select all local SIM accounts.");
+            TemplateChoice choice = profileId.SelectedItem as TemplateChoice;
             EngineState snap = engine.Snapshot();
-            string firmId = profileId.SelectedItem as string;
-            FirmProfile p = snap.Firms.FirstOrDefault(x => x.Id == firmId);
-            if (p == null || !p.Reviewed)
-                throw new InvalidOperationException("Select a reviewed firm/size profile.");
-            bool funded = accountStage.SelectedIndex == 1;
-            int tracked = 0;
+            FirmProfile p = choice == null ? null :
+                snap.Firms.FirstOrDefault(x => x.Id == choice.Id);
+            if (p == null)
+                throw new InvalidOperationException("Choose a saved template.");
+            AccountStage stage = accountStage.SelectedIndex == 1 ?
+                AccountStage.Funded : AccountStage.Evaluation;
+            int added = 0, approved = 0, tracked = 0, already = 0;
+            var failures = new List<string>();
+            var available = new HashSet<string>(
+                AvailableAccountKeys(), StringComparer.Ordinal);
             foreach (string key in selected)
             {
-                if (!AvailableAccountKeys().Contains(key))
-                    throw new InvalidOperationException("An account disconnected; refresh and retry.");
-                if (engine.Snapshot().Accounts.Any(a => a.BrokerAccountId == key
-                    && a.Status != AccountStatus.Closed))
-                    continue; // Already tracked; never create two active mappings.
-                engine.Register(new AccountRecord
+                if (!available.Contains(key))
                 {
-                    Id = "TRACK-" + Guid.NewGuid().ToString("N"),
-                    BrokerAccountId = key,
-                    ProfileId = p.Id,
-                    Stage = funded ? AccountStage.Funded : AccountStage.Evaluation,
-                    InitialBalance = p.AccountSize,
-                    // Never fabricate live balances, drawdown floor or contract permissions.
-                    Balance = 0m, Equity = 0m, DrawdownFloor = 0m,
-                    BrokerPermittedMicroContracts = 0,
-                    BrokerConnected = false,
-                    BrokerReconciled = false,
-                    BrokerDataAuthoritative = false,
-                    OpenSide = TradeSide.Flat
-                });
-                tracked++;
+                    failures.Add(key + ": no longer listed in NinjaTrader");
+                    continue;
+                }
+                AccountRecord existing = engine.Snapshot().Accounts.FirstOrDefault(
+                    a => a.BrokerAccountId == key &&
+                        a.Status != AccountStatus.Closed);
+                if (existing != null &&
+                    (existing.ProfileId != p.Id || existing.Stage != stage))
+                {
+                    failures.Add(key + ": already tracked with a different "
+                        + "template or stage; no silent overwrite");
+                    continue;
+                }
+                if (existing == null)
+                {
+                    try
+                    {
+                        var record = new AccountRecord
+                        {
+                            Id = "TRACK-" + Guid.NewGuid().ToString("N"),
+                            BrokerAccountId = key,
+                            ProfileId = p.Id,
+                            Stage = stage,
+                            InitialBalance = p.AccountSize,
+                            Balance = 0m, Equity = 0m, DrawdownFloor = 0m,
+                            BrokerPermittedMicroContracts = 0,
+                            BrokerConnected = false, BrokerReconciled = false,
+                            BrokerDataAuthoritative = false,
+                            OpenSide = TradeSide.Flat
+                        };
+                        engine.Register(record);
+                        existing = record;
+                        added++;
+                    }
+                    catch (Exception ex)
+                    {
+                        failures.Add(key + ": " + ex.Message);
+                        continue;
+                    }
+                }
+                else already++;
+                // Safe bulk approval: only explicitly connected LOCAL
+                // NinjaTrader Simulator accounts using a SIM-ready profile.
+                // This NEVER arms or sends any order; ARM remains manual.
+                ObservedAccount broker = ReadOnlyAccountTelemetry.Snapshot(key);
+                if (!p.Reviewed || !broker.CandidateLocalSim ||
+                    !broker.SnapshotRead || broker.Positions != 0 ||
+                    broker.WorkingOrders != 0 || simExecutor == null)
+                {
+                    tracked++;
+                    continue;
+                }
+                if (engine.Snapshot().Accounts.Any(a => a.Id == existing.Id &&
+                    a.LocalSimApproved && a.ManuallyEnabled))
+                {
+                    approved++;
+                    continue;
+                }
+                try
+                {
+                    simExecutor.Approve(existing.Id);
+                    approved++;
+                }
+                catch (Exception ex)
+                {
+                    // Registration remains PAUSED and no routing is armed.
+                    failures.Add(key + ": not approved (" + ex.Message + ")");
+                }
             }
-            MessageBox.Show("Tracked " + tracked + " account(s), all PAUSED. "
-                + "This does NOT authorize live trading.", "Account registry",
-                MessageBoxButton.OK, MessageBoxImage.Information);
             Refresh();
+            string summary = "Registered " + added + ", already tracked " +
+                already + ", SIM approved/ready " + approved +
+                ", tracking-only " + tracked + ".";
+            if (failures.Count > 0)
+                summary += "\n\nReview these accounts (not auto-approved):\n" +
+                    String.Join("\n", failures.Take(8).ToArray());
+            summary += "\n\nNo new orders are sent until you explicitly ARM SIM routing.";
+            MessageBox.Show(summary, "Account setup",
+                MessageBoxButton.OK, failures.Count > 0 ?
+                MessageBoxImage.Warning : MessageBoxImage.Information);
         }
 
-        private void PauseSelected(bool paused)
+                private void PauseSelected(bool paused)
         {
             engine.SetManualPause(SelectedAccount(), paused);
             Refresh();
@@ -897,6 +976,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 rows.Add(new AccountRow
                 {
                     AccountId = a.Id,
+                    BrokerAccount = a.BrokerAccountId,
+                    Template = FirmTemplateCatalog.Display(p),
                     Firm = p == null ? "UNKNOWN" : p.Firm,
                     Size = p == null ? 0 : p.AccountSize,
                     Stage = a.Stage.ToString(),
@@ -929,10 +1010,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             accountsGrid.ItemsSource = rows;
             AccountRow previous = rows.FirstOrDefault(x => x.AccountId == selected);
             if (previous != null) accountsGrid.SelectedItem = previous;
-            accountsSummary.Text = rows.Count + " tracked account(s). "
-                + "Select a LOCAL SIM account, Approve selected LOCAL SIM, then"
-                + " ARM LOCAL SIM ROUTING. Firm rules here are VIRTUAL; "
-                + "prop/real accounts remain blocked.";
+            accountsSummary.Text = rows.Count + " tracked accounts | " +
+                s.Accounts.Count(a => a.LocalSimApproved &&
+                    a.Status == AccountStatus.Active) +
+                " eligible for LOCAL SIM | " +
+                s.Accounts.Count(a => a.Status != AccountStatus.Closed &&
+                    !a.LocalSimApproved) + " tracking only. "
+                + "Click ARM LOCAL SIM ROUTING when ready. "
+                + "Real and prop orders remain blocked.";
             rotationSummary.Text = "Reservations: " + s.Reservations.Count
                 + " | Observed signals: "
                 + (s.SignalAudit == null ? 0 : s.SignalAudit.Count)
@@ -974,6 +1059,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         public sealed class AccountRow
         {
             public string AccountId { get; set; }
+            public string BrokerAccount { get; set; }
+            public string Template { get; set; }
             public string Firm { get; set; }
             public int Size { get; set; }
             public string Stage { get; set; }
