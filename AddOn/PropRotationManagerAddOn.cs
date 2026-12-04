@@ -380,12 +380,24 @@ namespace NinjaTrader.NinjaScript.AddOns
             return new StackPanel { Margin = new Thickness(8) };
         }
 
+        // Built-in templates stay in code, not the high-frequency XML
+        // broker snapshot. Selected templates are persisted once on use.
+        private List<FirmProfile> AvailableTemplates()
+        {
+            List<FirmProfile> saved = engine.Snapshot().Firms;
+            var existing = new HashSet<string>(
+                saved.Select(p => p.Id), StringComparer.Ordinal);
+            foreach (FirmProfile preset in FirmTemplateCatalog.BuiltIn())
+                if (existing.Add(preset.Id))
+                    saved.Add(preset);
+            return saved;
+        }
+
         private void ConfigureFirmChoice(string preferredFirm = "Lucid",
             string preferredTemplateId = null)
         {
-            EngineState snapshot = engine.Snapshot();
             string firm = firmChoice.SelectedItem as string;
-            string[] firms = snapshot.Firms
+            string[] firms = AvailableTemplates()
                 .Select(x => x.Firm).Where(x => !String.IsNullOrWhiteSpace(x))
                 .Distinct(StringComparer.Ordinal).OrderBy(x =>
                     x == "Lucid" ? 0 : 1).ThenBy(x => x).ToArray();
@@ -403,7 +415,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             string keep = preferredId ?? (previous == null ? null : previous.Id);
             var inUse = new HashSet<string>(
                 snapshot.Accounts.Select(x => x.ProfileId), StringComparer.Ordinal);
-            var choices = snapshot.Firms
+            var choices = AvailableTemplates()
                 .Where(p => p.Firm == firm)
                 // Keep legacy templates for historical mappings, but do not
                 // offer obsolete 50K/150K placeholder entries to new users.
@@ -429,7 +441,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             TemplateChoice choice = profileId.SelectedItem as TemplateChoice;
             FirmProfile p = choice == null ? null :
-                engine.Snapshot().Firms.FirstOrDefault(x => x.Id == choice.Id);
+                AvailableTemplates().FirstOrDefault(x => x.Id == choice.Id);
             if (p == null)
             {
                 templateSummary.Text = "Select a saved firm template.";
@@ -796,11 +808,19 @@ namespace NinjaTrader.NinjaScript.AddOns
                 throw new InvalidOperationException(
                     "Select one or more NinjaTrader accounts, or click Select all local SIM accounts.");
             TemplateChoice choice = profileId.SelectedItem as TemplateChoice;
-            EngineState snap = engine.Snapshot();
             FirmProfile p = choice == null ? null :
-                snap.Firms.FirstOrDefault(x => x.Id == choice.Id);
+                AvailableTemplates().FirstOrDefault(x => x.Id == choice.Id);
             if (p == null)
                 throw new InvalidOperationException("Choose a saved template.");
+            if (!engine.Snapshot().Firms.Any(x => x.Id == p.Id))
+            {
+                // Presets are reference-only and remain unverified in state.
+                // This saves only the chosen profile, not all catalog sizes.
+                if (p.Reviewed)
+                    throw new InvalidOperationException(
+                        "Reviewed profile missing from persistent manager state");
+                engine.AddUnverifiedFirmProfile(p);
+            }
             AccountStage stage = accountStage.SelectedIndex == 1 ?
                 AccountStage.Funded : AccountStage.Evaluation;
             int added = 0, approved = 0, tracked = 0, already = 0;
