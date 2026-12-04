@@ -219,6 +219,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             public string Id { get; set; }
             public string Label { get; set; }
+            public override string ToString() { return Label ?? Id ?? ""; }
         }
 
         private readonly TextBox newFirmName = Field("Other firm", 140);
@@ -487,6 +488,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             Add(tools, "Firm", firmChoice);
             profileId.Width = 360;
             profileId.Margin = new Thickness(4);
+            profileId.DisplayMemberPath = "Label";
             Add(tools, "Saved template", profileId);
             accountStage.Width = 125;
             accountStage.Margin = new Thickness(4);
