@@ -381,8 +381,8 @@ namespace PropRotation.Simulation
         private static void TestUnverifiedFirmProfiles()
         {
             var defaults = DefaultProfiles.CreateSimulationDefaults();
-            Assert(defaults.Firms.Count(x => x.Firm == "Lucid") == 7,
-                "legacy + four 25K checkout profiles + two unverified larger sizes");
+            Assert(defaults.Firms.Count(x => x.Firm == "Lucid") >= 20,
+                "Lucid legacy, checkout, size and Pro reference templates are preloaded");
             Assert(defaults.Firms.Single(x => x.AccountSize == 50000
                 && x.Id.Contains("UNVERIFIED")).Reviewed == false,
                 "50K template must never be considered automatically approved");
@@ -573,6 +573,116 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestReusableFirmTemplateCatalog()
+        {
+            EngineState defaults = DefaultProfiles.CreateSimulationDefaults();
+            var profiles = defaults.Firms;
+            Assert(profiles.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count()
+                == profiles.Count, "all built-in template IDs are unique");
+            foreach (string firm in new[] { "Lucid", "Apex", "Topstep",
+                "Tradeify", "MyFundedFutures" })
+            {
+                Assert(profiles.Any(p => p.Firm == firm),
+                    "preloaded reusable catalog covers " + firm);
+            }
+            Assert(profiles.Count >= 60,
+                "firm/size/checkout program variants are already saved");
+            Assert(profiles.Any(p => p.Firm == "Apex"
+                && p.Drawdown == DrawdownKind.IntradayTrailing),
+                "intraday-trailing Apex kept separate from EOD");
+            Assert(profiles.Any(p => p.Firm == "Tradeify"
+                && p.TemplateLabel.Contains("Select")
+                && p.TemplateLabel.Contains("Daily")),
+                "funded payout policy variants must not merge");
+            Assert(profiles.Any(p => p.Firm == "Lucid"
+                && p.TemplateLabel.Contains("DLL on")
+                && p.TemplateLabel.Contains("50%")),
+                "Lucid checkout options preserved");
+            Assert(profiles.Where(p => p.Firm != "Lucid")
+                .All(p => !p.Reviewed && !p.AutomatedTradingPermitted),
+                "non-Lucid firm references cannot become executable");
+            Assert(profiles.Where(p => p.Version.StartsWith("REFERENCE-"))
+                .All(p => !p.Reviewed && !p.CrossAccountAllocationPermitted
+                    && p.EvaluationProfitTarget > 0 && p.MaxLoss > 0
+                    && p.OfficialRulesUrl.StartsWith("https://")),
+                "every reference template includes source and remains fail-closed");
+
+            // Same immutable template can be attached to many account
+            // instances without creating copies or overwriting old mapping.
+            using (var engine = new RotationEngine(new MemoryStore(defaults)))
+            {
+                FirmProfile p = engine.Snapshot().Firms.First(x =>
+                    x.Firm == "Tradeify" && x.TemplateLabel.Contains("Growth"));
+                for (int i = 0; i < 3; i++)
+                {
+                    AccountRecord account = Account("reuse-" + i);
+                    account.ProfileId = p.Id;
+                    account.InitialBalance = p.AccountSize;
+                    engine.Register(account);
+                }
+                Assert(engine.Snapshot().Accounts.Count(a => a.ProfileId == p.Id) == 3,
+                    "one saved template reused across three account instances");
+                Assert(engine.Snapshot().Accounts.All(a =>
+                    a.Status == AccountStatus.Paused && !a.LocalSimApproved),
+                    "tracking-only templates never auto-approve");
+            }
+
+            // A persisted original profile and account are never overwritten.
+            var legacy = new EngineState();
+            FirmProfile legacyProfile = DefaultProfiles.LucidFlex25K();
+            legacyProfile.TemplateLabel = "Existing purchased rules";
+            legacy.Firms.Add(legacyProfile);
+            AccountRecord existing = Account("historical-sim");
+            legacy.Accounts.Add(existing);
+            using (var migrated = new RotationEngine(new MemoryStore(legacy)))
+            {
+                EngineState state = migrated.Snapshot();
+                Assert(state.Accounts.Single().ProfileId == legacyProfile.Id,
+                    "original purchased account retains its saved profile ID");
+                Assert(state.Firms.Single(x => x.Id == legacyProfile.Id)
+                    .TemplateLabel == "Existing purchased rules",
+                    "existing purchased profile metadata is never replaced");
+                Assert(state.Firms.Any(x => x.Firm == "Topstep"),
+                    "new presets merge into old saved state");
+            }
+        }
+
+        private static void TestTrackingOnlyAndLocalSimIsolation()
+        {
+            using (var engine = new RotationEngine(new MemoryStore(
+                DefaultProfiles.CreateSimulationDefaults())))
+            {
+                AccountRecord sim = Account("approved-sim");
+                sim.BrokerAccountId = "Simulated Data Feed :: Sim101";
+                engine.Register(sim);
+                AccountRecord unverified = Account("track-only");
+                unverified.BrokerAccountId = "Broker :: Topstep-50k";
+                unverified.ProfileId = engine.Snapshot().Firms.First(x =>
+                    x.Firm == "Topstep").Id;
+                unverified.InitialBalance = 50000m;
+                engine.Register(unverified);
+                engine.BeginLocalSimulationDay("2026-06-01", Day1);
+                engine.ReconcileLocalSim(new LocalSimulationSnapshot
+                {
+                    AccountId = sim.BrokerAccountId, AsOfUtc = Day1,
+                    LocalSimulatorVerified = true, Connected = true,
+                    Complete = true, Cash = 25000m, Equity = 25000m,
+                    Positions = 0, WorkingOrders = 0
+                });
+                engine.ApproveLocalSimAccount(sim.Id, true);
+                engine.ArmSimulation();
+                Assert(engine.RouteApprovedLocalSim(
+                    Signal("isolated-local-sim", Day1)).Accepted,
+                    "tracking-only foreign firm cannot block approved LOCAL SIM");
+                Assert(engine.Snapshot().Accounts.Single(x =>
+                    x.Id == unverified.Id).Status == AccountStatus.Paused,
+                    "tracked prop account remains non-executable");
+                Assert(!engine.Snapshot().Accounts.Single(x =>
+                    x.Id == unverified.Id).BrokerReconciled,
+                    "tracking-only account is never given fake broker confirmation");
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -592,8 +702,10 @@ namespace PropRotation.Simulation
             TestUnknownAccountGlobalHedgeLock();
             TestDurableExecutionLedger();
             TestRealLocalSimRouting();
+            TestReusableFirmTemplateCatalog();
+            TestTrackingOnlyAndLocalSimIsolation();
             Console.WriteLine("SELF-TEST PASS: " + count
-                + " assertions across 16 deterministic suites.");
+                + " assertions across 18 deterministic suites.");
         }
     }
 }
