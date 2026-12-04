@@ -17,6 +17,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly Dictionary<string, TradeSession> sessions
             = new Dictionary<string, TradeSession>();
         private readonly HashSet<Account> observedAccounts = new HashSet<Account>();
+        // Injectable clock only for deterministic cutoff/day-rollover tests.
+        // Production always uses UTC; this does not change the cutoff.
+        private readonly Func<DateTime> utcClock;
         private bool armed;
         private bool disposed;
         public string LastMessage { get; private set; }
@@ -40,6 +43,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             public EntryProtectionRecord Protection;
             public List<Bracket> Brackets = new List<Bracket>();
             public HashSet<string> ExitExecutionIds = new HashSet<string>();
+            // Flatten creates separate NinjaTrader "Close" orders, which are
+            // neither the entry nor a tracked stop/target bracket.
+            public HashSet<Order> FlattenCloseOrders = new HashSet<Order>();
             public int ExitedContracts;
             public decimal StartingCash;
             public DateTime LastProgressUtc;
@@ -47,22 +53,36 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         public PropRotationSimExecutor(RotationEngine manager)
+            : this(manager, () => DateTime.UtcNow) { }
+
+        // Used only by the offline NinjaTrader API-shim regression harness.
+        internal PropRotationSimExecutor(RotationEngine manager,
+            Func<DateTime> clock)
         {
             engine = manager ?? throw new ArgumentNullException("manager");
+            utcClock = clock ?? throw new ArgumentNullException("clock");
             LastMessage = "DISARMED: simulated broker orders not yet enabled";
         }
 
-        private static string EasternDay()
+        private DateTime ClockUtc()
+        {
+            DateTime now = utcClock();
+            if (now.Kind != DateTimeKind.Utc)
+                throw new InvalidOperationException("SIM clock must be UTC");
+            return now;
+        }
+
+        private string EasternDay()
         {
             var zone = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
-            return TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone)
+            return TimeZoneInfo.ConvertTimeFromUtc(ClockUtc(), zone)
                 .ToString("yyyy-MM-dd");
         }
 
-        private static int EasternClock()
+        private int EasternClock()
         {
             var zone = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
-            var et = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, zone);
+            var et = TimeZoneInfo.ConvertTimeFromUtc(ClockUtc(), zone);
             return et.Hour * 10000 + et.Minute * 100 + et.Second;
         }
 
@@ -356,6 +376,28 @@ namespace NinjaTrader.NinjaScript.AddOns
             };
         }
 
+        // Broker Flatten() emits a separate market order named "Close".
+        // Accept it only after THIS manager requested flatten, and only
+        // for the same local SIM account, exact contract and exit side.
+        // An unrelated manual or other-account execution must not settle
+        // a manager reservation.
+        private static bool IsTrackedFlattenClose(TradeSession session,
+            object sender, Order order)
+        {
+            if (!session.FlattenRequested || !Object.ReferenceEquals(sender, session.Account)
+                || !IsLocalSim(session.Account) || order == null
+                || order.Name == null
+                || !String.Equals(order.Name, "Close",
+                    StringComparison.OrdinalIgnoreCase)
+                || order.OrderType != OrderType.Market
+                || order.Instrument == null || session.Instrument == null
+                || !String.Equals(order.Instrument.FullName,
+                    session.Instrument.FullName, StringComparison.Ordinal))
+                return false;
+            return order.OrderAction == (session.Signal.Direction == TradeSide.Long
+                ? OrderAction.Sell : OrderAction.BuyToCover);
+        }
+
         private void OnExecution(object sender, ExecutionEventArgs e)
         {
             if (e == null || e.Execution == null || e.Execution.Order == null)
@@ -383,14 +425,24 @@ namespace NinjaTrader.NinjaScript.AddOns
                         }
                         Bracket bracket = session.Brackets.FirstOrDefault(
                             b => b.Stop == fill.Order || b.Target == fill.Order);
-                        if (bracket == null) continue;
-                        if (!session.ExitExecutionIds.Add(executionId)) return;
+                        bool flattenClose = bracket == null &&
+                            IsTrackedFlattenClose(session, sender, fill.Order);
+                        if (bracket == null && !flattenClose) continue;
+                        if (String.IsNullOrWhiteSpace(executionId) || e.Quantity <= 0)
+                            throw new InvalidOperationException("Invalid SIM exit execution");
+                        if (session.ExitExecutionIds.Contains(executionId))
+                            return; // duplicate broker execution, no double count
+                        if (e.Quantity > session.Protection.FilledContracts -
+                            session.ExitedContracts)
+                            throw new InvalidOperationException("SIM exit overfilled");
+                        session.ExitExecutionIds.Add(executionId);
+                        if (flattenClose)
+                            session.FlattenCloseOrders.Add(fill.Order);
                         session.ExitedContracts += e.Quantity;
                         session.LastProgressUtc = DateTime.UtcNow;
-                        if (session.ExitedContracts > session.Protection.FilledContracts)
-                            throw new InvalidOperationException("SIM exit overfilled");
-                        // The paired OCO sibling should be cancelled automatically.
-                        // Polling independently verifies all orders terminal.
+                        // Close and bracket exit quantities share one ledger.
+                        // Only verified flat broker state + terminal orders
+                        // can mark the reservation Completed.
                         return;
                     }
                     catch (Exception ex)
@@ -555,7 +607,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (session.Protection.FilledContracts > 0 &&
                 session.ExitedContracts == session.Protection.FilledContracts &&
                 OrderTerminal(session.Entry) &&
-                session.Brackets.All(b=>OrderTerminal(b.Stop)&&OrderTerminal(b.Target)))
+                session.Brackets.All(b=>OrderTerminal(b.Stop)&&OrderTerminal(b.Target)) &&
+                session.FlattenCloseOrders.All(OrderTerminal))
             {
                 ObservedAccount snap = ReadOnlyAccountTelemetry.Snapshot(
                     ReadOnlyAccountTelemetry.Key(session.Account));
