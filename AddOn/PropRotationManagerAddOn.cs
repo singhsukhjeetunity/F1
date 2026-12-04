@@ -13,6 +13,7 @@ using System.Xml.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using System.Windows.Threading;
 using NinjaTrader.Gui;
@@ -210,7 +211,15 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private readonly ListBox ntAccountChoices = new ListBox();
         private readonly ComboBox profileId = new ComboBox();
+        private readonly ComboBox firmChoice = new ComboBox();
+        private readonly TextBlock templateSummary = new TextBlock();
         private readonly ComboBox accountStage = new ComboBox();
+
+        private sealed class TemplateChoice
+        {
+            public string Id { get; set; }
+            public string Label { get; set; }
+        }
 
         private readonly TextBox newFirmName = Field("Other firm", 140);
         private readonly TextBox newFirmSize = Field("50000", 95);
@@ -371,49 +380,155 @@ namespace NinjaTrader.NinjaScript.AddOns
             return new StackPanel { Margin = new Thickness(8) };
         }
 
+        private void ConfigureFirmChoice(string preferredFirm = "Lucid",
+            string preferredTemplateId = null)
+        {
+            EngineState snapshot = engine.Snapshot();
+            string firm = firmChoice.SelectedItem as string;
+            string[] firms = snapshot.Firms
+                .Select(x => x.Firm).Where(x => !String.IsNullOrWhiteSpace(x))
+                .Distinct(StringComparer.Ordinal).OrderBy(x =>
+                    x == "Lucid" ? 0 : 1).ThenBy(x => x).ToArray();
+            firmChoice.ItemsSource = firms;
+            firmChoice.SelectedItem = firms.Contains(preferredFirm) ?
+                preferredFirm : firms.Contains(firm) ? firm : firms.FirstOrDefault();
+            UpdateFirmTemplates(preferredTemplateId);
+        }
+
+        private void UpdateFirmTemplates(string preferredId = null)
+        {
+            string firm = firmChoice.SelectedItem as string;
+            EngineState snapshot = engine.Snapshot();
+            var previous = profileId.SelectedItem as TemplateChoice;
+            string keep = preferredId ?? (previous == null ? null : previous.Id);
+            var inUse = new HashSet<string>(
+                snapshot.Accounts.Select(x => x.ProfileId), StringComparer.Ordinal);
+            var choices = snapshot.Firms
+                .Where(p => p.Firm == firm)
+                // Keep legacy templates for historical mappings, but do not
+                // offer obsolete 50K/150K placeholder entries to new users.
+                .Where(p => !p.Id.EndsWith("-UNVERIFIED",
+                    StringComparison.Ordinal) || inUse.Contains(p.Id))
+                .OrderBy(p => FirmTemplateCatalog.Display(p),
+                    StringComparer.OrdinalIgnoreCase)
+                .Select(p => new TemplateChoice
+                {
+                    Id = p.Id,
+                    Label = FirmTemplateCatalog.Display(p) +
+                        (p.Reviewed ? "  [LOCAL SIM]" : "  [TRACK ONLY]")
+                }).ToList();
+            profileId.ItemsSource = choices;
+            profileId.SelectedItem = choices.FirstOrDefault(x => x.Id == keep)
+                ?? choices.FirstOrDefault(x =>
+                    x.Id == "lucid-flex-25k-40-dll-off-v2026-10")
+                ?? choices.FirstOrDefault();
+            UpdateTemplateSummary();
+        }
+
+        private void UpdateTemplateSummary()
+        {
+            TemplateChoice choice = profileId.SelectedItem as TemplateChoice;
+            FirmProfile p = choice == null ? null :
+                engine.Snapshot().Firms.FirstOrDefault(x => x.Id == choice.Id);
+            if (p == null)
+            {
+                templateSummary.Text = "Select a saved firm template.";
+                return;
+            }
+            string consistency = p.ConsistencyLimit <= 0m ?
+                "None" : (p.ConsistencyLimit * 100m).ToString("0") + "%";
+            templateSummary.Text = "Profit target " +
+                p.EvaluationProfitTarget.ToString("C0") + "  |  Max loss " +
+                p.MaxLoss.ToString("C0") + "  |  " +
+                (p.Drawdown == DrawdownKind.IntradayTrailing ?
+                    "Intraday trailing" : "EOD trailing") +
+                "  |  Evaluation max " + p.EvaluationMaxMicro +
+                " MNQ micros  |  Consistency " + consistency +
+                "  |  " + (p.Reviewed ?
+                    "LOCAL SIM testing enabled (not real prop)"
+                    : "TRACKING ONLY — full firm rules unverified");
+        }
+
+        private static void AddAccountColumn(DataGrid table, string title,
+            string binding, double width)
+        {
+            table.Columns.Add(new DataGridTextColumn
+            {
+                Header = title,
+                Binding = new Binding(binding),
+                Width = new DataGridLength(width)
+            });
+        }
+
         private UIElement BuildAccounts()
         {
             var panel = Page();
-            panel.Children.Add(Note("Choose accounts already visible in NinjaTrader. Registration stores a PAUSED mapping only; it cannot connect, trade or read real firm limits."));
-            var tools = new WrapPanel();
-            profileId.Width = 245;
+            panel.Children.Add(Note("1. Choose a saved template and account stage. "
+                + "2. Select one or more NinjaTrader accounts. "
+                + "3. Add them. Local SIMs are approved automatically when eligible. "
+                + "4. Arm SIM routing above."));
+            var tools = new WrapPanel { Margin = new Thickness(4) };
+            firmChoice.Width = 160;
+            firmChoice.Margin = new Thickness(4);
+            Add(tools, "Firm", firmChoice);
+            profileId.Width = 360;
             profileId.Margin = new Thickness(4);
-            profileId.ItemsSource = engine.Snapshot().Firms
-                .Select(p => p.Id).OrderBy(x => x).ToArray();
-            if (profileId.Items.Count > 0) profileId.SelectedIndex = 0;
-            Add(tools, "Firm/size", profileId);
+            Add(tools, "Saved template", profileId);
             accountStage.Width = 125;
             accountStage.Margin = new Thickness(4);
             accountStage.ItemsSource = new[] { "Evaluation", "Funded" };
             accountStage.SelectedIndex = 0;
             Add(tools, "Stage", accountStage);
-            tools.Children.Add(ActionButton("Track selected NT accounts", RegisterAccount, false));
             panel.Children.Add(tools);
-            panel.Children.Add(Note("Connected accounts (select multiple using Ctrl or Shift). No IDs need typing."));
+
+            templateSummary.Margin = new Thickness(8, 3, 8, 8);
+            templateSummary.TextWrapping = TextWrapping.Wrap;
+            templateSummary.Foreground = Brushes.DimGray;
+            panel.Children.Add(templateSummary);
+            panel.Children.Add(Note("NinjaTrader accounts — Ctrl/Shift to select multiple:"));
             ntAccountChoices.SelectionMode = SelectionMode.Extended;
             ntAccountChoices.MinHeight = 90;
-            ntAccountChoices.MaxHeight = 135;
-            ntAccountChoices.Margin = new Thickness(8, 0, 8, 7);
+            ntAccountChoices.MaxHeight = 130;
+            ntAccountChoices.Margin = new Thickness(8, 0, 8, 6);
             panel.Children.Add(ntAccountChoices);
-            var actions = new WrapPanel();
-            actions.Children.Add(ActionButton("Pause", () => PauseSelected(true), false));
-            actions.Children.Add(ActionButton("Approve selected LOCAL SIM", ApproveSelectedSim, false));
-            actions.Children.Add(ActionButton("Remove from manager", ArchiveSelected, true));
+
+            var actions = new WrapPanel { Margin = new Thickness(4) };
+            actions.Children.Add(ActionButton(
+                "Add selected accounts / approve eligible SIMs", RegisterAccount, false));
+            actions.Children.Add(ActionButton("Pause selected", () => PauseSelected(true), false));
+            actions.Children.Add(ActionButton("Remove selected", ArchiveSelected, true));
             panel.Children.Add(actions);
+
             accountsSummary.Margin = new Thickness(8, 6, 8, 6);
             accountsSummary.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(accountsSummary);
+
             accountsGrid.IsReadOnly = true;
-            accountsGrid.AutoGenerateColumns = true;
+            accountsGrid.AutoGenerateColumns = false;
             accountsGrid.CanUserAddRows = false;
             accountsGrid.CanUserDeleteRows = false;
             accountsGrid.SelectionMode = DataGridSelectionMode.Single;
-            accountsGrid.MinHeight = 250;
+            accountsGrid.MinHeight = 245;
+            AddAccountColumn(accountsGrid, "NinjaTrader account", "BrokerAccount", 215);
+            AddAccountColumn(accountsGrid, "Template", "Template", 335);
+            AddAccountColumn(accountsGrid, "Stage", "Stage", 92);
+            AddAccountColumn(accountsGrid, "Status", "Status", 90);
+            AddAccountColumn(accountsGrid, "Balance", "Balance", 142);
+            AddAccountColumn(accountsGrid, "Trades today", "DailyTrades", 95);
+            AddAccountColumn(accountsGrid, "Positions", "OpenPositions", 86);
+            AddAccountColumn(accountsGrid, "Orders", "WorkingOrders", 76);
+            AddAccountColumn(accountsGrid, "Connection", "Connection", 255);
             panel.Children.Add(accountsGrid);
+
+            firmChoice.SelectionChanged += (sender, args) =>
+                UpdateFirmTemplates();
+            profileId.SelectionChanged += (sender, args) =>
+                UpdateTemplateSummary();
+            ConfigureFirmChoice();
             return panel;
         }
 
-        private UIElement BuildRotation()
+                private UIElement BuildRotation()
         {
             var panel = Page();
             panel.Children.Add(Note("Completed MNQ M1 signals are dynamically assigned to one approved LOCAL SIM account. Each SIM fill receives its own OCO stop/target. This is NOT real prop execution."));
@@ -459,8 +574,21 @@ namespace NinjaTrader.NinjaScript.AddOns
         private UIElement BuildSettings()
         {
             var panel = Page();
-            panel.Children.Add(BuildRisk());
-            panel.Children.Add(Note("Custom firms are created as UNVERIFIED templates. They can be registered for tracking, but will never receive orders until all official restrictions and live integration are verified."));
+            panel.Children.Add(Note("Firm templates are saved permanently and reusable "
+                + "across many accounts. Choose them from Accounts; "
+                + "each account keeps its selected template. "
+                + "New reference templates are tracking-only until their "
+                + "complete funded and execution rules are verified."));
+            var advanced = new Expander
+            {
+                Header = "Advanced — risk parameters and custom templates",
+                IsExpanded = false,
+                Margin = new Thickness(8, 10, 8, 6)
+            };
+            var body = Page();
+            body.Children.Add(BuildRisk());
+            body.Children.Add(Note("Custom firm: creates a reusable, "
+                + "UNVERIFIED tracking template. It cannot route orders."));
             var profiles = new WrapPanel();
             Add(profiles, "Firm", newFirmName);
             Add(profiles, "Account size", newFirmSize);
@@ -468,20 +596,26 @@ namespace NinjaTrader.NinjaScript.AddOns
             Add(profiles, "Evaluation target", newFirmTarget);
             Add(profiles, "Total account cap", newFirmCapacity);
             Add(profiles, "Funded cap", newFirmFundedCap);
-            profiles.Children.Add(ActionButton("Add UNVERIFIED firm", AddCustomFirm, false));
-            panel.Children.Add(profiles);
-            panel.Children.Add(Note("LOCAL SIM entry + protective OCO routing is available behind explicit SIM approval and ARM. Actual funded, prop and live-account routing remains permanently blocked. The original Four-Model Portfolio trades independently and is not stopped by these controls."));
-            panel.Children.Add(Note("For this SIM test, create local accounts named Sim101, Sim102, etc., reset their cash to the selected firm size, and use the Simulated Data Feed or Playback for market data. Account.Provider must be Simulator; brokerage/demo accounts are never approved."));
-            panel.Children.Add(Note("To add/remove connections use NinjaTrader Control Center > Connections. The manager cannot add or delete brokerage accounts."));
-            panel.Children.Add(Note("Persisted state: %LOCALAPPDATA%\\NinjaTrader 8\\FuturesPropManager\\account-state.xml. Engine starts disarmed after restarts."));
-            panel.Children.Add(ActionButton("List NinjaTrader account names (read-only)", ShowBrokerAccountNames, false));
+            profiles.Children.Add(ActionButton(
+                "Save custom tracking template", AddCustomFirm, false));
+            body.Children.Add(profiles);
+            body.Children.Add(Note("State: %LOCALAPPDATA%\\NinjaTrader 8"
+                + "\\FuturesPropManager\\account-state.xml. "
+                + "Broker connections are managed in NinjaTrader Control Center."));
+            body.Children.Add(ActionButton("List NinjaTrader accounts",
+                ShowBrokerAccountNames, false));
             brokerNames.Margin = new Thickness(8);
             brokerNames.TextWrapping = TextWrapping.Wrap;
-            panel.Children.Add(brokerNames);
+            body.Children.Add(brokerNames);
+            advanced.Content = body;
+            panel.Children.Add(advanced);
+            panel.Children.Add(Note("Safety: only local NinjaTrader Simulator "
+                + "accounts can be approved for SIM routing. Actual prop/real "
+                + "accounts cannot receive orders through this manager."));
             return panel;
         }
 
-        private void AddCustomFirm()
+                private void AddCustomFirm()
         {
             string firm = newFirmName.Text == null ? "" : newFirmName.Text.Trim();
             if (firm.Length < 2 || firm.Length > 80)
@@ -523,9 +657,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 TraderSplit = 0m
             };
             engine.AddUnverifiedFirmProfile(profile);
-            profileId.ItemsSource = engine.Snapshot().Firms
-                .Select(x => x.Id).OrderBy(x => x).ToArray();
-            profileId.SelectedItem = profile.Id;
+            ConfigureFirmChoice(profile.Firm, profile.Id);
             MessageBox.Show("Profile saved for tracking. Trading not permitted: "
                 + "rules, scaling and firm permissions remain unverified.",
                 "Unverified firm template", MessageBoxButton.OK,
