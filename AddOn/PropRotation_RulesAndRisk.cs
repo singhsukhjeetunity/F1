@@ -147,12 +147,18 @@ namespace PropRotation.Core
             return "";
         }
 
-        public static bool GloballySafe(EngineState state, TradeSignal signal)
+        public static bool GloballySafe(EngineState state, TradeSignal signal,
+            bool localSimOnly = false)
         {
             // Unreconciled open exposure is unknown => never assume flat.
             foreach (AccountRecord a in state.Accounts)
             {
                 if (a.Status == AccountStatus.Closed || a.Status == AccountStatus.Failed)
+                    continue;
+                // Tracking-only profiles can coexist with approved LOCAL
+                // simulator accounts. Their exposure is not broker-reconciled
+                // by this SIM-only adapter; never treat them as executable.
+                if (localSimOnly && !a.LocalSimApproved)
                     continue;
                 // Prevent hedging while any registered account's exposure
                 // is UNKNOWN, even if its stale local count says zero.
