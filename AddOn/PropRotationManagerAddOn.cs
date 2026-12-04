@@ -435,8 +435,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                 templateSummary.Text = "Select a saved firm template.";
                 return;
             }
-            string consistency = p.ConsistencyLimit <= 0m ?
-                "None" : (p.ConsistencyLimit * 100m).ToString("0") + "%";
+            string consistency = p.Firm == "Topstep"
+                ? "Best day <=55% of target (tracking only)"
+                : p.ConsistencyLimit <= 0m ?
+                    "None" : (p.ConsistencyLimit * 100m).ToString("0") + "%";
             templateSummary.Text = "Profit target " +
                 p.EvaluationProfitTarget.ToString("C0") + "  |  Max loss " +
                 p.MaxLoss.ToString("C0") + "  |  " +
@@ -658,7 +660,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                 MinimumPayout = 0m,
                 MaximumPayout = 0m,
                 PayoutFraction = 0m,
-                TraderSplit = 0m
+                TraderSplit = 0m,
+                TemplateLabel = firm + " | Custom $" + (size / 1000) + "K",
+                TemplateNotes = "User-defined tracking-only profile; "
+                    + "firm and payout rules not verified."
             };
             engine.AddUnverifiedFirmProfile(profile);
             ConfigureFirmChoice(profile.Firm, profile.Id);
