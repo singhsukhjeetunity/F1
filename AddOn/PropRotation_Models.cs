@@ -599,9 +599,9 @@ namespace PropRotation.Core
             state.Firms.Add(Lucid25KCheckout(false, true));
             state.Firms.Add(LucidLargerUnverified(50000));
             state.Firms.Add(LucidLargerUnverified(150000));
-            foreach (FirmProfile template in FirmTemplateCatalog.BuiltIn())
-                if (!state.Firms.Any(x => x.Id == template.Id))
-                    state.Firms.Add(template);
+            // Do not persist the entire reference catalog on each broker
+            // tick. The built-in library is always available from code;
+            // only account-selected templates are stored in engine state.
             state.Bands.Add(new RiskBands(25000, 200m, 100m, 500m, 400m, 50m));
             state.Bands.Add(new RiskBands(50000, 400m, 200m, 1000m, 800m, 100m));
             state.Bands.Add(new RiskBands(150000, 900m, 450m, 2250m, 1800m, 225m));
