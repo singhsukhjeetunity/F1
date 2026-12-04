@@ -251,6 +251,50 @@ namespace PropRotation.CompileCheck
             }
         }
 
+        private static void CheckTemplatePicker()
+        {
+            Account.All.Clear();
+            Account.All.Add(CreateSim("Sim101"));
+            using (var engine = new RotationEngine(
+                new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+            using (var sim = new PropRotationSimExecutor(engine))
+            {
+                var window = new PropRotationManagerWindow(engine, sim);
+                try
+                {
+                    var windowType = typeof(PropRotationManagerWindow);
+                    var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+                    var profileField = windowType.GetField("profileId", flags);
+                    var firmField = windowType.GetField("firmChoice", flags);
+                    Verify(profileField != null && firmField != null,
+                        "template and firm selection controls exist");
+                    var profile = (ComboBox)profileField.GetValue(window);
+                    var firm = (ComboBox)firmField.GetValue(window);
+                    Verify(profile.DisplayMemberPath == "Label",
+                        "WPF template dropdown binds human-readable labels");
+                    Verify(profile.Items.Count > 0 && profile.SelectedItem != null,
+                        "default Lucid saved templates appear");
+                    Verify(profile.SelectedItem.ToString().Contains("Lucid Flex"),
+                        "default preset is human-readable, not a class name");
+                    Verify(firm.Items.Count >= 6 &&
+                        firm.Items.Contains("TradeDay") &&
+                        firm.Items.Contains("MyFundedFutures"),
+                        "all six built-in firm families appear in chooser");
+                    firm.SelectedItem = "TradeDay";
+                    Verify(profile.Items.Cast<object>().Any(x =>
+                        x.ToString().Contains("Quick Pay")),
+                        "changing firms reveals program/size template choices");
+                    firm.SelectedItem = "Tradeify";
+                    Verify(profile.Items.Cast<object>().Any(x =>
+                        x.ToString().Contains("Select")),
+                        "payout option templates appear for Tradeify");
+                    Verify(engine.Snapshot().Firms.Count < 20,
+                        "opening template dropdown does not persist unused catalog");
+                }
+                finally { window.Close(); }
+            }
+        }
+
         private static void CheckButtonContrast()
         {
             // Regresses the reported NT8 problem: white-on-light buttons.
@@ -279,6 +323,7 @@ namespace PropRotation.CompileCheck
             try
             {
                 CheckButtonContrast();
+                CheckTemplatePicker();
                 TestScheduledFlattenRollover();
                 var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
                 var et = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
