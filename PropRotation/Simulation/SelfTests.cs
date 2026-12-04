@@ -381,8 +381,8 @@ namespace PropRotation.Simulation
         private static void TestUnverifiedFirmProfiles()
         {
             var defaults = DefaultProfiles.CreateSimulationDefaults();
-            Assert(defaults.Firms.Count(x => x.Firm == "Lucid") >= 20,
-                "Lucid legacy, checkout, size and Pro reference templates are preloaded");
+            Assert(defaults.Firms.Count(x => x.Firm == "Lucid") == 7,
+                "only the seven legacy Lucid profiles are persisted by default");
             Assert(defaults.Firms.Single(x => x.AccountSize == 50000
                 && x.Id.Contains("UNVERIFIED")).Reviewed == false,
                 "50K template must never be considered automatically approved");
@@ -576,11 +576,13 @@ namespace PropRotation.Simulation
         private static void TestReusableFirmTemplateCatalog()
         {
             EngineState defaults = DefaultProfiles.CreateSimulationDefaults();
-            var profiles = defaults.Firms;
+            var profiles = defaults.Firms.Concat(FirmTemplateCatalog.BuiltIn())
+                .GroupBy(p => p.Id, StringComparer.Ordinal)
+                .Select(g => g.First()).ToList();
             Assert(profiles.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count()
                 == profiles.Count, "all built-in template IDs are unique");
             foreach (string firm in new[] { "Lucid", "Apex", "Topstep",
-                "Tradeify", "MyFundedFutures" })
+                "Tradeify", "MyFundedFutures", "TradeDay" })
             {
                 Assert(profiles.Any(p => p.Firm == firm),
                     "preloaded reusable catalog covers " + firm);
@@ -611,8 +613,9 @@ namespace PropRotation.Simulation
             // instances without creating copies or overwriting old mapping.
             using (var engine = new RotationEngine(new MemoryStore(defaults)))
             {
-                FirmProfile p = engine.Snapshot().Firms.First(x =>
+                FirmProfile p = FirmTemplateCatalog.BuiltIn().First(x =>
                     x.Firm == "Tradeify" && x.TemplateLabel.Contains("Growth"));
+                engine.AddUnverifiedFirmProfile(p);
                 for (int i = 0; i < 3; i++)
                 {
                     AccountRecord account = Account("reuse-" + i);
@@ -642,8 +645,10 @@ namespace PropRotation.Simulation
                 Assert(state.Firms.Single(x => x.Id == legacyProfile.Id)
                     .TemplateLabel == "Existing purchased rules",
                     "existing purchased profile metadata is never replaced");
-                Assert(state.Firms.Any(x => x.Firm == "Topstep"),
-                    "new presets merge into old saved state");
+                Assert(FirmTemplateCatalog.BuiltIn().Any(x => x.Firm == "Topstep"),
+                    "new presets available without inflating persisted old state");
+                Assert(!state.Firms.Any(x => x.Firm == "Topstep"),
+                    "unselected reference templates are not persisted");
             }
         }
 
@@ -657,8 +662,10 @@ namespace PropRotation.Simulation
                 engine.Register(sim);
                 AccountRecord unverified = Account("track-only");
                 unverified.BrokerAccountId = "Broker :: Topstep-50k";
-                unverified.ProfileId = engine.Snapshot().Firms.First(x =>
-                    x.Firm == "Topstep").Id;
+                FirmProfile topstep = FirmTemplateCatalog.BuiltIn().First(
+                    x => x.Firm == "Topstep");
+                engine.AddUnverifiedFirmProfile(topstep);
+                unverified.ProfileId = topstep.Id;
                 unverified.InitialBalance = 50000m;
                 engine.Register(unverified);
                 engine.BeginLocalSimulationDay("2026-06-01", Day1);
