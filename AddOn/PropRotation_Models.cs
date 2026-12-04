@@ -45,9 +45,14 @@ namespace PropRotation.Core
         public decimal TraderSplit { get; set; }
         public int MaxPayoutsBeforeLive { get; set; }
         public string OfficialRulesUrl { get; set; }
+        // User-facing template identity; account instances reference Id.
+        // Historical saved profiles without these fields still deserialize.
+        public string TemplateLabel { get; set; }
+        public string TemplateNotes { get; set; }
         public FirmProfile()
         {
             Id = ""; Firm = ""; Version = ""; OfficialRulesUrl = "";
+            TemplateLabel = ""; TemplateNotes = "";
         }
     }
 
@@ -284,6 +289,197 @@ namespace PropRotation.Core
         void Save(EngineState state);
     }
 
+    // Preloaded, reusable account/firm templates (official plan reference
+    // values, NOT permission to route a real brokerage/prop account).
+    // New complex firm programs are tracking-only until funded payout,
+    // scaling, session, news, DLL and platform checks are implemented.
+    public static class FirmTemplateCatalog
+    {
+        private const string ReferenceVersion = "REFERENCE-2026-12-04";
+
+        public static string Display(FirmProfile p)
+        {
+            if (p == null) return "Unknown template";
+            if (!String.IsNullOrWhiteSpace(p.TemplateLabel))
+                return p.TemplateLabel;
+            // Preserve IDs of existing F1 installations without renaming or
+            // overwriting purchased-account snapshots.
+            if (p.Id.StartsWith("lucid-flex-25k-", StringComparison.Ordinal))
+            {
+                string consistency = p.Id.Contains("-50-") ? "50%" : "40%";
+                string dll = p.Id.Contains("-dll-on-") ? "DLL on" : "DLL off";
+                return "Lucid Flex | $25K | " + consistency + " | " + dll;
+            }
+            return p.Firm + " | $" + (p.AccountSize / 1000) + "K | " + p.Id;
+        }
+
+        private static FirmProfile Reference(string firm, string plan,
+            int size, decimal target, decimal maxLoss, int maxMicros,
+            DrawdownKind drawdown, decimal consistency, int minDays,
+            string url, string variant, int maxFunded = 5)
+        {
+            // Never copy payouts, approval, consistency or contract scaling
+            // from the legacy Lucid default onto another firm.
+            return new FirmProfile
+            {
+                Id = "catalog-2026-12-" + firm.ToLowerInvariant()
+                    .Replace(" ", "-") + "-" + plan.ToLowerInvariant()
+                    .Replace(" ", "-") + "-" + (size / 1000) + "k"
+                    + (variant == "" ? "" : "-" + variant.ToLowerInvariant()
+                        .Replace(" ", "-")),
+                Firm = firm,
+                Version = ReferenceVersion,
+                Reviewed = false,
+                AutomatedTradingPermitted = false,
+                CrossAccountAllocationPermitted = false,
+                HedgingProhibited = true,
+                AccountSize = size,
+                Drawdown = drawdown,
+                MaxLoss = maxLoss,
+                LockedFloorOffset = 0m,
+                EvaluationProfitTarget = target,
+                ConsistencyLimit = consistency,
+                MinimumTradingDays = minDays,
+                MaxFirmAccounts = 25, // manager tracking limit, NOT firm entitlement
+                MaxFundedAccounts = maxFunded,
+                EvaluationMaxMicro = maxMicros,
+                FundedStartingMicro = 0, // multi-tier scaling not yet verified
+                FundedHigherMicro = 0,
+                FundedIncreaseProfit = 0m,
+                ProfitableDaysForPayout = 0,
+                QualifyingDayProfit = 0m,
+                MinimumPayout = 0m,
+                MaximumPayout = 0m,
+                PayoutFraction = 0m,
+                TraderSplit = 0m,
+                OfficialRulesUrl = url,
+                TemplateLabel = firm + " " + plan + " | $" + (size / 1000)
+                    + "K" + (variant == "" ? "" : " | " + variant),
+                TemplateNotes = "Tracking only. Reference evaluation values; "
+                    + "funded scaling, payouts, purchase options, automation "
+                    + "permission and DLL require account-specific review."
+            };
+        }
+
+        public static List<FirmProfile> BuiltIn()
+        {
+            var presets = new List<FirmProfile>();
+            int[] sizes = { 25000, 50000, 100000, 150000 };
+            int[] lucidTargets = { 1250, 3000, 6000, 9000 };
+            int[] lucidMll = { 1000, 2000, 3000, 4500 };
+            int[] lucidContracts = { 20, 40, 60, 100 };
+            const string lucidFlex = "https://support.lucidtrading.com/en/articles/12945790-lucidflex-evaluation-account";
+            const string lucidPro = "https://support.lucidtrading.com/en/articles/12890029-lucidpro-evaluation-account";
+            const string apexEod = "https://apextraderfunding.com/help-center/eod-accounts/eod-evaluations/";
+            const string apexIntraday = "https://apextraderfunding.com/help-center/evaluation-accounts/ea/intraday-trailing-drawdown-evaluations/";
+            const string tradeifyGrowth = "https://help.tradeify.co/en/articles/10495915-growth-evaluation-accounts";
+            const string tradeifySelect = "https://help.tradeify.co/en/articles/12853921-select-evaluation-accounts";
+            const string topstep = "https://help.topstep.com/en/articles/8284197-trading-combine-parameters";
+            const string mffu = "https://help.myfundedfutures.com/en/articles/11802636-traders-evaluation-simplified";
+
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                int size = sizes[i];
+                foreach (bool dll in new[] { false, true })
+                foreach (int consistency in new[] { 40, 50 })
+                {
+                    if (size == 25000)
+                    {
+                        // Existing legacy checkout IDs are kept verbatim.
+                        FirmProfile old = DefaultProfiles.Lucid25KCheckout(dll,
+                            consistency == 50);
+                        old.TemplateLabel = "Lucid Flex | $25K | " +
+                            consistency + "% | DLL " + (dll ? "on" : "off");
+                        old.TemplateNotes = dll ?
+                            "25K SIM legacy profile. DLL amount still requires verification."
+                            : "25K SIM legacy profile. No purchase DLL.";
+                        presets.Add(old);
+                    }
+                    else
+                    {
+                        FirmProfile p = Reference("Lucid", "Flex", size,
+                            lucidTargets[i], lucidMll[i], lucidContracts[i],
+                            DrawdownKind.EndOfDayTrailing,
+                            consistency / 100m, consistency == 40 ? 3 : 2,
+                            lucidFlex, consistency + "% DLL " + (dll ? "on" : "off"));
+                        presets.Add(p);
+                    }
+                }
+                presets.Add(Reference("Lucid", "Pro", size, lucidTargets[i],
+                    lucidMll[i], lucidContracts[i],
+                    DrawdownKind.EndOfDayTrailing, 0m, 1, lucidPro, ""));
+            }
+
+            int[] apexMll = { 1000, 2000, 3000, 4000 };
+            int[] apexMicro = { 40, 60, 80, 120 };
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                int target = i == 0 ? 1500 : i == 1 ? 3000 : i == 2 ? 6000 : 9000;
+                presets.Add(Reference("Apex", "EOD Eval", sizes[i], target,
+                    apexMll[i], apexMicro[i], DrawdownKind.EndOfDayTrailing,
+                    0m, 1, apexEod, "", 20));
+                presets.Add(Reference("Apex", "Intraday Eval", sizes[i], target,
+                    apexMll[i], apexMicro[i], DrawdownKind.IntradayTrailing,
+                    0m, 1, apexIntraday, "", 20));
+            }
+
+            int[] topstepSizes = { 50000, 100000, 150000 };
+            int[] topstepMll = { 2000, 3000, 4500 };
+            int[] topstepMicro = { 50, 100, 150 };
+            for (int i = 0; i < topstepSizes.Length; i++)
+                presets.Add(Reference("Topstep", "Trading Combine",
+                    topstepSizes[i], (i + 1) * 3000, topstepMll[i],
+                    topstepMicro[i], DrawdownKind.EndOfDayTrailing,
+                    0.55m, 2, topstep, "DLL chosen at checkout"));
+
+            int[] tradeifyMll = { 1000, 2000, 3500, 5000 };
+            int[] tradeifyGrowthMicro = { 10, 40, 80, 120 };
+            int[] tradeifySelectMll = { 1000, 2000, 3000, 4500 };
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                int target = i == 0 ? 1500 : i == 1 ? 3000 : i == 2 ? 6000 : 9000;
+                presets.Add(Reference("Tradeify", "Growth", sizes[i],
+                    target, tradeifyMll[i], tradeifyGrowthMicro[i],
+                    DrawdownKind.EndOfDayTrailing, 0m, 1, tradeifyGrowth, ""));
+                foreach (int consistency in new[] { 40, 50 })
+                foreach (string policy in new[] { "Flex", "Daily" })
+                    presets.Add(Reference("Tradeify", "Select", sizes[i],
+                        target, tradeifySelectMll[i], tradeifyGrowthMicro[i],
+                        DrawdownKind.EndOfDayTrailing, consistency / 100m,
+                        consistency == 40 ? 3 : 2, tradeifySelect,
+                        consistency + "% " + policy));
+            }
+
+            // Rapid Intraday, Rapid EOD and Builder are distinct programs.
+            int[] mffuMicro = { 30, 50, 80, 100 };
+            int[] mffuBuilderMicro = { 20, 40, 60, 90 };
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                int target = i == 0 ? 1500 : i == 1 ? 3000 : i == 2 ? 6000 : 9000;
+                presets.Add(Reference("MyFundedFutures", "Rapid Intraday",
+                    sizes[i], target, lucidMll[i], mffuMicro[i],
+                    DrawdownKind.IntradayTrailing, 0.50m, 2,
+                    mffu, "", i >= 2 ? 3 : 5));
+                presets.Add(Reference("MyFundedFutures", "Builder",
+                    sizes[i], target, lucidMll[i], mffuBuilderMicro[i],
+                    DrawdownKind.EndOfDayTrailing, 0m, 1,
+                    mffu, "", i >= 2 ? 3 : 5));
+                if (i <= 1)
+                    presets.Add(Reference("MyFundedFutures", "Rapid EOD",
+                        sizes[i], target, lucidMll[i], i == 0 ? 20 : 30,
+                        DrawdownKind.EndOfDayTrailing, 0.30m, 4,
+                        mffu, "", 3));
+                if (i > 0)
+                    presets.Add(Reference("MyFundedFutures", "Pro",
+                        sizes[i], target, lucidMll[i],
+                        i == 1 ? 30 : i == 2 ? 60 : 90,
+                        DrawdownKind.EndOfDayTrailing, 0.50m, 2,
+                        mffu, "", i >= 2 ? 3 : 5));
+            }
+            return presets;
+        }
+    }
+
     public static class DefaultProfiles
     {
         // Official LucidFlex 25K general rules reviewed 2026-12-03.
@@ -372,6 +568,9 @@ namespace PropRotation.Core
             state.Firms.Add(Lucid25KCheckout(false, true));
             state.Firms.Add(LucidLargerUnverified(50000));
             state.Firms.Add(LucidLargerUnverified(150000));
+            foreach (FirmProfile template in FirmTemplateCatalog.BuiltIn())
+                if (!state.Firms.Any(x => x.Id == template.Id))
+                    state.Firms.Add(template);
             state.Bands.Add(new RiskBands(25000, 200m, 100m, 500m, 400m, 50m));
             state.Bands.Add(new RiskBands(50000, 400m, 200m, 1000m, 800m, 100m));
             state.Bands.Add(new RiskBands(150000, 900m, 450m, 2250m, 1800m, 225m));
