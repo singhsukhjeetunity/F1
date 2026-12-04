@@ -428,10 +428,17 @@ namespace PropRotation.Core
             int[] topstepMll = { 2000, 3000, 4500 };
             int[] topstepMicro = { 50, 100, 150 };
             for (int i = 0; i < topstepSizes.Length; i++)
-                presets.Add(Reference("Topstep", "Trading Combine",
+                // Topstep's best-day cap is 55% of the PROFIT TARGET,
+                // not 55% of total realized profit. Our legacy engine's
+                // ConsistencyLimit has different semantics, so do not
+                // encode it there. Store this as reference-only metadata.
+                FirmProfile combine = Reference("Topstep", "Trading Combine",
                     topstepSizes[i], (i + 1) * 3000, topstepMll[i],
                     topstepMicro[i], DrawdownKind.EndOfDayTrailing,
-                    0.55m, 2, topstep, "DLL chosen at checkout"));
+                    0m, 2, topstep, "DLL selected at checkout");
+                combine.TemplateNotes +=
+                    " Topstep best-day requirement = 55% of profit target.";
+                presets.Add(combine);
 
             int[] tradeifyMll = { 1000, 2000, 3500, 5000 };
             int[] tradeifyGrowthMicro = { 10, 40, 80, 120 };
