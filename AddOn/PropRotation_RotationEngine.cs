@@ -667,6 +667,38 @@ namespace PropRotation.Core
             }
         }
 
+        // Evidence of a HUMAN review of specific official rules, not
+        // independent verification by the broker or authorization to trade
+        // a live/evaluation account. Persists on the exact profile ID.
+        public void RecordManualRuleReview(string profileId,
+            RuleReviewEvidence evidence)
+        {
+            if (String.IsNullOrWhiteSpace(profileId) || evidence == null ||
+                !evidence.Current(DateTime.UtcNow))
+                throw new InvalidOperationException(
+                    "Complete the eight review checks, official source, "
+                    + "version and notes before recording your review");
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                FirmProfile profile = draft.Firms.FirstOrDefault(p =>
+                    p.Id == profileId);
+                if (profile == null)
+                    throw new InvalidOperationException("Saved template not found");
+                if (profile.EvaluationProfitTarget <= 0 ||
+                    profile.MaxLoss <= 0 || profile.MaxLoss >= profile.AccountSize ||
+                    profile.EvaluationMaxMicro <= 0 ||
+                    profile.MaxFirmAccounts < profile.MaxFundedAccounts ||
+                    profile.MinimumTradingDays < 0)
+                    throw new InvalidOperationException(
+                        "Template risk/size/account fields are incomplete");
+                // Operator-provided evidence does not turn user-created
+                // templates into official broker permissions.
+                profile.RuleReview = evidence;
+                Commit(draft);
+            }
+        }
+
         public void AddUnverifiedFirmProfile(FirmProfile profile)
         {
             if (profile == null || String.IsNullOrWhiteSpace(profile.Id)
