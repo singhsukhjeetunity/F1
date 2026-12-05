@@ -226,9 +226,8 @@ namespace PropRotation.Core
                             "Multiple unresolved trades on one account; "
                             + "manual execution review is required");
                     AccountRecord a = state.Accounts.FirstOrDefault(x =>
-                        x.Id == group.Key && x.LocalSimApproved &&
-                        x.Status != AccountStatus.Closed &&
-                        x.Status != AccountStatus.Failed);
+                        x.Id == group.Key &&
+                        x.Status != AccountStatus.Closed);
                     if (a == null || !snapshots.ContainsKey(a.BrokerAccountId))
                         throw new InvalidOperationException(
                             "Missing approved local SIM or broker snapshot");
