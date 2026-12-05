@@ -750,6 +750,34 @@ namespace PropRotation.Simulation
             };
             Assert(!stale.Current(DateTime.UtcNow),
                 "evidence automatically expires after 30 days");
+
+            // Migration of a previously registered 50K account must add
+            // only missing official reference tiers, never remap accounts
+            // or silently promote a template to broker-approved.
+            EngineState legacy=DefaultProfiles.CreateSimulationDefaults();
+            FirmProfile older=FirmTemplateCatalog.BuiltIn().First(x=>
+                x.Id==p.Id);
+            older.FundedStartingMicro=0;
+            older.FundedScalingTiers.Clear();
+            older.MinimumPayout=0m;
+            legacy.Firms.Add(older);
+            AccountRecord existing=Account("historical-lucid-50k");
+            existing.ProfileId=older.Id;
+            existing.InitialBalance=50000m;
+            legacy.Accounts.Add(existing);
+            using(var migrated=new RotationEngine(new MemoryStore(legacy)))
+            {
+                EngineState current=migrated.Snapshot();
+                FirmProfile upgraded=current.Firms.Single(x=>x.Id==older.Id);
+                Assert(upgraded.FundedScalingTiers.Count==3 &&
+                    upgraded.MinimumPayout==500m &&
+                    current.Accounts.Single().ProfileId==older.Id,
+                    "old linked 50K ref safely receives official tier values");
+                Assert(upgraded.RuleReview!=null &&
+                    !upgraded.RuleReview.Current(DateTime.UtcNow) &&
+                    !upgraded.Reviewed,
+                    "migrated rule changes require new operator review");
+            }
         }
 
         public static void RunAll()
