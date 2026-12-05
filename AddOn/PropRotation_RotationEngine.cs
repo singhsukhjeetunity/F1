@@ -426,16 +426,20 @@ namespace PropRotation.Core
                 a.WorkingOrders = snap.WorkingOrders;
                 a.OpenSide = snap.PositionSide;
                 a.OpenSymbolGroup = snap.PositionExposureGroup;
+                bool operatorReviewed = profile.RuleReview != null &&
+                    profile.RuleReview.Current(DateTime.UtcNow);
                 int baseMicro = a.Stage == AccountStage.Evaluation
-                    ? profile.EvaluationMaxMicro : profile.FundedStartingMicro;
-                if (!profile.Reviewed && a.LocalSimAssumptionsAccepted)
-                {
-                    // No verified funded scaling rules for a reference firm.
-                    // Conservative 10-micro SIM-only test cap; never live.
-                    baseMicro = Math.Min(10, profile.EvaluationMaxMicro);
-                }
-                a.BrokerPermittedMicroContracts = baseMicro;
-                a.FrozenScalingMicroContracts = baseMicro;
+                    ? profile.EvaluationMaxMicro : AccountRules
+                        .FundedTierForCompletedDay(profile,0m);
+                if (!profile.Reviewed && a.LocalSimAssumptionsAccepted &&
+                    !operatorReviewed)
+                    baseMicro = Math.Min(10,profile.EvaluationMaxMicro);
+                // Do not reset a funded tier on each read-only snapshot.
+                // The tier changes ONLY in FinalizePreviousDay below.
+                if (a.FrozenScalingMicroContracts <= 0)
+                    a.FrozenScalingMicroContracts = baseMicro;
+                a.BrokerPermittedMicroContracts =
+                    a.FrozenScalingMicroContracts;
                 a.BrokerConnected = true;
                 a.BrokerDataAuthoritative = true;
                 a.BrokerReconciled = true;
@@ -798,11 +802,13 @@ namespace PropRotation.Core
             // Funded scaling uses PREVIOUS COMPLETED EOD profit only.
             if (a.Stage == AccountStage.Funded)
             {
+                bool operatorReviewed = p.RuleReview != null &&
+                    p.RuleReview.Current(DateTime.UtcNow);
                 a.FrozenScalingMicroContracts = (!p.Reviewed &&
-                    a.LocalSimAssumptionsAccepted)
+                    a.LocalSimAssumptionsAccepted && !operatorReviewed)
                     ? Math.Min(10,p.EvaluationMaxMicro)
-                    : a.Balance - a.InitialBalance >= p.FundedIncreaseProfit
-                        ? p.FundedHigherMicro : p.FundedStartingMicro;
+                    : AccountRules.FundedTierForCompletedDay(p,
+                        a.Balance - a.InitialBalance);
                 // Synthetic broker mirror ONLY. A future LIVE adapter must
                 // read the actual confirmed limit; never invent upgrades.
                 a.BrokerPermittedMicroContracts = a.FrozenScalingMicroContracts;
