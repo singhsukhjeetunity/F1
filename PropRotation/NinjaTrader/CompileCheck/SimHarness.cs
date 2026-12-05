@@ -394,7 +394,7 @@ namespace PropRotation.CompileCheck
                     InitialBalance=25000m,Balance=25000m,Equity=25000m,
                     LocalSimDayOpeningCash=25000m,
                     TradingDay=previous,TodayTradeCount=1,
-                    Stage=AccountStage.Evaluation,Status=AccountStatus.Active,
+                    Stage=AccountStage.Evaluation,Status=PropRotation.Core.AccountStatus.Active,
                     LocalSimApproved=true,ManuallyEnabled=true,
                     OpenSide=TradeSide.Short,OpenPositions=1,WorkingOrders=2,
                     ReservedWorstCaseLoss=400m
