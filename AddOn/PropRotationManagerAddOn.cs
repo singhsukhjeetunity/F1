@@ -794,14 +794,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 private UIElement BuildRotation()
         {
             var panel = Page();
-            panel.Children.Add(new TextBlock
-            {
-                Text = "STRATEGY CONTROL",
-                Foreground = Palette("#71D9E9"),
-                FontSize = 13,
-                FontWeight = FontWeights.Bold,
-                Margin = new Thickness(10, 10, 10, 8)
-            });
+            panel.Children.Add(Note("Strategy and contract are managed automatically."));
             var controls = new WrapPanel { Margin = new Thickness(4) };
             managedStrategyChoice.Width = 265;
             managedStrategyChoice.Margin = new Thickness(4);
@@ -821,37 +814,30 @@ namespace NinjaTrader.NinjaScript.AddOns
             managedSourceStatus.Foreground = Palette("#C8D8EE");
             managedSourceStatus.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(managedSourceStatus);
-            panel.Children.Add(Note("Automatic MNQ contract rollover • Completed bars only • "
-                + "Existing stop/target orders remain managed after Stop Trading."));
-            rotationSummary.Margin = new Thickness(12, 12, 12, 8);
+            panel.Children.Add(Note("Start Trading above to run. Stop Trading "
+                + "blocks new entries; active brackets stay protected."));
+            return panel;
+        }
+
+        private UIElement BuildActivity()
+        {
+            var panel = Page();
+            rotationSummary.Margin = new Thickness(10, 8, 10, 10);
             rotationSummary.Foreground = Palette("#F8FAFC");
             rotationSummary.FontSize = 14;
             rotationSummary.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(rotationSummary);
-            panel.Children.Add(new TextBlock
-            {
-                Text = "TRADES & RESERVATIONS",
-                Foreground = Palette("#71D9E9"),
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(10, 10, 10, 8)
-            });
+            panel.Children.Add(Note("Trades"));
             reservationsGrid.AutoGenerateColumns = true;
             reservationsGrid.IsReadOnly = true;
-            reservationsGrid.MinHeight = 150;
-            reservationsGrid.MaxHeight = 220;
+            reservationsGrid.MinHeight = 215;
+            reservationsGrid.MaxHeight = 320;
             panel.Children.Add(reservationsGrid);
-            panel.Children.Add(new TextBlock
-            {
-                Text = "SIGNAL HISTORY",
-                Foreground = Palette("#71D9E9"),
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(10, 18, 10, 8)
-            });
+            panel.Children.Add(Note("Signals"));
             signalAuditGrid.AutoGenerateColumns = true;
             signalAuditGrid.IsReadOnly = true;
-            signalAuditGrid.MinHeight = 215;
+            signalAuditGrid.MinHeight = 300;
+            signalAuditGrid.MaxHeight = 460;
             panel.Children.Add(signalAuditGrid);
             return panel;
         }
