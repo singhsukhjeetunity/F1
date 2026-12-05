@@ -826,6 +826,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void StopSim()
         {
+            if (managedSignals != null) managedSignals.Stop();
             if (simExecutor != null) simExecutor.StopNew();
             else engine.SetGlobalKill(true);
             Refresh();
@@ -839,6 +840,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 + " SIM positions? This is not a real-account flatten.",
                 "Flatten LOCAL SIM", MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            if (managedSignals != null) managedSignals.Stop();
             simExecutor.StopAndFlattenSim();
             Refresh();
         }
