@@ -227,7 +227,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 try
                 {
                     request=new BarsRequest(instrument,3000);
-                    request.BarsPeriod=new BarsPeriod {
+                    request.BarsPeriod=new NinjaTrader.Data.BarsPeriod {
                         BarsPeriodType=BarsPeriodType.Minute, Value=1 };
                     request.TradingHours=TradingHours.Get("CME US Index Futures ETH");
                     if (request.TradingHours==null)
