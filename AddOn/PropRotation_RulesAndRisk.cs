@@ -176,6 +176,7 @@ namespace PropRotation.Core
             {
                 if (r.State != ReservationState.Completed
                     && r.State != ReservationState.Cancelled
+                    && r.State != ReservationState.RecoveredFlat
                     && r.ExposureGroup == signal.ExposureGroup
                     && r.Direction != signal.Direction)
                     return false;
