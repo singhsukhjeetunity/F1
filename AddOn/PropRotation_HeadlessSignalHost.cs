@@ -1,0 +1,352 @@
+// Manager-owned, CHARTLESS MNQ M1 signal source. NO broker calls.
+// The source uses NinjaTrader's supported BarsRequest AddOn API, not a
+// hidden chart or an unsupported Strategy instance. Local SIM only.
+// NOTE: Mathematical parity to NT8 built-in EMA/ATR/BB must be checked
+// against existing MNQFourModelSignalOnly on the user's real NT8 build.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using NinjaTrader.Cbi;
+using NinjaTrader.Data;
+using PropRotation.Core;
+
+namespace NinjaTrader.NinjaScript.AddOns
+{
+    public sealed class ManagedFourModelBar
+    {
+        public DateTime Time;
+        public double Open, High, Low, Close;
+    }
+
+    // Pure, dependency-free completed-bar computation. No order methods.
+    // Preserve the original four-model publisher's defaults and precedence.
+    public static class ManagedFourModelMath
+    {
+        public static TradeSignal Evaluate(IList<ManagedFourModelBar> bars,
+            int index, Instrument instrument, DateTime nowUtc)
+        {
+            if (bars == null || instrument == null || nowUtc.Kind != DateTimeKind.Utc
+                || index < 114 || index >= bars.Count
+                || instrument.MasterInstrument == null
+                || instrument.MasterInstrument.Name != "MNQ"
+                || instrument.MasterInstrument.TickSize <= 0)
+                return null;
+
+            // Require a current completed bar; never emit an historical
+            // catch-up trade following initial backfill, a feed gap or restart.
+            TimeZoneInfo eastern = TimeZoneInfo.FindSystemTimeZoneById(
+                "Eastern Standard Time");
+            DateTime nowET = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, eastern);
+            DateTime barTime = bars[index].Time;
+            // NinjaTrader user setting must be Eastern (same as original
+            // chart publisher). Do not silently remap arbitrary timezones.
+            if (Math.Abs((nowET - barTime).TotalMinutes) > 2.0)
+                return null;
+            int clock = nowET.Hour * 10000 + nowET.Minute * 100 + nowET.Second;
+            if (clock <= 0 || clock > 155600 || clock >= 160000)
+                return null;
+
+            double[] atr = new double[index+1];
+            double[] emaFast = new double[index+1];
+            double[] emaSlow = new double[index+1];
+            double[] lower = new double[index+1];
+            const int atrPeriod = 14, fastPeriod = 12, slowPeriod = 20;
+            const int bollingerPeriod = 20;
+            const double sigma = 1.0;
+            double fastAlpha = 2.0/(fastPeriod+1);
+            double slowAlpha = 2.0/(slowPeriod+1);
+            double rolling = 0, rollingSquares = 0;
+            for (int i = 0; i <= index; i++)
+            {
+                ManagedFourModelBar current = bars[i];
+                if (current.Close <= 0 || current.High < current.Low)
+                    return null;
+                double tr = current.High-current.Low;
+                if (i > 0)
+                {
+                    double pc = bars[i-1].Close;
+                    tr = Math.Max(tr, Math.Max(Math.Abs(current.High-pc),
+                        Math.Abs(current.Low-pc)));
+                }
+                // NT8 ATR uses Wilder smoothing (1/period) after its
+                // initial running-average period.
+                atr[i] = i == 0 ? tr : i < atrPeriod
+                    ? (atr[i-1]*i+tr)/(i+1)
+                    : (atr[i-1]*(atrPeriod-1)+tr)/atrPeriod;
+                emaFast[i] = i == 0 ? current.Close
+                    : emaFast[i-1] + fastAlpha*(current.Close-emaFast[i-1]);
+                emaSlow[i] = i == 0 ? current.Close
+                    : emaSlow[i-1] + slowAlpha*(current.Close-emaSlow[i-1]);
+                rolling += current.Close;
+                rollingSquares += current.Close*current.Close;
+                if (i >= bollingerPeriod)
+                {
+                    rolling -= bars[i-bollingerPeriod].Close;
+                    rollingSquares -= bars[i-bollingerPeriod].Close*
+                        bars[i-bollingerPeriod].Close;
+                }
+                int count = Math.Min(i+1, bollingerPeriod);
+                double mean = rolling/count;
+                double variance = Math.Max(0, rollingSquares/count-mean*mean);
+                lower[i] = mean - sigma*Math.Sqrt(variance);
+            }
+
+            double currentAtr = atr[index], previousAtr = atr[index-1];
+            if (!Finite(currentAtr) || !Finite(previousAtr)
+                || currentAtr <= 0 || previousAtr <= 0) return null;
+            double[] med = new double[100];
+            for (int i = 0; i < med.Length; i++)
+                med[i] = atr[index-i];
+            Array.Sort(med);
+            double median = (med[49]+med[50])/2.0;
+            bool low = currentAtr <= median, high = currentAtr > median;
+            int m1 = 0, m2 = 0, m3 = 0, m4 = 0;
+
+            if (low)
+            {
+                if (emaFast[index] > emaSlow[index] &&
+                    emaFast[index-1] <= emaSlow[index-1]) m1 = 1;
+                else if (emaFast[index] < emaSlow[index] &&
+                    emaFast[index-1] >= emaSlow[index-1]) m1 = -1;
+            }
+            if (high)
+            {
+                double roc0 = (bars[index].Close-bars[index-2].Close)/currentAtr;
+                double roc1 = (bars[index-1].Close-bars[index-3].Close)/previousAtr;
+                if (roc1 >= -1.5 && roc0 < -1.5) m2 = 1;
+                else if (roc1 <= 1.5 && roc0 > 1.5) m2 = -1;
+            }
+            if (bars[index-1].Close >= lower[index-1] &&
+                bars[index].Close < lower[index]) m3 = -1;
+            if (low)
+            {
+                double body = bars[index].Close-bars[index].Open;
+                if (body >= currentAtr) m4 = 1;
+                else if (-body >= currentAtr) m4 = -1;
+            }
+            int model = 0, direction = 0;
+            if (m1 != 0) { model=1; direction=m1; }
+            else if (m2 != 0) { model=2; direction=m2; }
+            else if (m3 != 0) { model=3; direction=m3; }
+            else if (m4 != 0) { model=4; direction=m4; }
+            if (model == 0) return null;
+
+            double multiplier = model == 1 ? 3.0 : model == 2
+                ? 2.5 : model == 3 ? 3.0 : 4.0;
+            double tick = instrument.MasterInstrument.TickSize;
+            int stopTicks = Math.Max(1,(int)Math.Ceiling(
+                Math.Max(2.0,currentAtr*multiplier)/tick-1e-10));
+            int targetTicks = Math.Max(1,(int)Math.Round(stopTicks*1.5,
+                MidpointRounding.AwayFromZero));
+            return new TradeSignal
+            {
+                Id="4M|"+instrument.FullName+"|"+barTime.Ticks+"|M"+
+                    model+"|"+(direction==1?"L":"S"),
+                StrategyId="MNQ-FourModel-M"+model,
+                Instrument=instrument.FullName,
+                ExposureGroup="NQ",
+                TradingDay=nowET.ToString("yyyy-MM-dd"),
+                Direction=direction==1?TradeSide.Long:TradeSide.Short,
+                CreatedUtc=nowUtc,
+                StopPoints=(decimal)(stopTicks*tick),
+                TargetPoints=(decimal)(targetTicks*tick),
+                TickSize=(decimal)tick,
+                PointValue=(decimal)instrument.MasterInstrument.PointValue,
+                RoundTripCommissionPerContract=1.50m,
+                ExpectedSlippageTicksPerSide=2m,
+                SessionAndNewsVerified=false
+            };
+        }
+
+        private static bool Finite(double x)
+        {
+            return !Double.IsNaN(x) && !Double.IsInfinity(x);
+        }
+    }
+
+    // The AddOn owns this subscription, even when the management window
+    // closes. Start never sends a broker order. Reopening a window never
+    // creates another BarsRequest. A stop/disconnect shuts down signals.
+    public sealed class PropRotationManagedSignalHost : IDisposable
+    {
+        public const string FourModelId = "MNQ-FOUR-MODEL";
+        private readonly object gate = new object();
+        private readonly Func<DateTime> utcClock;
+        private BarsRequest request;
+        private Instrument instrument;
+        private int generation;
+        private bool running, ready, disposed;
+        private DateTime lastClosedBar = DateTime.MinValue;
+        private DateTime lastTickUtc = DateTime.MinValue;
+        private string status = "STOPPED";
+        public event Action<TradeSignal> SignalReady;
+        public event Action<string> Faulted;
+
+        public PropRotationManagedSignalHost()
+            : this(() => DateTime.UtcNow) { }
+        internal PropRotationManagedSignalHost(Func<DateTime> clock)
+        {
+            utcClock = clock ?? throw new ArgumentNullException("clock");
+        }
+
+        public bool Running { get { lock(gate) return running; } }
+        public bool Ready { get { lock(gate) return ready; } }
+        public string Status { get { lock(gate) return status; } }
+        public string InstrumentName { get { lock(gate)
+            return instrument == null ? "" : instrument.FullName; } }
+        public DateTime LastClosedBar { get { lock(gate) return lastClosedBar; } }
+
+        public void Start(string strategyId, string contract)
+        {
+            if (strategyId != FourModelId)
+                throw new InvalidOperationException("Only the audited Four-Model source is implemented");
+            if (String.IsNullOrWhiteSpace(contract) ||
+                !contract.Trim().StartsWith("MNQ ", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(
+                    "Select an explicit MNQ expiry, e.g. MNQ 03-27. No auto-roll.");
+            lock(gate)
+            {
+                if (disposed) throw new ObjectDisposedException("ManagedSignalHost");
+                if (running) throw new InvalidOperationException(
+                    "Signal source already running; stop before reselecting.");
+                Instrument selected = Instrument.GetInstrument(contract.Trim());
+                if (selected == null || selected.MasterInstrument == null ||
+                    selected.MasterInstrument.Name != "MNQ" ||
+                    selected.MasterInstrument.TickSize <= 0)
+                    throw new InvalidOperationException("Invalid/unknown MNQ futures contract");
+                instrument=selected;
+                generation++;
+                int token=generation;
+                lastClosedBar=DateTime.MinValue;
+                lastTickUtc=DateTime.MinValue;
+                status="LOADING MNQ M1 ETH HISTORY — NO SIGNALS YET";
+                running=true;
+                ready=false;
+                try
+                {
+                    request=new BarsRequest(instrument,3000);
+                    request.BarsPeriod=new BarsPeriod {
+                        BarsPeriodType=BarsPeriodType.Minute, Value=1 };
+                    request.TradingHours=TradingHours.Get("CME US Index Futures ETH");
+                    if (request.TradingHours==null)
+                        throw new InvalidOperationException(
+                            "Missing CME US Index Futures ETH trading-hours template");
+                    request.Update+=OnUpdate;
+                    request.Request((bars,error,message) =>
+                    {
+                        string fail=null;
+                        lock(gate)
+                        {
+                            if (!running || generation != token) return;
+                            if (error != ErrorCode.NoError ||
+                                bars == null || bars.Bars == null ||
+                                bars.Bars.Count < 116)
+                            {
+                                fail="MNQ M1 history unavailable: " +
+                                    error + " " + message;
+                            }
+                            else
+                            {
+                                // No historical catch-up signals on START.
+                                // A new completed real-time bar is required.
+                                lastClosedBar=bars.Bars.GetTime(bars.Bars.Count-2);
+                                ready=true;
+                                status="RUNNING — awaiting NEXT completed MNQ M1 bar";
+                            }
+                        }
+                        if (fail != null) Fail(fail);
+                    });
+                }
+                catch(Exception ex)
+                {
+                    StopInternal("START FAILED: "+ex.Message);
+                    throw;
+                }
+            }
+        }
+
+        // BarsRequest events may update the forming bar multiple times.
+        // Evaluate exactly the PREVIOUS bar on the first update to a new
+        // M1 bar; never dispatch partial candles or request-history bars.
+        private void OnUpdate(object sender, BarsUpdateEventArgs e)
+        {
+            TradeSignal signal=null;
+            string fail=null;
+            lock(gate)
+            {
+                if (!running || !ready || disposed || e==null ||
+                    e.BarsSeries==null || !Object.ReferenceEquals(sender,request))
+                    return;
+                try
+                {
+                    int closed=e.BarsSeries.Count-2;
+                    if(closed < 114) return;
+                    DateTime time=e.BarsSeries.GetTime(closed);
+                    if(time <= lastClosedBar) return;
+                    lastClosedBar=time;
+                    DateTime now=utcClock();
+                    if(now.Kind!=DateTimeKind.Utc)
+                        throw new InvalidOperationException("Managed source clock not UTC");
+                    lastTickUtc=now;
+                    var bars=new List<ManagedFourModelBar>(closed+1);
+                    for(int i=0;i<=closed;i++)
+                        bars.Add(new ManagedFourModelBar {
+                            Time=e.BarsSeries.GetTime(i),
+                            Open=e.BarsSeries.GetOpen(i),
+                            High=e.BarsSeries.GetHigh(i),
+                            Low=e.BarsSeries.GetLow(i),
+                            Close=e.BarsSeries.GetClose(i)
+                        });
+                    signal=ManagedFourModelMath.Evaluate(bars,closed,instrument,now);
+                    status="RUNNING — last completed bar "+
+                        time.ToString("yyyy-MM-dd HH:mm")+
+                        (signal==null ? " (no setup)" : " (qualified signal)");
+                }
+                catch(Exception ex) { fail=ex.Message; }
+            }
+            if (fail!=null) { Fail(fail); return; }
+            if (signal!=null)
+            {
+                try { Action<TradeSignal> handler=SignalReady;
+                    if(handler!=null && Running) handler(signal);
+                }
+                catch(Exception ex) { Fail("Signal dispatch failed: "+ex.Message); }
+            }
+        }
+
+        private void Fail(string message)
+        {
+            lock(gate) StopInternal("FAULT — "+message);
+            Action<string> handler=Faulted;
+            if (handler!=null) handler(message);
+        }
+
+        public void Stop()
+        {
+            lock(gate) StopInternal("STOPPED — MANUAL REARM REQUIRED");
+        }
+        private void StopInternal(string reason)
+        {
+            running=false;
+            ready=false;
+            generation++;
+            status=reason;
+            BarsRequest old=request;request=null;
+            if(old!=null)
+            {
+                old.Update-=OnUpdate;
+                old.Dispose();
+            }
+            instrument=null;
+        }
+        public void Dispose()
+        {
+            lock(gate)
+            {
+                if(disposed)return;
+                disposed=true;
+                StopInternal("DISPOSED");
+            }
+        }
+    }
+}
