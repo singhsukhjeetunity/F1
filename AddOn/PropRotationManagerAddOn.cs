@@ -869,14 +869,28 @@ namespace NinjaTrader.NinjaScript.AddOns
             rotationSummary.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(rotationSummary);
             panel.Children.Add(Note("Trades"));
-            reservationsGrid.AutoGenerateColumns = true;
+            reservationsGrid.AutoGenerateColumns = false;
             reservationsGrid.IsReadOnly = true;
+            AddAccountColumn(reservationsGrid, "Time", "Time", 125);
+            AddAccountColumn(reservationsGrid, "SIM", "Account", 110);
+            AddAccountColumn(reservationsGrid, "Side", "Side", 75);
+            AddAccountColumn(reservationsGrid, "Qty", "Contracts", 60);
+            AddAccountColumn(reservationsGrid, "Risk $", "CashRisk", 90);
+            AddAccountColumn(reservationsGrid, "Status", "State", 125);
+            AddAccountColumn(reservationsGrid, "Note", "Note", 350);
             reservationsGrid.MinHeight = 215;
             reservationsGrid.MaxHeight = 320;
             panel.Children.Add(reservationsGrid);
             panel.Children.Add(Note("Signals"));
-            signalAuditGrid.AutoGenerateColumns = true;
+            signalAuditGrid.AutoGenerateColumns = false;
             signalAuditGrid.IsReadOnly = true;
+            AddAccountColumn(signalAuditGrid, "UTC", "Utc", 170);
+            AddAccountColumn(signalAuditGrid, "Model", "Source", 170);
+            AddAccountColumn(signalAuditGrid, "MNQ", "Instrument", 110);
+            AddAccountColumn(signalAuditGrid, "Side", "Direction", 75);
+            AddAccountColumn(signalAuditGrid, "Stop", "StopPts", 70);
+            AddAccountColumn(signalAuditGrid, "Target", "TargetPts", 80);
+            AddAccountColumn(signalAuditGrid, "Outcome", "Result", 370);
             signalAuditGrid.MinHeight = 300;
             signalAuditGrid.MaxHeight = 460;
             panel.Children.Add(signalAuditGrid);
@@ -1507,8 +1521,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                 .OrderByDescending(x => x.ReservedUtc).Take(100)
                 .Select(x => new ReservationRow
                 {
+                    Time = x.ReservedUtc.ToString("MM-dd HH:mm"),
                     SignalId = x.SignalId,
-                    Account = x.AccountId,
+                    Account = s.Accounts.Where(a=>a.Id==x.AccountId)
+                        .Select(a=>a.BrokerAccountId.Split(':').Last().Trim())
+                        .FirstOrDefault() ?? "SIM",
                     Side = x.Direction.ToString(),
                     Contracts = x.Contracts,
                     CashRisk = x.CashRisk,
@@ -1557,6 +1574,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         public sealed class ReservationRow
         {
             public string SignalId { get; set; }
+            public string Time { get; set; }
             public string Account { get; set; }
             public string Side { get; set; }
             public int Contracts { get; set; }
