@@ -558,6 +558,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             // NinjaTrader skins can render white default button text on a
             // light custom background. Set BOTH content and button colors
             // explicitly, independent of the active NT8 theme.
+            bool neutral = text == "Stop Trading";
             var b = new Button
             {
                 Content = new TextBlock
@@ -569,14 +570,58 @@ namespace NinjaTrader.NinjaScript.AddOns
                     TextAlignment = TextAlignment.Center
                 },
                 Foreground = Brushes.White,
-                Background = danger ? Palette("#9F2841") : Palette("#166F9E"),
-                BorderBrush = danger ? Palette("#C94A60") : Palette("#3091BD"),
+                Background = neutral ? Palette("#334155") :
+                    danger ? Palette("#9F2841") : Palette("#166F9E"),
+                BorderBrush = neutral ? Palette("#64748B") :
+                    danger ? Palette("#C94A60") : Palette("#3091BD"),
                 BorderThickness = new Thickness(1),
-                MinWidth = 110,
+                MinWidth = 104,
                 MinHeight = 42,
+                HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(5, 3, 5, 3),
-                Padding = new Thickness(16, 9, 16, 9)
+                Padding = new Thickness(15, 8, 15, 8),
+                Cursor = System.Windows.Input.Cursors.Hand
             };
+            var template = new ControlTemplate(typeof(Button));
+            var chrome = new FrameworkElementFactory(typeof(Border));
+            chrome.Name = "chrome";
+            chrome.SetValue(Border.CornerRadiusProperty,new CornerRadius(11));
+            chrome.SetBinding(Border.BackgroundProperty,
+                new Binding("Background") {
+                    RelativeSource = RelativeSource.TemplatedParent
+                });
+            chrome.SetBinding(Border.BorderBrushProperty,
+                new Binding("BorderBrush") {
+                    RelativeSource = RelativeSource.TemplatedParent
+                });
+            chrome.SetBinding(Border.BorderThicknessProperty,
+                new Binding("BorderThickness") {
+                    RelativeSource = RelativeSource.TemplatedParent
+                });
+            chrome.SetBinding(Border.PaddingProperty,
+                new Binding("Padding") {
+                    RelativeSource = RelativeSource.TemplatedParent
+                });
+            var content = new FrameworkElementFactory(typeof(ContentPresenter));
+            content.SetValue(ContentPresenter.HorizontalAlignmentProperty,
+                HorizontalAlignment.Center);
+            content.SetValue(ContentPresenter.VerticalAlignmentProperty,
+                VerticalAlignment.Center);
+            content.SetValue(ContentPresenter.RecognizesAccessKeyProperty, true);
+            chrome.AppendChild(content);
+            template.VisualTree = chrome;
+            var hover = new Trigger {
+                Property = Button.IsMouseOverProperty, Value = true
+            };
+            hover.Setters.Add(new Setter(Border.BorderBrushProperty,
+                Palette("#E2E8F0"), "chrome"));
+            template.Triggers.Add(hover);
+            var disabled = new Trigger {
+                Property = Button.IsEnabledProperty, Value = false
+            };
+            disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.42));
+            template.Triggers.Add(disabled);
+            b.Template = template;
             b.Click += (sender, args) =>
             {
                 try { action(); }
