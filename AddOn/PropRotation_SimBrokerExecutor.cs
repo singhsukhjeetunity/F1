@@ -227,7 +227,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     throw new InvalidOperationException("Unresolved simulation positions/orders");
                 if (engine.Snapshot().Reservations.Any(r =>
                     r.State != ReservationState.Completed
-                    && r.State != ReservationState.Cancelled))
+                    && r.State != ReservationState.Cancelled
+                    && r.State != ReservationState.RecoveredFlat))
                     throw new InvalidOperationException(
                         "Old reservation requires manual broker reconciliation before arming");
                 RefreshBrokerStates();
