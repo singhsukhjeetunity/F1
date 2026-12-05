@@ -30,9 +30,11 @@ namespace NinjaTrader.NinjaScript.AddOns
         private PropRotationManagerWindow managerWindow;
         private RotationEngine engine;
         private PropRotationSimExecutor simExecutor;
+        private PropRotationManagedSignalHost managedSignals;
         private DispatcherTimer executionTimer;
         internal static RotationEngine SharedEngine;
         internal static PropRotationSimExecutor SharedSimExecutor;
+        internal static PropRotationManagedSignalHost SharedManagedSignals;
         private string startupError = "";
 
         protected override void OnStateChange()
@@ -55,6 +57,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                     SharedEngine = engine;
                     simExecutor = new PropRotationSimExecutor(engine);
                     SharedSimExecutor = simExecutor;
+                    managedSignals = new PropRotationManagedSignalHost();
+                    SharedManagedSignals = managedSignals;
+                    managedSignals.SignalReady += OnManagedSignal;
+                    managedSignals.Faulted += OnManagedFault;
                     SignalBus.SignalPublished += OnNeutralSignal;
                     NinjaTrader.Core.Globals.RandomDispatcher.BeginInvoke(new Action(() =>
                     {
@@ -78,6 +84,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                     engine = null;
                     SharedEngine = null;
                     SharedSimExecutor = null;
+                    if (managedSignals != null) managedSignals.Dispose();
+                    managedSignals = null;
+                    SharedManagedSignals = null;
                     if (simExecutor != null) simExecutor.Dispose();
                     simExecutor = null;
                 }
@@ -85,6 +94,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             else if (State == State.Terminated)
             {
                 SignalBus.SignalPublished -= OnNeutralSignal;
+                if (managedSignals != null)
+                {
+                    managedSignals.SignalReady -= OnManagedSignal;
+                    managedSignals.Faulted -= OnManagedFault;
+                    managedSignals.Dispose();
+                }
+                managedSignals = null;
+                SharedManagedSignals = null;
                 if (executionTimer != null) executionTimer.Stop();
                 if (simExecutor != null)
                 {
@@ -104,10 +121,31 @@ namespace NinjaTrader.NinjaScript.AddOns
         private void OnNeutralSignal(object sender, SignalEventArgs e)
         {
             if (engine == null || e == null || e.Signal == null) return;
-            // Local-simulation executor enforces Account.Provider == Provider.Simulator
-            // == Simulation and per-account approvals. Real/live route blocked.
+            // A legacy chart publisher cannot create duplicate signal
+            // routing while the manager owns the strategy.
+            if (managedSignals != null && managedSignals.Running)
+            {
+                engine.ObserveSignal(e.Signal,
+                    "BLOCKED: chart publisher; manager owns strategy");
+                return;
+            }
             if (simExecutor != null) simExecutor.ReceiveSignal(e.Signal);
             else engine.ObserveSignal(e.Signal, "BLOCKED: SIM executor missing");
+        }
+
+        private void OnManagedSignal(TradeSignal signal)
+        {
+            if (signal == null || managedSignals == null ||
+                !managedSignals.Running || !managedSignals.Ready) return;
+            if (simExecutor != null) simExecutor.ReceiveSignal(signal);
+            else if (engine != null)
+                engine.ObserveSignal(signal, "BLOCKED: SIM executor missing");
+        }
+
+        private void OnManagedFault(string reason)
+        {
+            // Fail closed: leave existing protective orders under polling.
+            if (simExecutor != null) simExecutor.StopNew();
         }
 
         protected override void OnWindowCreated(Window window)
@@ -156,7 +194,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     managerWindow.Activate();
                     return;
                 }
-                managerWindow = new PropRotationManagerWindow(engine, simExecutor);
+                managerWindow = new PropRotationManagerWindow(engine, simExecutor,
+                    managedSignals);
                 managerWindow.Closed += (o, args) => managerWindow = null;
                 managerWindow.Show();
             }));
@@ -199,6 +238,7 @@ namespace NinjaTrader.NinjaScript.AddOns
     {
         private readonly RotationEngine engine;
         private readonly PropRotationSimExecutor simExecutor;
+        private readonly PropRotationManagedSignalHost managedSignals;
         private readonly DispatcherTimer timer;
         private readonly DataGrid accountsGrid = new DataGrid();
         private readonly DataGrid reservationsGrid = new DataGrid();
@@ -206,6 +246,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBlock status = new TextBlock();
         private readonly TextBlock accountsSummary = new TextBlock();
         private readonly TextBlock rotationSummary = new TextBlock();
+        private readonly TextBlock managedSourceStatus = new TextBlock();
+        private readonly ComboBox managedStrategyChoice = new ComboBox();
+        private readonly TextBox managedContract = Field("", 125);
         private readonly TextBlock riskSummary = new TextBlock();
         private readonly TextBlock brokerNames = new TextBlock();
 
@@ -241,15 +284,22 @@ namespace NinjaTrader.NinjaScript.AddOns
         // NinjaTrader requires an NTWindow subclass with a parameterless constructor.
         public PropRotationManagerWindow() : this(
             PropRotationManagerAddOn.SharedEngine,
-            PropRotationManagerAddOn.SharedSimExecutor) { }
+            PropRotationManagerAddOn.SharedSimExecutor,
+            PropRotationManagerAddOn.SharedManagedSignals) { }
 
         public PropRotationManagerWindow(RotationEngine instance,
             PropRotationSimExecutor sim)
+            : this(instance, sim, PropRotationManagerAddOn.SharedManagedSignals) { }
+
+        public PropRotationManagerWindow(RotationEngine instance,
+            PropRotationSimExecutor sim,
+            PropRotationManagedSignalHost source)
         {
             if (instance == null)
                 throw new InvalidOperationException("Manager state unavailable. Fail closed.");
             engine = instance;
             simExecutor = sim;
+            managedSignals = source;
             Caption = "Futures Prop Manager | LOCAL SIM EXECUTION";
             Width = 1400;
             Height = 820;
@@ -551,6 +601,30 @@ namespace NinjaTrader.NinjaScript.AddOns
                 private UIElement BuildRotation()
         {
             var panel = Page();
+            panel.Children.Add(Note("Choose a strategy and MNQ expiry, then start the manager. "
+                + "No chart or external strategy activation is needed. LOCAL SIM only."));
+            var controls = new WrapPanel { Margin = new Thickness(4) };
+            managedStrategyChoice.Width = 235;
+            managedStrategyChoice.Margin = new Thickness(4);
+            managedStrategyChoice.ItemsSource =
+                new[] { "MNQ Four-Model (1-minute)" };
+            managedStrategyChoice.SelectedIndex = 0;
+            Add(controls, "Strategy", managedStrategyChoice);
+            managedContract.Text = managedSignals == null ? "" :
+                managedSignals.InstrumentName;
+            Add(controls, "MNQ expiry", managedContract);
+            controls.Children.Add(ActionButton(
+                "START OPERATION", StartManagedOperation, false));
+            controls.Children.Add(ActionButton(
+                "STOP NEW ENTRIES", StopManagedOperation, true));
+            panel.Children.Add(controls);
+            managedSourceStatus.Margin = new Thickness(8, 4, 8, 8);
+            managedSourceStatus.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(managedSourceStatus);
+            panel.Children.Add(Note("Use the exact MNQ contract shown in NinjaTrader "
+                + "(example: MNQ 03-27). History is only for warm-up and never places "
+                + "orders. Disable the old chart signal publisher while using this mode. "
+                + "STOP does not cancel protective orders."));
             panel.Children.Add(Note("Completed MNQ M1 signals are dynamically assigned to one approved LOCAL SIM account. Each SIM fill receives its own OCO stop/target. This is NOT real prop execution."));
             rotationSummary.Margin = new Thickness(8, 8, 8, 5);
             rotationSummary.TextWrapping = TextWrapping.Wrap;
@@ -566,6 +640,36 @@ namespace NinjaTrader.NinjaScript.AddOns
             signalAuditGrid.MinHeight = 210;
             panel.Children.Add(signalAuditGrid);
             return panel;
+        }
+
+        private void StartManagedOperation()
+        {
+            if (managedSignals == null || simExecutor == null)
+                throw new InvalidOperationException(
+                    "Manager signal source or SIM executor unavailable");
+            if (managedStrategyChoice.SelectedIndex != 0)
+                throw new InvalidOperationException("Unsupported strategy");
+            if (managedSignals.Running)
+                throw new InvalidOperationException("Already running");
+            try
+            {
+                managedSignals.Start(PropRotationManagedSignalHost.FourModelId,
+                    managedContract.Text);
+                if (!simExecutor.Armed) simExecutor.Arm();
+            }
+            catch
+            {
+                managedSignals.Stop();
+                throw;
+            }
+            Refresh();
+        }
+
+        private void StopManagedOperation()
+        {
+            if (managedSignals != null) managedSignals.Stop();
+            if (simExecutor != null) simExecutor.StopNew();
+            Refresh();
         }
 
         private UIElement BuildRisk()
@@ -978,6 +1082,11 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void Refresh()
         {
+            managedSourceStatus.Text = managedSignals == null ?
+                "MANAGED SOURCE UNAVAILABLE" :
+                "Strategy: " + managedSignals.Status +
+                (managedSignals.InstrumentName == "" ? "" :
+                    " | " + managedSignals.InstrumentName);
             RefreshAvailableAccounts();
             EngineState s = engine.Snapshot();
             status.Foreground = Brushes.DarkRed;
