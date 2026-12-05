@@ -124,6 +124,9 @@ namespace PropRotation.Core
         public bool ManuallyEnabled { get; set; }
         // Additional opt-in for LOCAL NinjaTrader simulator routing, never live.
         public bool LocalSimApproved { get; set; }
+        // Opt-in to TEST reference rules on local Sim### accounts only.
+        // NOT verified prop eligibility, automation permission, or payout.
+        public bool LocalSimAssumptionsAccepted { get; set; }
         public decimal LocalSimDayOpeningCash { get; set; }
         public bool PermissionsConfirmed { get; set; }
         public bool RuleSettingsConfirmed { get; set; }
