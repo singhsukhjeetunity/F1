@@ -358,6 +358,16 @@ namespace PropRotation.CompileCheck
             string front=PropRotationManagedSignalHost.ResolveFrontMonth(utc);
             Verify(front.StartsWith("MNQ ") && front.Length==9,
                 "NT8 GetNextExpiry selects explicit MNQ front month");
+            NinjaTrader.Cbi.Instrument.MonthNameOnly=true;
+            try
+            {
+                string named=PropRotationManagedSignalHost.ResolveFrontMonth(utc);
+                Verify(named.StartsWith("MNQ ") &&
+                    named.Length==9 &&
+                    Char.IsLetter(named[4]),
+                    "month-name MNQ DEC26-style instruments auto-resolve");
+            }
+            finally { NinjaTrader.Cbi.Instrument.MonthNameOnly=false; }
             int events=0;
             using(var host=new PropRotationManagedSignalHost(() => utc))
             {
