@@ -1184,11 +1184,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                 AccountRecord existing = engine.Snapshot().Accounts.FirstOrDefault(
                     a => a.BrokerAccountId == key &&
                         a.Status != AccountStatus.Closed);
-                if (existing != null &&
-                    (existing.ProfileId != p.Id || existing.Stage != stage))
+                // Existing accounts retain their original chosen firm
+                // template and stage. Re-adding can safely resume a
+                // previously paused LOCAL SIM without an ID mismatch.
+                FirmProfile accountProfile = existing == null ? p :
+                    AccountRules.ProfileFor(engine.Snapshot(), existing);
+                if (accountProfile == null)
                 {
-                    failures.Add(key + ": already tracked with a different "
-                        + "template or stage; no silent overwrite");
+                    failures.Add(key + ": saved firm template missing");
                     continue;
                 }
                 if (existing == null)
@@ -1221,9 +1224,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 else already++;
                 // Safe bulk approval: only explicitly connected LOCAL
                 // NinjaTrader Simulator accounts using a SIM-ready profile.
-                // This NEVER arms or sends any order; ARM remains manual.
+                // This never sends an order; Start Trading remains explicit.
                 ObservedAccount broker = ReadOnlyAccountTelemetry.Snapshot(key);
-                if (!p.Reviewed || !broker.CandidateLocalSim ||
+                if (!accountProfile.Reviewed || !broker.CandidateLocalSim ||
                     !broker.SnapshotRead || broker.Positions != 0 ||
                     broker.WorkingOrders != 0 || simExecutor == null)
                 {
@@ -1254,7 +1257,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (failures.Count > 0)
                 summary += "\n\nReview these accounts (not auto-approved):\n" +
                     String.Join("\n", failures.Take(8).ToArray());
-            summary += "\n\nNo new orders are sent until you explicitly ARM SIM routing.";
+            summary += "\n\nYour saved firm templates were preserved. "
+                + "Click Start Trading to begin local SIM operation.";
             MessageBox.Show(summary, "Account setup",
                 MessageBoxButton.OK, failures.Count > 0 ?
                 MessageBoxImage.Warning : MessageBoxImage.Information);
