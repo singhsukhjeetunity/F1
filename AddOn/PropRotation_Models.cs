@@ -464,6 +464,40 @@ namespace PropRotation.Core
                             DrawdownKind.EndOfDayTrailing,
                             consistency / 100m, consistency == 40 ? 3 : 2,
                             lucidFlex, consistency + "% DLL " + (dll ? "on" : "off"));
+                        // Published LucidFlex 2026 funded rules. These are
+                        // reference values, NOT approval to route prop orders.
+                        // Source: /12945808-lucidflex-scaling-plan and
+                        // /12945796-lucidflex-payouts, dated 2026-05/07.
+                        p.LockedFloorOffset=100m;
+                        p.FundedStartingMicro= i==1 ? 20 : i==2 ? 30 : 40;
+                        p.FundedMiddleMicro= i==1 ? 30 : i==2 ? 40 : 50;
+                        p.FundedMiddleIncreaseProfit=1000m;
+                        p.FundedHigherMicro= i==1 ? 40 : i==2 ? 60 : 100;
+                        p.FundedIncreaseProfit= i==1 ? 2000m :
+                            i==2 ? 3000m : 4500m;
+                        p.FundedScalingTiers=new List<FundedScalingTier>();
+                        int[] micros = i==1 ? new[]{20,30,40} :
+                            i==2 ? new[]{30,40,50,60} :
+                                new[]{40,50,60,80,100};
+                        int[] thresholds = i==1 ? new[]{0,1000,2000} :
+                            i==2 ? new[]{0,1000,2000,3000} :
+                                new[]{0,1000,2000,3000,4500};
+                        for(int tier=0;tier<micros.Length;tier++)
+                            p.FundedScalingTiers.Add(new FundedScalingTier{
+                                ProfitThreshold=thresholds[tier],
+                                MaxMicro=micros[tier]
+                            });
+                        p.ProfitableDaysForPayout=5;
+                        p.QualifyingDayProfit=i==1 ? 150m : i==2 ? 200m : 250m;
+                        p.MinimumPayout=500m;
+                        p.MaximumPayout=i==1 ? 2000m : i==2 ? 2500m : 3000m;
+                        p.PayoutFraction=0.50m;
+                        p.TraderSplit=0.90m;
+                        p.MaxPayoutsBeforeLive=5;
+                        p.TemplateNotes="Published LucidFlex scaling/payout "
+                            +"references (2026). Checkout DLL, trading "
+                            +"permissions and live provider risk remain "
+                            +"unverified until separately reviewed.";
                         presets.Add(p);
                     }
                 }
