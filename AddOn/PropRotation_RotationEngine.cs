@@ -728,17 +728,19 @@ namespace PropRotation.Core
                 if (profile == null)
                     throw new InvalidOperationException("Saved template not found");
                 Uri official, supplied;
-                if (!Uri.TryCreate(profile.OfficialRulesUrl,UriKind.Absolute,
-                    out official) ||
-                    !Uri.TryCreate(evidence.SourceUrl,UriKind.Absolute,
-                        out supplied) ||
-                    official.Scheme != Uri.UriSchemeHttps ||
-                    supplied.Scheme != Uri.UriSchemeHttps ||
-                    !String.Equals(official.Host,supplied.Host,
-                        StringComparison.OrdinalIgnoreCase))
+                if (!Uri.TryCreate(evidence.SourceUrl,UriKind.Absolute,
+                        out supplied) || supplied.Scheme != Uri.UriSchemeHttps ||
+                    supplied.IsLoopback)
                     throw new InvalidOperationException(
-                        "Rule evidence must link to the same official "
-                        +"provider documentation host as the saved template");
+                        "Provide an HTTPS official rule documentation source");
+                bool hasSavedUrl=Uri.TryCreate(profile.OfficialRulesUrl,
+                    UriKind.Absolute,out official);
+                if (hasSavedUrl && (official.Scheme != Uri.UriSchemeHttps ||
+                    !String.Equals(official.Host,supplied.Host,
+                        StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException(
+                        "Rule evidence must match the official source host "
+                        +"of this saved template");
                 if (profile.EvaluationProfitTarget <= 0 ||
                     profile.MaxLoss <= 0 || profile.MaxLoss >= profile.AccountSize ||
                     profile.EvaluationMaxMicro <= 0 ||
@@ -746,8 +748,11 @@ namespace PropRotation.Core
                     profile.MinimumTradingDays < 0)
                     throw new InvalidOperationException(
                         "Template risk/size/account fields are incomplete");
-                // Operator-provided evidence does not turn user-created
-                // templates into official broker permissions.
+                // For a custom template without a source, the operator
+                // must supply its official URL. It is a self-attested
+                // reference, not an independent provider verification.
+                if (!hasSavedUrl)
+                    profile.OfficialRulesUrl=evidence.SourceUrl;
                 profile.RuleReview = evidence;
                 Commit(draft);
             }
