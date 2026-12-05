@@ -807,6 +807,77 @@ namespace NinjaTrader.NinjaScript.AddOns
                     "SIM-ready" : "Tracking only");
         }
 
+        // Health dot is separately colored; the account name remains
+        // readable white against the purple data grid at all times.
+        private static void AddHealthAccountColumn(DataGrid table)
+        {
+            var cell = new DataTemplate();
+            var line = new FrameworkElementFactory(typeof(StackPanel));
+            line.SetValue(StackPanel.OrientationProperty,Orientation.Horizontal);
+            var dot = new FrameworkElementFactory(typeof(TextBlock));
+            dot.SetValue(TextBlock.TextProperty,"●");
+            dot.SetValue(TextBlock.FontSizeProperty,19.0);
+            dot.SetValue(TextBlock.MarginProperty,new Thickness(4,0,9,0));
+            dot.SetBinding(TextBlock.ForegroundProperty,
+                new Binding("HealthBrush"));
+            dot.SetBinding(FrameworkElement.ToolTipProperty,
+                new Binding("HealthReason"));
+            line.AppendChild(dot);
+            var name = new FrameworkElementFactory(typeof(TextBlock));
+            name.SetBinding(TextBlock.TextProperty,new Binding("BrokerAccount"));
+            name.SetValue(TextBlock.ForegroundProperty,Brushes.White);
+            name.SetValue(TextBlock.VerticalAlignmentProperty,
+                VerticalAlignment.Center);
+            line.AppendChild(name);
+            cell.VisualTree=line;
+            table.Columns.Add(new DataGridTemplateColumn {
+                Header="Account", CellTemplate=cell, Width=new DataGridLength(155)
+            });
+        }
+
+        private static void Health(EngineState state,AccountRecord a,
+            FirmProfile p, ObservedAccount broker, bool trading,
+            out string level,out string reason,out Brush brush)
+        {
+            string status="Ready", detail="Trading permitted";
+            if(a.Status==AccountStatus.Failed ||
+                a.Status==AccountStatus.Closed ||
+                (p!=null && a.Equity>0 && a.Equity<=a.DrawdownFloor))
+            { status="Blocked";detail="Loss limit or closed account"; }
+            else if(broker==null || !broker.SnapshotRead)
+            { status="Blocked";detail="Broker snapshot unavailable / disconnected"; }
+            else if(broker.UnknownOrders!=0)
+            { status="Blocked";detail="Unknown broker order"; }
+            else if(p==null)
+            { status="Blocked";detail="Missing firm template"; }
+            else if(!broker.CandidateLocalSim)
+            { status="Restricted";detail="Evaluation routing not yet validated"; }
+            else if(!a.LocalSimApproved || !a.ManuallyEnabled ||
+                a.Status!=AccountStatus.Active)
+            { status="Restricted";detail="Paused / SIM approval required"; }
+            else if(a.OpenPositions!=0 || a.WorkingOrders!=0)
+            { status="Restricted";detail="Position or orders being managed"; }
+            else if(a.TodayTradeCount>=state.Settings.TradesPerAccountPerDay)
+            { status="Restricted";detail="Daily trade limit reached"; }
+            else if(!trading)
+            { status="Restricted";detail="Strategy stopped"; }
+            else if(!a.BrokerReconciled || !a.BrokerDataAuthoritative)
+            { status="Blocked";detail="Broker state not reconciled"; }
+            else if(p.RuleReview==null ||
+                !p.RuleReview.Current(DateTime.UtcNow))
+            { status="Restricted";detail=p.Reviewed ?
+                "Rule review due (source checklist)" :
+                "Reference rules: 10 MNQ cap until reviewed"; }
+            else if(a.FrozenScalingMicroContracts <
+                Math.Max(1,p.EvaluationMaxMicro))
+            { status="Restricted";detail="Funded scaling tier limits contracts"; }
+            level=status;
+            reason=detail;
+            brush=status=="Ready" ? Palette("#34D399") :
+                status=="Blocked" ? Palette("#FB7185") :
+                Palette("#FBBF24");
+        }
+
         private static void AddAccountColumn(DataGrid table, string title,
             string binding, double width)
         {
@@ -870,7 +941,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             accountsGrid.CanUserDeleteRows = false;
             accountsGrid.SelectionMode = DataGridSelectionMode.Single;
             accountsGrid.MinHeight = 245;
-            AddAccountColumn(accountsGrid, "NinjaTrader account", "BrokerAccount", 215);
+            AddHealthAccountColumn(accountsGrid);
+            AddAccountColumn(accountsGrid,"Health","HealthLabel",105);
             AddAccountColumn(accountsGrid, "Template", "Template", 335);
             AddAccountColumn(accountsGrid, "Stage", "Stage", 92);
             AddAccountColumn(accountsGrid, "Status", "Status", 90);
@@ -878,7 +950,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             AddAccountColumn(accountsGrid, "Trades today", "DailyTrades", 95);
             AddAccountColumn(accountsGrid, "Positions", "OpenPositions", 86);
             AddAccountColumn(accountsGrid, "Orders", "WorkingOrders", 76);
-            AddAccountColumn(accountsGrid, "Connection", "Connection", 255);
+            AddAccountColumn(accountsGrid,"Reason","HealthReason",300);
+            AddAccountColumn(accountsGrid, "Connection", "Connection", 165);
             panel.Children.Add(accountsGrid);
 
             firmChoice.SelectionChanged += (sender, args) =>
@@ -1788,9 +1861,15 @@ namespace NinjaTrader.NinjaScript.AddOns
                 ObservedAccount observed = ReadOnlyAccountTelemetry.Snapshot(a.BrokerAccountId);
                 bool verified = a.BrokerConnected && a.BrokerReconciled
                     && a.BrokerDataAuthoritative;
+                string level,reason;
+                Brush dot;
+                Health(s,a,p,observed,running,out level,out reason,out dot);
                 rows.Add(new AccountRow
                 {
                     AccountId = a.Id,
+                    HealthLabel = level,
+                    HealthReason = reason,
+                    HealthBrush = dot,
                     BrokerAccount = a.BrokerAccountId.Split(':').Last().Trim(),
                     Template = FirmTemplateCatalog.Display(p),
                     Firm = p == null ? "UNKNOWN" : p.Firm,
@@ -1867,6 +1946,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         public sealed class AccountRow
         {
             public string AccountId { get; set; }
+            public string HealthLabel { get; set; }
+            public string HealthReason { get; set; }
+            public Brush HealthBrush { get; set; }
             public string BrokerAccount { get; set; }
             public string Template { get; set; }
             public string Firm { get; set; }
