@@ -298,6 +298,13 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBlock templateSummary = new TextBlock();
         private readonly ComboBox accountStage = new ComboBox();
 
+        private sealed class SizeChoice
+        {
+            public int Value { get; set; }
+            public string Label { get; set; }
+            public override string ToString() { return Label; }
+        }
+
         private sealed class TemplateChoice
         {
             public string Id { get; set; }
@@ -952,8 +959,9 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void LoadRiskSize()
         {
-            if (!(riskSizeChoice.SelectedItem is int)) return;
-            int size = (int)riskSizeChoice.SelectedItem;
+            SizeChoice choice = riskSizeChoice.SelectedItem as SizeChoice;
+            if (choice == null) return;
+            int size = choice.Value;
             RiskBands r = engine.Snapshot().Bands
                 .FirstOrDefault(x => x.AccountSize == size);
             if (r == null)
@@ -990,9 +998,16 @@ namespace NinjaTrader.NinjaScript.AddOns
             var sizes = snap.Bands.Select(x => x.AccountSize)
                 .Concat(snap.Firms.Select(x => x.AccountSize))
                 .Where(x => x > 0).Distinct().OrderBy(x => x).ToArray();
-            riskSizeChoice.ItemsSource=sizes;
-            riskSizeChoice.SelectedItem=sizes.Contains(25000) ? 25000 :
-                (sizes.Length == 0 ? 0 : sizes[0]);
+            var options = sizes.Select(x => new SizeChoice
+            {
+                Value=x,
+                Label="$"+(x % 1000 == 0
+                    ? (x/1000).ToString()+"K"
+                    : x.ToString("N0"))
+            }).ToList();
+            riskSizeChoice.ItemsSource=options;
+            riskSizeChoice.SelectedItem=options.FirstOrDefault(x=>x.Value==25000)
+                ?? options.FirstOrDefault();
             Add(picker,"Account size",riskSizeChoice);
             panel.Children.Add(picker);
 
@@ -1397,9 +1412,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             settings.EvaluationRiskFraction = DecimalInput(evalRisk);
             settings.FundedRiskFraction = DecimalInput(fundedRisk);
             settings.TradesPerAccountPerDay = IntInput(tradesDaily);
-            if (!(riskSizeChoice.SelectedItem is int))
+            SizeChoice choice = riskSizeChoice.SelectedItem as SizeChoice;
+            if (choice == null)
                 throw new InvalidOperationException("Choose account size first.");
-            var bands = new RiskBands((int)riskSizeChoice.SelectedItem,
+            var bands = new RiskBands(choice.Value,
                 DecimalInput(normalMinimum),
                 DecimalInput(recoveryMinimum), DecimalInput(evalMaximum),
                 DecimalInput(fundedMaximum), DecimalInput(safetyReserve));
