@@ -321,7 +321,8 @@ namespace PropRotation.Core
                 bool valid = snap.LocalSimulatorVerified && snap.Connected
                     && snap.Complete && snap.UnknownOrders == 0
                     && snap.Cash > 0 && snap.Equity > 0
-                    && profile != null && profile.Reviewed
+                    && profile != null
+                    && (profile.Reviewed || a.LocalSimAssumptionsAccepted)
                     && snap.Positions >= 0 && snap.WorkingOrders >= 0
                     && (snap.Positions == 0 || (snap.Positions == 1
                         && snap.PositionSide != TradeSide.Flat
@@ -369,10 +370,16 @@ namespace PropRotation.Core
                 a.WorkingOrders = snap.WorkingOrders;
                 a.OpenSide = snap.PositionSide;
                 a.OpenSymbolGroup = snap.PositionExposureGroup;
-                a.BrokerPermittedMicroContracts = a.Stage == AccountStage.Evaluation
+                int baseMicro = a.Stage == AccountStage.Evaluation
                     ? profile.EvaluationMaxMicro : profile.FundedStartingMicro;
-                a.FrozenScalingMicroContracts = a.Stage == AccountStage.Evaluation
-                    ? profile.EvaluationMaxMicro : profile.FundedStartingMicro;
+                if (!profile.Reviewed && a.LocalSimAssumptionsAccepted)
+                {
+                    // No verified funded scaling rules for a reference firm.
+                    // Conservative 10-micro SIM-only test cap; never live.
+                    baseMicro = Math.Min(10, profile.EvaluationMaxMicro);
+                }
+                a.BrokerPermittedMicroContracts = baseMicro;
+                a.FrozenScalingMicroContracts = baseMicro;
                 a.BrokerConnected = true;
                 a.BrokerDataAuthoritative = true;
                 a.BrokerReconciled = true;
@@ -388,6 +395,35 @@ namespace PropRotation.Core
                     a.ManuallyEnabled = false;
                     runtimeArmed = false;
                 }
+                Commit(draft);
+            }
+        }
+
+        // A user may explicitly test UNVERIFIED reference firm economics
+        // only on a connected NinjaTrader local simulator. Actual broker
+        // routing remains absent. Consent does NOT mark profile reviewed.
+        public void ConsentLocalSimReferenceTest(string accountId)
+        {
+            lock(sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation)
+                    throw new InvalidOperationException("Local SIM only");
+                var draft=StateCodec.Copy(state);
+                AccountRecord a=Find(draft,accountId);
+                FirmProfile p=AccountRules.ProfileFor(draft,a);
+                if(p==null || p.AccountSize<1000 || p.MaxLoss<=0 ||
+                    p.EvaluationMaxMicro<=0 ||
+                    a.Status==AccountStatus.Closed ||
+                    a.Status==AccountStatus.Failed)
+                    throw new InvalidOperationException(
+                        "Reference account rules incomplete; cannot test");
+                if(draft.Reservations.Any(r=>r.AccountId==a.Id &&
+                    r.State!=ReservationState.Completed &&
+                    r.State!=ReservationState.Cancelled &&
+                    r.State!=ReservationState.RecoveredFlat))
+                    throw new InvalidOperationException(
+                        "Existing unresolved reservation must be reconciled");
+                a.LocalSimAssumptionsAccepted=true;
                 Commit(draft);
             }
         }
@@ -654,7 +690,7 @@ namespace PropRotation.Core
                 a.TradingDays++;
                 if (a.DayNetProfit > a.LargestProfitDay)
                     a.LargestProfitDay = a.DayNetProfit;
-                if (a.DayNetProfit >= p.QualifyingDayProfit)
+                if (p.Reviewed && a.DayNetProfit >= p.QualifyingDayProfit)
                 {
                     a.QualifyingProfitableDays++;
                     if (a.Stage == AccountStage.Funded)
@@ -670,8 +706,10 @@ namespace PropRotation.Core
             // Funded scaling uses PREVIOUS COMPLETED EOD profit only.
             if (a.Stage == AccountStage.Funded)
             {
-                a.FrozenScalingMicroContracts =
-                    a.Balance - a.InitialBalance >= p.FundedIncreaseProfit
+                a.FrozenScalingMicroContracts = (!p.Reviewed &&
+                    a.LocalSimAssumptionsAccepted)
+                    ? Math.Min(10,p.EvaluationMaxMicro)
+                    : a.Balance - a.InitialBalance >= p.FundedIncreaseProfit
                         ? p.FundedHigherMicro : p.FundedStartingMicro;
                 // Synthetic broker mirror ONLY. A future LIVE adapter must
                 // read the actual confirmed limit; never invent upgrades.
@@ -685,13 +723,13 @@ namespace PropRotation.Core
                 a.Status = AccountStatus.Failed;
                 a.ManuallyEnabled = false;
             }
-            else if (a.Stage == AccountStage.Evaluation &&
+            else if (p.Reviewed && a.Stage == AccountStage.Evaluation &&
                 AccountRules.CanPassEvaluation(a, p))
             {
                 a.Status = AccountStatus.PassedReview;
                 a.ManuallyEnabled = false;
             }
-            else if (a.Stage == AccountStage.Funded &&
+            else if (p.Reviewed && a.Stage == AccountStage.Funded &&
                 AccountRules.CanRequestPayout(a, p))
             {
                 a.Status = AccountStatus.PayoutReview;
