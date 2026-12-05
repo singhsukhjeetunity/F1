@@ -124,6 +124,62 @@ namespace PropRotation.Core
             }
         }
 
+        // Safely switch a NEW, PAUSED local SIM to a saved template.
+        // Existing trades, approved accounts and real brokers can NEVER
+        // be silently retargeted to changed firm economics.
+        public void ChangePausedLocalSimTemplate(string accountId,
+            string profileId, LocalSimulationSnapshot broker)
+        {
+            if (broker == null || !broker.LocalSimulatorVerified ||
+                !broker.Connected || !broker.Complete ||
+                broker.Positions != 0 || broker.WorkingOrders != 0 ||
+                broker.UnknownOrders != 0 || broker.AsOfUtc.Kind != DateTimeKind.Utc ||
+                DateTime.UtcNow.Subtract(broker.AsOfUtc).TotalSeconds > 30)
+                throw new InvalidOperationException(
+                    "Template changes require fresh connected FLAT local SIM");
+            lock(sync)
+            {
+                if(state.Mode != ExecutionMode.Simulation || runtimeArmed)
+                    throw new InvalidOperationException(
+                        "Stop Trading before changing a saved SIM template");
+                var draft=StateCodec.Copy(state);
+                AccountRecord a=Find(draft,accountId);
+                FirmProfile next=draft.Firms.FirstOrDefault(p=>p.Id==profileId);
+                if(next==null || next.MaxLoss<=0 || next.AccountSize<1000 ||
+                    next.EvaluationMaxMicro<=0)
+                    throw new InvalidOperationException(
+                        "Selected template has incomplete risk/contract limits");
+                if(a.BrokerAccountId != broker.AccountId ||
+                    a.Status != AccountStatus.Paused ||
+                    a.LocalSimApproved || a.ManuallyEnabled ||
+                    a.TodayTradeCount != 0 ||
+                    draft.Reservations.Any(r=>r.AccountId==a.Id))
+                    throw new InvalidOperationException(
+                        "Only a never-traded, paused, unapproved SIM can change template");
+                if(Math.Abs(broker.Cash-next.AccountSize)>1m ||
+                    Math.Abs(broker.Equity-next.AccountSize)>1m)
+                    throw new InvalidOperationException(
+                        "SIM cash must match the template account size");
+                a.ProfileId=next.Id;
+                a.InitialBalance=next.AccountSize;
+                a.Balance=broker.Cash;
+                a.Equity=broker.Equity;
+                a.RealizedPnl=0m;
+                a.UnrealizedPnl=0m;
+                a.DrawdownFloor=next.AccountSize-next.MaxLoss;
+                a.PeakEndOfDayBalance=next.AccountSize;
+                a.PeakIntradayEquity=next.AccountSize;
+                a.LocalSimDayOpeningCash=next.AccountSize;
+                a.BrokerReconciled=false;
+                a.BrokerDataAuthoritative=false;
+                a.LastBrokerUpdateUtc=default(DateTime);
+                a.LocalSimAssumptionsAccepted=false;
+                a.BrokerPermittedMicroContracts=0;
+                a.FrozenScalingMicroContracts=0;
+                Commit(draft);
+            }
+        }
+
         // Dedicated local SIM trade-day rollover. Unlike Monte Carlo's
         // BeginTradingDay, this NEVER fabricates broker confirmations.
         public void BeginLocalSimulationDay(string day, DateTime nowUtc)
