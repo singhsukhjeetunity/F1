@@ -273,8 +273,11 @@ namespace PropRotation.CompileCheck
                     for (int i=0; i<labels.Length; i++)
                     {
                         var page = tabs.Items[i] as TabItem;
-                        Verify(page != null && (string)page.Header == labels[i],
-                            "no native NinjaTrader tab header counters appended");
+                        Verify(page != null &&
+                            (page.Header as TextBlock)!=null &&
+                            ((TextBlock)page.Header).Text == labels[i] &&
+                            ((TextBlock)page.Header).Foreground==Brushes.White,
+                            "all selected/unselected tab labels remain explicit white text");
                         var scroll = page.Content as ScrollViewer;
                         Verify(scroll != null &&
                             scroll.VerticalScrollBarVisibility ==
