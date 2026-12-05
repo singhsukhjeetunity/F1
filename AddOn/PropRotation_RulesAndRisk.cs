@@ -86,6 +86,24 @@ namespace PropRotation.Core
                 && a.OpenPositions == 0 && a.WorkingOrders == 0;
         }
 
+        // Funded scaling: use settled prior-session P&L, never current
+        // intraday equity. Unknown tiers fail closed with zero contracts.
+        public static int FundedTierForCompletedDay(FirmProfile p,
+            decimal realizedProfit)
+        {
+            if (p == null || p.FundedStartingMicro <= 0)
+                return 0;
+            int cap = p.FundedStartingMicro;
+            if (p.FundedMiddleMicro > 0 &&
+                p.FundedMiddleIncreaseProfit > 0 &&
+                realizedProfit >= p.FundedMiddleIncreaseProfit)
+                cap = p.FundedMiddleMicro;
+            if (p.FundedHigherMicro > 0 && p.FundedIncreaseProfit > 0 &&
+                realizedProfit >= p.FundedIncreaseProfit)
+                cap = p.FundedHigherMicro;
+            return Math.Min(cap,Math.Max(0,p.EvaluationMaxMicro));
+        }
+
         public static int MaxMicroContracts(AccountRecord a, FirmProfile p)
         {
             int permitted = a.Stage == AccountStage.Evaluation
