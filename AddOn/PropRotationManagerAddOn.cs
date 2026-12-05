@@ -748,8 +748,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 "  |  Evaluation max " + p.EvaluationMaxMicro +
                 " MNQ micros  |  Consistency " + consistency +
                 "  |  " + (p.Reviewed ?
-                    "LOCAL SIM testing enabled (not real prop)"
-                    : "TRACKING ONLY — full firm rules unverified");
+                    "SIM-ready" : "Tracking only");
         }
 
         private static void AddAccountColumn(DataGrid table, string title,
@@ -766,10 +765,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private UIElement BuildAccounts()
         {
             var panel = Page();
-            panel.Children.Add(Note("1. Choose a saved template and account stage. "
-                + "2. Select one or more NinjaTrader accounts. "
-                + "3. Add them. Local SIMs are approved automatically when eligible. "
-                + "4. Arm SIM routing above."));
+            panel.Children.Add(Note("Select a template and your SIM accounts."));
             var tools = new WrapPanel { Margin = new Thickness(4) };
             firmChoice.Width = 160;
             firmChoice.Margin = new Thickness(4);
@@ -787,24 +783,24 @@ namespace NinjaTrader.NinjaScript.AddOns
 
             templateSummary.Margin = new Thickness(8, 3, 8, 8);
             templateSummary.TextWrapping = TextWrapping.Wrap;
-            templateSummary.Foreground = Brushes.DimGray;
+            templateSummary.Foreground = Palette("#D5E3F1");
+            templateSummary.FontSize = 13;
             panel.Children.Add(templateSummary);
-            panel.Children.Add(Note("NinjaTrader accounts — Ctrl/Shift to select multiple:"));
+            panel.Children.Add(Note("Available accounts · Ctrl/Shift for multiple"));
             ntAccountChoices.SelectionMode = SelectionMode.Extended;
             ntAccountChoices.MinHeight = 90;
             ntAccountChoices.MaxHeight = 130;
             ntAccountChoices.Margin = new Thickness(8, 0, 8, 6);
             panel.Children.Add(ntAccountChoices);
-            panel.Children.Add(ActionButton("Select all local SIM accounts",
+            panel.Children.Add(ActionButton("Select SIM Accounts",
                 SelectLocalSims, false));
 
             var actions = new WrapPanel { Margin = new Thickness(4) };
             actions.Children.Add(ActionButton(
-                "Add selected accounts / approve eligible SIMs", RegisterAccount, false));
-            actions.Children.Add(ActionButton("Pause selected", () => PauseSelected(true), false));
-            actions.Children.Add(ActionButton("Approve / resume selected SIM",
-                ApproveSelectedSim, false));
-            actions.Children.Add(ActionButton("Remove selected", ArchiveSelected, true));
+                "Add / Resume SIMs", RegisterAccount, false));
+            actions.Children.Add(ActionButton("Pause", () => PauseSelected(true), false));
+            actions.Children.Add(ActionButton("Resume Selected", ApproveSelectedSim, false));
+            actions.Children.Add(ActionButton("Remove", ArchiveSelected, true));
             panel.Children.Add(actions);
 
             accountsSummary.Margin = new Thickness(8, 6, 8, 6);
@@ -1342,8 +1338,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (failures.Count > 0)
                 summary += "\n\nReview these accounts (not auto-approved):\n" +
                     String.Join("\n", failures.Take(8).ToArray());
-            summary += "\n\nYour saved firm templates were preserved. "
-                + "Click Start Trading to begin local SIM operation.";
+            summary += "\n\nClick Start Trading when ready.";
             MessageBox.Show(summary, "Account setup",
                 MessageBoxButton.OK, failures.Count > 0 ?
                 MessageBoxImage.Warning : MessageBoxImage.Information);
@@ -1499,13 +1494,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             accountsGrid.ItemsSource = rows;
             AccountRow previous = rows.FirstOrDefault(x => x.AccountId == selected);
             if (previous != null) accountsGrid.SelectedItem = previous;
-            accountsSummary.Text = rows.Count + " tracked accounts | " +
+            accountsSummary.Text = rows.Count + " accounts  •  " +
                 s.Accounts.Count(a => a.LocalSimApproved &&
-                    a.Status == AccountStatus.Active) +
-                " eligible for LOCAL SIM | " +
-                s.Accounts.Count(a => a.Status != AccountStatus.Closed &&
-                    !a.LocalSimApproved) + " tracking only. "
-                + "Click Start Trading to begin SIM operation.";
+                    a.Status == AccountStatus.Active) + " SIM ready";
             rotationSummary.Text = "Trades tracked  " + s.Reservations.Count
                 + "     •     Signals  " +
                 (s.SignalAudit == null ? 0 : s.SignalAudit.Count)
