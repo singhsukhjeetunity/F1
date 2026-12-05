@@ -1395,11 +1395,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             FirmProfile profile=choice==null ? null :
                 AvailableTemplates().FirstOrDefault(x=>x.Id==choice.Id);
             Uri source;
+            string link=profile==null ? "" :
+                String.IsNullOrWhiteSpace(profile.OfficialRulesUrl)
+                    ? reviewSource.Text : profile.OfficialRulesUrl;
             if(profile==null ||
-                !Uri.TryCreate(profile.OfficialRulesUrl,UriKind.Absolute,
-                    out source) || source.Scheme!=Uri.UriSchemeHttps)
+                !Uri.TryCreate(link,UriKind.Absolute,out source) ||
+                source.Scheme!=Uri.UriSchemeHttps || source.IsLoopback)
                 throw new InvalidOperationException(
-                    "No verified official source URL saved for this template");
+                    "Provide an official HTTPS rules URL before opening");
             System.Diagnostics.Process.Start(
                 new System.Diagnostics.ProcessStartInfo(source.AbsoluteUri) {
                     UseShellExecute=true
