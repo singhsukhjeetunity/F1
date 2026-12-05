@@ -428,6 +428,62 @@ namespace PropRotation.CompileCheck
             }
         }
 
+        private static void TestAccountHealthDots()
+        {
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            FirmProfile p=state.Firms.First(x=>x.AccountSize==25000 &&
+                x.Reviewed);
+            p.RuleReview=new RuleReviewEvidence {
+                SourceUrl=p.OfficialRulesUrl,
+                SourceVersion="2026-12 official",
+                ReviewNotes="Official rule checklist and contract caps checked",
+                ReviewedUtc=DateTime.UtcNow,
+                TargetsConsistency=true,DrawdownAndFloor=true,
+                DailyLossAndReset=true,ContractScaling=true,
+                TradingHoursNews=true,PayoutRules=true,
+                AutomationAndRotation=true,AccountProvider=true
+            };
+            var account=new AccountRecord {
+                Id="health-sim",ProfileId=p.Id,
+                Status=PropRotation.Core.AccountStatus.Active,
+                ManuallyEnabled=true,LocalSimApproved=true,
+                BrokerReconciled=true,BrokerDataAuthoritative=true,
+                FrozenScalingMicroContracts=p.EvaluationMaxMicro,
+                InitialBalance=25000m,Balance=25000m,Equity=25000m,
+                DrawdownFloor=24000m,
+                TodayTradeCount=0
+            };
+            var snapshot=new ObservedAccount {
+                SnapshotRead=true,CandidateLocalSim=true,
+                Cash=25000m,NetLiquidation=25000m
+            };
+            var health=typeof(PropRotationManagerWindow)
+                .GetMethod("Health",BindingFlags.NonPublic|BindingFlags.Static);
+            Verify(health!=null,
+                "account readiness/dot classifier present");
+            object[] args={state,account,p,snapshot,true,null,null,null};
+            health.Invoke(null,args);
+            Verify((string)args[5]=="Ready" &&
+                ((string)args[6]).Contains("permitted"),
+                "green dot only when SIM verified and fully ready");
+            account.TodayTradeCount=state.Settings.TradesPerAccountPerDay;
+            health.Invoke(null,args);
+            Verify((string)args[5]=="Restricted" &&
+                ((string)args[6]).Contains("Daily trade"),
+                "amber dot shows exhausted per-account daily trade cap");
+            snapshot.UnknownOrders=1;
+            health.Invoke(null,args);
+            Verify((string)args[5]=="Blocked" &&
+                ((string)args[6]).Contains("Unknown broker"),
+                "red dot blocks unknown broker orders");
+            snapshot.UnknownOrders=0;
+            snapshot.CandidateLocalSim=false;
+            health.Invoke(null,args);
+            Verify((string)args[5]=="Blocked" &&
+                ((string)args[6]).Contains("External evaluation"),
+                "unvalidated eval broker never gets false green status");
+        }
+
         private static void TestManagerOwnedChartlessSource()
         {
             TimeZoneInfo eastern=TimeZoneInfo.FindSystemTimeZoneById(
@@ -666,6 +722,7 @@ namespace PropRotation.CompileCheck
                 CheckButtonContrast();
                 CheckTemplatePicker();
                 TestManagerOwnedChartlessSource();
+                TestAccountHealthDots();
                 TestReferenceSim103AndTemplateEdit();
                 TestHistoricalFlatRecovery();
                 TestScheduledFlattenRollover();
