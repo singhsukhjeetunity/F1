@@ -12,7 +12,7 @@ namespace PropRotation.Core
     public enum DrawdownKind { Static, EndOfDayTrailing, IntradayTrailing }
     public enum TradeSide { Flat = 0, Long = 1, Short = 2 }
     public enum RiskQueue { Parked, Recovery, Normal }
-    public enum ReservationState { Reserved, Submitted, PartiallyFilled, Filled, Completed, Cancelled, Uncertain }
+    public enum ReservationState { Reserved, Submitted, PartiallyFilled, Filled, Completed, Cancelled, Uncertain, RecoveredFlat }
 
     // All field values are per account. Missing/unknown trading rules MUST
     // prevent routing. Profile values are versioned and require review.
@@ -220,10 +220,14 @@ namespace PropRotation.Core
         public decimal TargetPoints { get; set; }
         public decimal FilledQuantity { get; set; }
         public string BrokerOrderId { get; set; }
+        // A recovered-flat historical trade has UNKNOWN trade-level P&L.
+        // Never count it as a verified completed trade or a payout.
+        public string ReconciliationNote { get; set; }
         public Reservation()
         {
             Id = ""; SignalId = ""; AccountId = "";
             TradingDay = ""; ExposureGroup = ""; BrokerOrderId = "";
+            ReconciliationNote = "";
         }
     }
 
@@ -608,6 +612,7 @@ namespace PropRotation.Core
             // only account-selected templates are stored in engine state.
             state.Bands.Add(new RiskBands(25000, 200m, 100m, 500m, 400m, 50m));
             state.Bands.Add(new RiskBands(50000, 400m, 200m, 1000m, 800m, 100m));
+            state.Bands.Add(new RiskBands(100000, 700m, 350m, 1500m, 1200m, 175m));
             state.Bands.Add(new RiskBands(150000, 900m, 450m, 2250m, 1800m, 225m));
             state.SimulationBankroll = state.Settings.InitialBankroll;
             return state;
