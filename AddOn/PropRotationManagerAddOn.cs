@@ -856,6 +856,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 "Add / Resume SIMs", RegisterAccount, false));
             actions.Children.Add(ActionButton("Pause", () => PauseSelected(true), false));
             actions.Children.Add(ActionButton("Resume Selected", ApproveSelectedSim, false));
+            actions.Children.Add(ActionButton("Apply Template", ApplySelectedTemplateToPaused, false));
             actions.Children.Add(ActionButton("Remove", ArchiveSelected, true));
             panel.Children.Add(actions);
 
@@ -1384,6 +1385,36 @@ namespace NinjaTrader.NinjaScript.AddOns
                 "Unverified firm template", MessageBoxButton.OK,
                 MessageBoxImage.Information);
             Refresh();
+        }
+
+        private void ApplySelectedTemplateToPaused()
+        {
+            if(simExecutor==null)
+                throw new InvalidOperationException("SIM engine unavailable");
+            string accountId=SelectedAccount();
+            TemplateChoice choice=profileId.SelectedItem as TemplateChoice;
+            if(choice==null)
+                throw new InvalidOperationException(
+                    "Choose a saved template above first");
+            AccountRecord a=engine.Snapshot().Accounts
+                .FirstOrDefault(x=>x.Id==accountId);
+            if(a==null)
+                throw new InvalidOperationException("Select a tracked account row");
+            if(MessageBox.Show(
+                "Apply the selected firm template to "+a.BrokerAccountId
+                +"?\n\nOnly a new, never-traded, paused, FLAT LOCAL SIM "
+                +"is eligible. Existing trade history will not change.",
+                "Change SIM template",MessageBoxButton.YesNo,
+                MessageBoxImage.Warning)!=MessageBoxResult.Yes)
+                return;
+            // Engine+adapter verify matching starting cash, known provider,
+            // no working orders and zero prior reservations.
+            simExecutor.ChangePausedTemplate(accountId,choice.Id);
+            Refresh();
+            MessageBox.Show("Template assigned. Click Resume Selected "
+                +"to approve this local SIM.",
+                "Template assigned",MessageBoxButton.OK,
+                MessageBoxImage.Information);
         }
 
         private void ApproveSelectedSim()
