@@ -16,6 +16,7 @@
     <Compile Include="../../../Strategy/MNQFourModelSignalOnly.cs" />
     <Compile Include="StrategyApiStub.cs" />
     <Compile Include="NinjaTraderApiStub.cs" />
+    <Compile Include="BarsRequestApiStub.cs" />
     <Compile Include="SimHarness.cs" />
   </ItemGroup>
 </Project>
