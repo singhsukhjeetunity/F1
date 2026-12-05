@@ -14,6 +14,43 @@ namespace PropRotation.Core
     public enum RiskQueue { Parked, Recovery, Normal }
     public enum ReservationState { Reserved, Submitted, PartiallyFilled, Filled, Completed, Cancelled, Uncertain, RecoveredFlat }
 
+    // Signed operator checklist referencing provider documentation. This
+    // is evidence of MANUAL review, never a claim of online verification or
+    // broker authorization. Real execution still requires separate checks.
+    public sealed class RuleReviewEvidence
+    {
+        public string SourceUrl { get; set; }
+        public string SourceVersion { get; set; }
+        public string ReviewNotes { get; set; }
+        public DateTime ReviewedUtc { get; set; }
+        public bool TargetsConsistency { get; set; }
+        public bool DrawdownAndFloor { get; set; }
+        public bool DailyLossAndReset { get; set; }
+        public bool ContractScaling { get; set; }
+        public bool TradingHoursNews { get; set; }
+        public bool PayoutRules { get; set; }
+        public bool AutomationAndRotation { get; set; }
+        public bool AccountProvider { get; set; }
+        public RuleReviewEvidence()
+        {
+            SourceUrl = ""; SourceVersion = ""; ReviewNotes = "";
+        }
+
+        public bool Current(DateTime utcNow)
+        {
+            return ReviewedUtc.Kind == DateTimeKind.Utc &&
+                ReviewedUtc <= utcNow &&
+                (utcNow - ReviewedUtc).TotalDays <= 30 &&
+                !String.IsNullOrWhiteSpace(SourceVersion) &&
+                !String.IsNullOrWhiteSpace(ReviewNotes) &&
+                TargetsConsistency && DrawdownAndFloor &&
+                DailyLossAndReset && ContractScaling && TradingHoursNews &&
+                PayoutRules && AutomationAndRotation && AccountProvider &&
+                SourceUrl != null &&
+                SourceUrl.StartsWith("https://",StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     // All field values are per account. Missing/unknown trading rules MUST
     // prevent routing. Profile values are versioned and require review.
     public sealed class FirmProfile
@@ -50,10 +87,12 @@ namespace PropRotation.Core
         // Historical saved profiles without these fields still deserialize.
         public string TemplateLabel { get; set; }
         public string TemplateNotes { get; set; }
+        public RuleReviewEvidence RuleReview { get; set; }
         public FirmProfile()
         {
             Id = ""; Firm = ""; Version = ""; OfficialRulesUrl = "";
             TemplateLabel = ""; TemplateNotes = "";
+            RuleReview = new RuleReviewEvidence();
         }
     }
 
