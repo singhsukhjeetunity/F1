@@ -541,11 +541,15 @@ namespace PropRotation.Core
                 a.UnrealizedPnl = 0m;
                 a.DailyPnl = verifiedCash-a.LocalSimDayOpeningCash;
                 a.DayNetProfit += netCashPnl;
-                if (a.Stage == AccountStage.Funded)
+                FirmProfile profile=AccountRules.ProfileFor(draft,a);
+                if (a.Stage == AccountStage.Funded &&
+                    profile!=null && profile.Reviewed)
                 {
                     a.PayoutCycleProfit += netCashPnl;
                     a.WithdrawableProfit = Math.Max(0m, a.PayoutCycleProfit);
                 }
+                // Reference-only funded SIMs track actual broker cash,
+                // but never invent official withdrawable/payout profit.
                 if (a.Equity <= a.DrawdownFloor)
                 {
                     a.Status = AccountStatus.Failed;
