@@ -336,6 +336,83 @@ namespace PropRotation.CompileCheck
             }
         }
 
+        private static void TestReferenceSim103AndTemplateEdit()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim103");
+            broker.Cash=50000m;
+            Account.All.Add(broker);
+            var defaults=DefaultProfiles.CreateSimulationDefaults();
+            FirmProfile original=FirmTemplateCatalog.BuiltIn().First(p=>
+                p.Firm=="Lucid" && p.AccountSize==50000 &&
+                p.TemplateLabel.Contains("40%"));
+            defaults.Firms.Add(original);
+            using(var engine=new RotationEngine(new MemoryStore(defaults)))
+            using(var sim=new PropRotationSimExecutor(engine))
+            {
+                var record=new AccountRecord
+                {
+                    Id="REG-Sim103",
+                    BrokerAccountId=ReadOnlyAccountTelemetry.Key(broker),
+                    ProfileId=original.Id,
+                    InitialBalance=50000m,
+                    Stage=AccountStage.Funded,
+                    OpenSide=TradeSide.Flat
+                };
+                engine.Register(record);
+                bool refused=false;
+                try { sim.Approve(record.Id); }
+                catch(InvalidOperationException) { refused=true; }
+                Verify(refused && !engine.Snapshot().Accounts.Single().LocalSimApproved,
+                    "unverified 50K funded ref must refuse silent approval");
+                var cloneState=new EngineState();
+                cloneState.Firms.Add(original);
+                FirmProfile edited=StateCodec.Copy(cloneState).Firms.Single();
+                edited.Id="USER-EDIT-SIM103";
+                edited.Version="USER-EDITED-REFERENCE";
+                edited.TemplateLabel="Lucid Flex 50K edited SIM only";
+                edited.MaxLoss=2100m;
+                edited.Reviewed=false;
+                edited.AutomatedTradingPermitted=false;
+                edited.CrossAccountAllocationPermitted=false;
+                engine.AddUnverifiedFirmProfile(edited);
+                sim.ChangePausedTemplate(record.Id,edited.Id);
+                var changed=engine.Snapshot();
+                Verify(changed.Accounts.Single().ProfileId==edited.Id &&
+                    changed.Accounts.Single().Status ==
+                        PropRotation.Core.AccountStatus.Paused &&
+                    !changed.Accounts.Single().LocalSimApproved,
+                    "paused SIM reassigned only after verified-flat cash match");
+                Verify(changed.Firms.First(p=>p.Id==original.Id).MaxLoss==
+                    original.MaxLoss &&
+                    changed.Firms.First(p=>p.Id==edited.Id).MaxLoss==2100m,
+                    "original preset stays unchanged, custom copy is saved");
+                engine.ConsentLocalSimReferenceTest(record.Id);
+                sim.Approve(record.Id);
+                var approved=engine.Snapshot();
+                AccountRecord a=approved.Accounts.Single();
+                FirmProfile p=approved.Firms.Single(x=>x.Id==a.ProfileId);
+                Verify(a.LocalSimApproved && a.LocalSimAssumptionsAccepted &&
+                    a.BrokerReconciled && a.ManuallyEnabled &&
+                    a.Status==PropRotation.Core.AccountStatus.Active,
+                    "Sim103 funded reference can resume after SIM-only consent");
+                Verify(!p.Reviewed && !p.AutomatedTradingPermitted &&
+                    !p.CrossAccountAllocationPermitted,
+                    "SIM consent cannot mark real firm automation as verified");
+                Verify(AccountRules.MaxMicroContracts(a,p)==10 &&
+                    a.DrawdownFloor==47900m,
+                    "unverified funded SIM capped at ten micros, edited max loss");
+                sim.Arm();
+                Verify(sim.Armed,
+                    "new 50K funded SIM can join local SIM execution rotation");
+                bool editActive=false;
+                try { sim.ChangePausedTemplate(record.Id,original.Id); }
+                catch(InvalidOperationException) { editActive=true; }
+                Verify(editActive,"active approved SIM template cannot be overwritten");
+                sim.StopNew();
+            }
+        }
+
         private static void TestManagerOwnedChartlessSource()
         {
             TimeZoneInfo eastern=TimeZoneInfo.FindSystemTimeZoneById(
@@ -574,6 +651,7 @@ namespace PropRotation.CompileCheck
                 CheckButtonContrast();
                 CheckTemplatePicker();
                 TestManagerOwnedChartlessSource();
+                TestReferenceSim103AndTemplateEdit();
                 TestHistoricalFlatRecovery();
                 TestScheduledFlattenRollover();
                 var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
