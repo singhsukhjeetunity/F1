@@ -747,14 +747,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                 ? "Best day <=55% of target (tracking only)"
                 : p.ConsistencyLimit <= 0m ?
                     "None" : (p.ConsistencyLimit * 100m).ToString("0") + "%";
-            templateSummary.Text = "Profit target " +
-                p.EvaluationProfitTarget.ToString("C0") + "  |  Max loss " +
-                p.MaxLoss.ToString("C0") + "  |  " +
+            templateSummary.Text = "Target " +
+                p.EvaluationProfitTarget.ToString("C0") + "  •  Loss " +
+                p.MaxLoss.ToString("C0") + "  •  " +
                 (p.Drawdown == DrawdownKind.IntradayTrailing ?
-                    "Intraday trailing" : "EOD trailing") +
-                "  |  Evaluation max " + p.EvaluationMaxMicro +
-                " MNQ micros  |  Consistency " + consistency +
-                "  |  " + (p.Reviewed ?
+                    "Intraday DD" : "EOD DD") +
+                "  •  " + p.EvaluationMaxMicro +
+                " MNQ  •  " + consistency +
+                " consistency  •  " + (p.Reviewed ?
                     "SIM-ready" : "Tracking only");
         }
 
@@ -1498,7 +1498,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 rows.Add(new AccountRow
                 {
                     AccountId = a.Id,
-                    BrokerAccount = a.BrokerAccountId,
+                    BrokerAccount = a.BrokerAccountId.Split(':').Last().Trim(),
                     Template = FirmTemplateCatalog.Display(p),
                     Firm = p == null ? "UNKNOWN" : p.Firm,
                     Size = p == null ? 0 : p.AccountSize,
@@ -1525,8 +1525,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                         ? AccountRules.EvaluationProgress(a, p).ToString("P1")
                         : a.PayoutCycleProfit.ToString("C2")) : "UNVERIFIED",
                     Connection = observed.SnapshotRead
-                        ? "NT8 feeds connected / rules unverified"
-                        : (observed.Error == "" ? "NOT VERIFIED" : observed.Error)
+                        ? (observed.CandidateLocalSim ? "SIM feed OK" : "Tracking only")
+                        : (observed.Error == "" ? "Not connected" : observed.Error)
                 });
             }
             accountsGrid.ItemsSource = rows;
