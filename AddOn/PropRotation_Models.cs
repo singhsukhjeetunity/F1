@@ -51,6 +51,12 @@ namespace PropRotation.Core
         }
     }
 
+    public sealed class FundedScalingTier
+    {
+        public decimal ProfitThreshold { get; set; }
+        public int MaxMicro { get; set; }
+    }
+
     // All field values are per account. Missing/unknown trading rules MUST
     // prevent routing. Profile values are versioned and require review.
     public sealed class FirmProfile
@@ -77,6 +83,9 @@ namespace PropRotation.Core
         public decimal FundedMiddleIncreaseProfit { get; set; }
         public int FundedHigherMicro { get; set; }
         public decimal FundedIncreaseProfit { get; set; }
+        // Full variable-length scaling table. Tiers are only applied at
+        // end-of-session; 3-field legacy defaults remain a fallback.
+        public List<FundedScalingTier> FundedScalingTiers { get; set; }
         public int ProfitableDaysForPayout { get; set; }
         public decimal QualifyingDayProfit { get; set; }
         public decimal MinimumPayout { get; set; }
@@ -95,6 +104,7 @@ namespace PropRotation.Core
             Id = ""; Firm = ""; Version = ""; OfficialRulesUrl = "";
             TemplateLabel = ""; TemplateNotes = "";
             RuleReview = new RuleReviewEvidence();
+            FundedScalingTiers = new List<FundedScalingTier>();
         }
     }
 
