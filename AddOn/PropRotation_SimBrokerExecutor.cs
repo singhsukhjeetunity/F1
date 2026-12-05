@@ -232,7 +232,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     .Distinct(StringComparer.Ordinal))
                 {
                     AccountRecord record=state.Accounts.FirstOrDefault(a =>
-                        a.Id==accountId && a.LocalSimApproved);
+                        a.Id==accountId && a.Status != PropRotation.Core.AccountStatus.Closed);
                     if (record==null)
                         throw new InvalidOperationException(
                             "Unresolved trade on an unapproved account");
