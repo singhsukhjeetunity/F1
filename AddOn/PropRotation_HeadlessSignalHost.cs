@@ -203,24 +203,50 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             if (utcNow.Kind != DateTimeKind.Utc)
                 throw new ArgumentException("UTC required");
-            Instrument baseInstrument=Instrument.GetInstrument("MNQ");
-            if (baseInstrument==null || baseInstrument.MasterInstrument==null)
-                throw new InvalidOperationException(
-                    "MNQ master instrument unavailable in NinjaTrader");
             TimeZoneInfo zone=TimeZoneInfo.FindSystemTimeZoneById(
                 "Eastern Standard Time");
             DateTime eastern=TimeZoneInfo.ConvertTimeFromUtc(utcNow,zone);
-            DateTime expiry=baseInstrument.MasterInstrument.GetNextExpiry(eastern);
+
+            // NT8 may not resolve bare "MNQ" from Instrument.GetInstrument,
+            // especially from an AddOn without a chart. Discover a real
+            // CONTRACT instrument first, then use its master rollover
+            // calendar. Probe only nearby quarterly expiries; NEVER use a
+            // guessed candidate as the trading contract.
+            Instrument example=null;
+            int quarterlyMonth=((eastern.Month-1)/3)*3+3;
+            DateTime quarter=new DateTime(eastern.Year,quarterlyMonth,1);
+            foreach (int distance in new[] { 0, 1, -1, 2, -2, 3, 4 })
+            {
+                DateTime expiryMonth=quarter.AddMonths(distance*3);
+                string candidate="MNQ "+expiryMonth.ToString("MM-yy");
+                Instrument found=null;
+                try { found=Instrument.GetInstrument(candidate); }
+                catch { }
+                if(found!=null && found.MasterInstrument!=null &&
+                    found.MasterInstrument.Name=="MNQ" &&
+                    found.MasterInstrument.TickSize>0)
+                {
+                    example=found;
+                    break;
+                }
+            }
+            if(example==null)
+                throw new InvalidOperationException(
+                    "No MNQ futures contract found in NinjaTrader. "
+                    + "Check Tools > Instruments and your market-data connection.");
+            DateTime expiry=example.MasterInstrument.GetNextExpiry(eastern);
             if (expiry.Year<utcNow.Year-1 || expiry.Year>utcNow.Year+2)
                 throw new InvalidOperationException(
                     "NinjaTrader returned an invalid MNQ rollover expiry");
             string symbol="MNQ "+expiry.ToString("MM-yy");
             Instrument selected=Instrument.GetInstrument(symbol);
             if(selected==null || selected.MasterInstrument==null
-                || selected.MasterInstrument.Name!="MNQ")
+                || selected.MasterInstrument.Name!="MNQ" ||
+                selected.MasterInstrument.TickSize<=0)
                 throw new InvalidOperationException(
-                    "Auto-selected MNQ expiry unavailable: "+symbol);
-            return symbol;
+                    "Active MNQ contract not available: "+symbol
+                    + ". Refresh instruments in NinjaTrader.");
+            return selected.FullName;
         }
 
         public string AutoContract
@@ -255,7 +281,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (String.IsNullOrWhiteSpace(contract) ||
                 !contract.Trim().StartsWith("MNQ ", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(
-                    "Select an explicit MNQ expiry, e.g. MNQ 03-27. No auto-roll.");
+                    "MNQ futures expiry required.");
             lock(gate)
             {
                 if (disposed) throw new ObjectDisposedException("ManagedSignalHost");
