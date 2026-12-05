@@ -13,13 +13,30 @@ Copy the files themselves, not the folder. Remove old duplicate
 2. Choose a **Firm**, a readable **Saved template**, and **Evaluation/Funded**.
 3. Click **Select all local SIM accounts**, then
    **Add selected accounts / approve eligible SIMs**.
-4. Open **Rotation**, choose **MNQ Four-Model (1-minute)**,
-   and enter the exact active MNQ contract (e.g. `MNQ 03-27`).
-5. Click **START OPERATION**. This starts a manager-owned MNQ 1-minute
-   ETH BarsRequest feed and arms eligible LOCAL SIM accounts. **No
-   chart or separate strategy needs to be opened.** The feed uses
-   historic candles only for indicator warm-up; only newly completed
-   realtime candles can trigger SIM rotation.
+4. Open **Rotation** and choose **MNQ Four-Model (1-minute)**.
+   The manager displays the active contract automatically, using
+   NinjaTrader's `GetNextExpiry` rollover calendar.
+5. Click the large **Start Trading** button at the top. That single
+   action safely checks and arms eligible LOCAL SIM accounts and
+   starts a chartless MNQ one-minute ETH BarsRequest feed. **No
+   manual expiry, chart or standalone strategy is required.**
+   Only fresh completed real-time candles generate signals.
+
+**Stop Trading** stops new entries. **Emergency Flatten SIM**
+requests closure of manager-held positions and brackets. Old
+technical Arm/Disarm controls are no longer exposed in the main
+interface. After a deliberate STOP, Start Trading handles safe
+rearming but still refuses unknown positions or open orders.
+
+**Old Uncertain reservations:** if old trades are blocking a new
+day, Start Trading prompts once to perform strict, connected local
+SIM flat/zero-working-order recovery. It is NOT historical trade
+reconstruction: NT8 does not expose prior-session executions via
+the AddOn. Historical trades are marked `RecoveredFlat`, their
+trade-level P&L remains **unverified**, and no completed trades or
+payouts are credited. Existing account cash is synced from NT8.
+If any account is not safely verified flat, the operation refuses
+to start; never delete the saved state file to bypass this check.
 
 Keep the old `MNQFourModelSignalOnly` chart publisher DISABLED when
 using managed mode. The manager blocks external chart signals while
@@ -59,9 +76,10 @@ The **Rotation** tab shows signals, assignments and completed trade
 status. **Settings → Advanced** contains less frequently needed risk
 limits and custom tracking-only templates.
 
-**STOP NEW SIM ROUTES** blocks new entries; **STOP + FLATTEN LOCAL
-SIM** additionally requests liquidation of managed local SIM positions.
-After a stop, click **Reset STOP (disarmed)**, then arm explicitly.
+The primary controls are **Start Trading**, **Stop Trading**, and
+**Emergency Flatten SIM**. The latter is a safety operation, not a
+normal daily stop. No manual arming or disarming is needed during
+routine SIM use.
 
 Windows CI uses API shims, not actual NinjaTrader binaries. All
 user-side NinjaScript compilation and Sim101 order/fill testing must
@@ -78,6 +96,16 @@ on it, compare signal timestamps/directions and stop/target points
 with the existing `MNQFourModelSignalOnly` on the same MNQ contract
 in the user's installed NT8.** Windows mock CI is not a parity test.
 Until proven, use LOCAL SIM only. NinjaTrader's time zone must be
-Eastern to match the original strategy. Explicitly select the
-correct active contract again at expiry rollover; auto-roll is
-intentionally disabled to prevent contract mistakes.
+Eastern to match the original strategy. The manager uses NinjaTrader's
+own rollover calendar to select the current expiry and can restart
+the feed at rollover while no trades are open. If contract metadata
+is missing it stops rather than guessing.
+
+## Risk by account size
+
+Settings → Advanced → **Risk profile account size** shows 25K, 50K,
+100K and 150K bands (and any existing/custom sizes). Select one to
+load its own parameters, edit, and click **Save risk profile**.
+Editing 50K never overwrites 25K. Older saved state files gain missing
+standard risk bands without losing customized values. The live/prop
+order block is unchanged.
