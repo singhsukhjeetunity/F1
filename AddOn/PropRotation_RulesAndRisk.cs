@@ -100,9 +100,17 @@ namespace PropRotation.Core
             if (state.GlobalKill) return "Global emergency stop";
             if (state.Mode == ExecutionMode.Live)
                 return "Live routing is not implemented or authorized";
-            if (p == null || !p.Reviewed)
-                return "Unverified firm profile";
-            if (!p.AutomatedTradingPermitted || !p.CrossAccountAllocationPermitted)
+            if (p == null) return "Firm profile missing";
+            // Reference assumptions are eligible ONLY with explicit
+            // consent on this specific approved LOCAL SIM account.
+            // A live adapter cannot use this permission.
+            bool simTest = state.Mode == ExecutionMode.Simulation &&
+                a.LocalSimApproved && a.LocalSimAssumptionsAccepted &&
+                !p.Reviewed;
+            if (!p.Reviewed && !simTest)
+                return "Reference firm rules require LOCAL SIM test consent";
+            if ((!p.AutomatedTradingPermitted ||
+                 !p.CrossAccountAllocationPermitted) && !simTest)
                 return "Firm automation/rotation not permitted";
             if (a.Status != AccountStatus.Active || !a.ManuallyEnabled)
                 return "Paused or inactive account";
@@ -129,9 +137,11 @@ namespace PropRotation.Core
             if (RemainingDrawdown(a) <= 0) return "Drawdown breached";
             if (a.DailyLossLimit > 0 && a.DailyPnl <= -a.DailyLossLimit)
                 return "Daily loss limit reached";
-            if (a.Stage == AccountStage.Evaluation && CanPassEvaluation(a, p))
+            if (p.Reviewed && a.Stage == AccountStage.Evaluation &&
+                CanPassEvaluation(a, p))
                 return "Evaluation passed; review required";
-            if (a.Stage == AccountStage.Funded && CanRequestPayout(a, p))
+            if (p.Reviewed && a.Stage == AccountStage.Funded &&
+                CanRequestPayout(a, p))
                 return "Payout ready; review required";
 
             int registeredFirm = state.Accounts.Count(x =>
