@@ -416,26 +416,47 @@ namespace NinjaTrader.NinjaScript.AddOns
                 FontSize = 14,
                 VerticalContentAlignment = VerticalAlignment.Stretch
             };
+            // NinjaTrader theme overrides default TabItem selected colors.
+            // Own the entire header template, including the text foreground,
+            // so white-on-white selected tab labels cannot recur.
             var tabStyle = new Style(typeof(TabItem));
             tabStyle.Setters.Add(new Setter(Control.FontSizeProperty, 14.0));
             tabStyle.Setters.Add(new Setter(Control.FontWeightProperty,
                 FontWeights.SemiBold));
             tabStyle.Setters.Add(new Setter(Control.PaddingProperty,
-                new Thickness(20, 12, 20, 12)));
-            tabStyle.Setters.Add(new Setter(Control.ForegroundProperty,
-                Palette("#C6D5E9")));
-            tabStyle.Setters.Add(new Setter(Control.BackgroundProperty,
-                Palette("#1A2B43")));
-            var activeStyle = new Trigger
-            {
-                Property = TabItem.IsSelectedProperty,
-                Value = true
-            };
-            activeStyle.Setters.Add(new Setter(Control.ForegroundProperty,
-                Palette("#FFFFFF")));
-            activeStyle.Setters.Add(new Setter(Control.BackgroundProperty,
-                Palette("#1676A6")));
-            tabStyle.Triggers.Add(activeStyle);
+                new Thickness(20, 11, 20, 11)));
+            var tabTemplate = new ControlTemplate(typeof(TabItem));
+            var border = new FrameworkElementFactory(typeof(Border));
+            border.Name="TabChrome";
+            border.SetValue(Border.CornerRadiusProperty,
+                new CornerRadius(10,10,0,0));
+            border.SetValue(Border.BackgroundProperty,Palette("#1A2B43"));
+            border.SetValue(Border.BorderBrushProperty,Palette("#3D5270"));
+            border.SetValue(Border.BorderThicknessProperty,new Thickness(1));
+            border.SetValue(Border.MarginProperty,new Thickness(2,0,2,0));
+            border.SetValue(Border.PaddingProperty,new Thickness(18,10,18,10));
+            var title = new FrameworkElementFactory(typeof(ContentPresenter));
+            title.SetValue(ContentPresenter.ContentSourceProperty,"Header");
+            title.SetValue(ContentPresenter.HorizontalAlignmentProperty,
+                HorizontalAlignment.Center);
+            title.SetValue(ContentPresenter.VerticalAlignmentProperty,
+                VerticalAlignment.Center);
+            border.AppendChild(title);
+            tabTemplate.VisualTree=border;
+            var selectedTrigger=new Trigger {
+                Property=TabItem.IsSelectedProperty, Value=true };
+            selectedTrigger.Setters.Add(new Setter(Border.BackgroundProperty,
+                Palette("#1676A6"),"TabChrome"));
+            selectedTrigger.Setters.Add(new Setter(Border.BorderBrushProperty,
+                Palette("#71D9E9"),"TabChrome"));
+            tabTemplate.Triggers.Add(selectedTrigger);
+            var hoverTrigger=new Trigger {
+                Property=TabItem.IsMouseOverProperty, Value=true };
+            hoverTrigger.Setters.Add(new Setter(Border.BorderBrushProperty,
+                Palette("#FFFFFF"),"TabChrome"));
+            tabTemplate.Triggers.Add(hoverTrigger);
+            tabStyle.Setters.Add(new Setter(Control.TemplateProperty,
+                tabTemplate));
             tabs.ItemContainerStyle = tabStyle;
             root.Children.Add(tabs);
             tabs.Items.Add(PlainTab("Accounts", BuildAccounts()));
@@ -653,7 +674,12 @@ namespace NinjaTrader.NinjaScript.AddOns
             // finite remaining window height, not by a StackPanel.
             return new TabItem
             {
-                Header = title,
+                Header = new TextBlock {
+                    Text = title,
+                    FontSize = 14,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White
+                },
                 Content = new ScrollViewer
                 {
                     Content = content,
