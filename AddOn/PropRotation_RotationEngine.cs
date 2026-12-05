@@ -162,6 +162,115 @@ namespace PropRotation.Core
             }
         }
 
+        // One-time recovery of historical, previously filled SIM reservations.
+        // We can verify broker-flat TODAY, but NT8 does NOT expose prior
+        // session executions. Never infer trade P&L, a verified close, or
+        // an earned payout from today's account cash.
+        public int RecoverPriorDayFlatSim(IEnumerable<LocalSimulationSnapshot> evidence,
+            string currentDay, DateTime nowUtc)
+        {
+            if (evidence == null || String.IsNullOrWhiteSpace(currentDay)
+                || nowUtc.Kind != DateTimeKind.Utc)
+                throw new ArgumentException("Verified local SIM evidence required");
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation || runtimeArmed)
+                    throw new InvalidOperationException(
+                        "Stop SIM routing before historical recovery");
+                var outstanding = state.Reservations.Where(r =>
+                    r.State != ReservationState.Completed &&
+                    r.State != ReservationState.Cancelled &&
+                    r.State != ReservationState.RecoveredFlat).ToArray();
+                if (outstanding.Length == 0) return 0;
+                if (outstanding.Any(r => r.State != ReservationState.Uncertain
+                    || String.IsNullOrWhiteSpace(r.TradingDay)
+                    || String.CompareOrdinal(r.TradingDay,currentDay) >= 0))
+                    throw new InvalidOperationException(
+                        "An active or current-day trade needs broker reconciliation; "
+                        + "historical recovery is not allowed");
+                var snapshots = evidence.ToDictionary(x => x.AccountId,
+                    StringComparer.Ordinal);
+                foreach (var group in outstanding.GroupBy(r => r.AccountId))
+                {
+                    if (group.Count() != 1)
+                        throw new InvalidOperationException(
+                            "Multiple unresolved trades on one account; "
+                            + "manual execution review is required");
+                    AccountRecord a = state.Accounts.FirstOrDefault(x =>
+                        x.Id == group.Key && x.LocalSimApproved &&
+                        x.Status != AccountStatus.Closed &&
+                        x.Status != AccountStatus.Failed);
+                    if (a == null || !snapshots.ContainsKey(a.BrokerAccountId))
+                        throw new InvalidOperationException(
+                            "Missing approved local SIM or broker snapshot");
+                    LocalSimulationSnapshot snap = snapshots[a.BrokerAccountId];
+                    if (!snap.LocalSimulatorVerified || !snap.Connected ||
+                        !snap.Complete || snap.UnknownOrders != 0 ||
+                        snap.Positions != 0 || snap.WorkingOrders != 0 ||
+                        snap.Cash <= 0 || snap.Equity <= 0 ||
+                        snap.AsOfUtc.Kind != DateTimeKind.Utc ||
+                        snap.AsOfUtc > nowUtc.AddSeconds(15) ||
+                        nowUtc.Subtract(snap.AsOfUtc).TotalSeconds > 30)
+                        throw new InvalidOperationException(
+                            "Cannot recover: a LOCAL SIM account is not "
+                            + "freshly verified FLAT with zero working orders");
+                    Reservation r = group.First();
+                    EntryProtectionRecord e = state.ExecutionProtection
+                        .FirstOrDefault(x => x.ReservationId == r.Id &&
+                            x.AccountId == a.Id);
+                    if (e == null || e.FilledContracts < 1)
+                        throw new InvalidOperationException(
+                            "Historical entry fill not proven; manual review required");
+                }
+
+                var draft = StateCodec.Copy(state);
+                foreach (Reservation r in draft.Reservations.Where(r =>
+                    outstanding.Any(o => o.Id == r.Id)))
+                {
+                    AccountRecord a = Find(draft,r.AccountId);
+                    LocalSimulationSnapshot snap = snapshots[a.BrokerAccountId];
+                    // This is recovery of a confirmed FLAT account, NOT
+                    // verification of how a historical trade was closed.
+                    r.State = ReservationState.RecoveredFlat;
+                    r.ReconciliationNote = "Broker flat after day boundary. "
+                        + "Historical trade-level P&L and OCO fills NOT verified.";
+                    a.ReservedWorstCaseLoss = Math.Max(0m,
+                        a.ReservedWorstCaseLoss-r.CashRisk);
+                    a.OpenPositions = 0;
+                    a.WorkingOrders = 0;
+                    a.OpenSide = TradeSide.Flat;
+                    a.OpenSymbolGroup = "";
+                    a.Balance = snap.Cash;
+                    a.Equity = snap.Equity;
+                    a.RealizedPnl = snap.Cash-a.InitialBalance;
+                    a.UnrealizedPnl = 0m;
+                    // Do NOT add to DayNetProfit, CompletedTrades,
+                    // PayoutCycleProfit or performance results.
+                    a.BrokerReconciled = false;
+                    a.BrokerDataAuthoritative = false;
+                    EntryProtectionRecord e = draft.ExecutionProtection
+                        .First(x => x.ReservationId == r.Id);
+                    e.Lifecycle = EntryLifecycle.BrokerUnknown;
+                    e.PositionFlatVerified = true;
+                    e.BrokerOrdersTerminalVerified = false;
+                    e.ReconciliationRequired = true;
+                    e.LastEventUtc = nowUtc;
+                    draft.SignalAudit.Add(new SignalAuditEntry
+                    {
+                        Id = "RECOVERY|" + r.Id,
+                        Strategy = "SIM RECOVERY",
+                        Instrument = e.Instrument,
+                        Day = currentDay,
+                        Direction = r.Direction.ToString(),
+                        SignalUtc = nowUtc,
+                        Result = "Recovered flat; historical P&L unverified"
+                    });
+                }
+                Commit(draft);
+                return outstanding.Length;
+            }
+        }
+
         // Reconcile *actual local simulator* cash, net liquidation and
         // exposures. This is NOT authoritative firm status for live trading.
         public void ReconcileLocalSim(LocalSimulationSnapshot snap)
@@ -291,8 +400,6 @@ namespace PropRotation.Core
                     x => x.Id == reservationId);
                 if (r == null || r.State == ReservationState.Completed ||
                     r.State == ReservationState.Cancelled ||
-                    r.State == ReservationState.RecoveredFlat ||
-                    r.State == ReservationState.RecoveredFlat ||
                     r.State == ReservationState.RecoveredFlat)
                     throw new InvalidOperationException("Duplicate/missing SIM settlement");
                 EntryProtectionRecord entry = draft.ExecutionProtection.FirstOrDefault(
@@ -757,7 +864,8 @@ namespace PropRotation.Core
                 var draft = StateCodec.Copy(state);
                 Reservation r = draft.Reservations.FirstOrDefault(x => x.Id == reservationId);
                 if (r == null || r.State == ReservationState.Completed ||
-                    r.State == ReservationState.Cancelled)
+                    r.State == ReservationState.Cancelled ||
+                    r.State == ReservationState.RecoveredFlat)
                     throw new InvalidOperationException("Invalid/duplicate settlement");
                 AccountRecord a = Find(draft, r.AccountId);
                 a.ReservedWorstCaseLoss = Math.Max(0m,
