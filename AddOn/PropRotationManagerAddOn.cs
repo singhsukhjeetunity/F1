@@ -397,21 +397,46 @@ namespace NinjaTrader.NinjaScript.AddOns
             header.Children.Add(status);
             root.Children.Add(header);
 
-            // Use native NinjaTrader NTTabPage items rather than WPF TabItems.
+            // This window needs simple, fixed tabs, not the NT8
+            // workspace tab manager. Its native header formatting was
+            // appending unexplained numbers to the titles.
             var tabs = new TabControl
             {
                 Margin = new Thickness(12, 0, 12, 12),
                 Background = Palette("#111D2F"),
                 Foreground = Palette("#F8FAFC"),
-                FontSize = 14
+                BorderBrush = Palette("#334155"),
+                FontSize = 14,
+                VerticalContentAlignment = VerticalAlignment.Stretch
             };
-            TabControlManager.SetCanAddTabs(tabs, false);
-            TabControlManager.SetCanRemoveTabs(tabs, false);
-            TabControlManager.SetIsMovable(tabs, false);
+            var tabStyle = new Style(typeof(TabItem));
+            tabStyle.Setters.Add(new Setter(Control.FontSizeProperty, 14.0));
+            tabStyle.Setters.Add(new Setter(Control.FontWeightProperty,
+                FontWeights.SemiBold));
+            tabStyle.Setters.Add(new Setter(Control.PaddingProperty,
+                new Thickness(20, 12, 20, 12)));
+            tabStyle.Setters.Add(new Setter(Control.ForegroundProperty,
+                Palette("#C6D5E9")));
+            tabStyle.Setters.Add(new Setter(Control.BackgroundProperty,
+                Palette("#1A2B43")));
+            var activeStyle = new Trigger
+            {
+                Property = TabItem.IsSelectedProperty,
+                Value = true
+            };
+            activeStyle.Setters.Add(new Setter(Control.ForegroundProperty,
+                Palette("#FFFFFF")));
+            activeStyle.Setters.Add(new Setter(Control.BackgroundProperty,
+                Palette("#1676A6")));
+            tabStyle.Triggers.Add(activeStyle);
+            tabs.ItemContainerStyle = tabStyle;
             root.Children.Add(tabs);
-            tabs.AddNTTabPage(new PropRotationTabPage("Accounts", BuildAccounts()));
-            tabs.AddNTTabPage(new PropRotationTabPage("Rotation", BuildRotation()));
-            tabs.AddNTTabPage(new PropRotationTabPage("Settings", BuildSettings()));
+            tabs.Items.Add(PlainTab("Accounts", BuildAccounts()));
+            tabs.Items.Add(PlainTab("Strategy", BuildRotation()));
+            tabs.Items.Add(PlainTab("Activity", BuildActivity()));
+            tabs.Items.Add(PlainTab("Risk", BuildRisk()));
+            tabs.Items.Add(PlainTab("Templates", BuildSettings()));
+            tabs.SelectedIndex = 0;
 
             StyleGrid(accountsGrid);
             StyleGrid(reservationsGrid);
@@ -568,6 +593,26 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             panel.Children.Add(Label(label));
             panel.Children.Add(control);
+        }
+
+        private static TabItem PlainTab(string title, UIElement content)
+        {
+            // Outer scrolling must be constrained by the TabControl's
+            // finite remaining window height, not by a StackPanel.
+            return new TabItem
+            {
+                Header = title,
+                Content = new ScrollViewer
+                {
+                    Content = content,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    CanContentScroll = false,
+                    PanningMode = PanningMode.VerticalFirst,
+                    Background = Palette("#111D2F"),
+                    Padding = new Thickness(5)
+                }
+            };
         }
 
         private StackPanel Page()
