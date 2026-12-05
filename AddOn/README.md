@@ -13,7 +13,7 @@ Copy the files themselves, not the folder. Remove old duplicate
 2. Choose a **Firm**, a readable **Saved template**, and **Evaluation/Funded**.
 3. Click **Select all local SIM accounts**, then
    **Add selected accounts / approve eligible SIMs**.
-4. Open **Rotation** and choose **MNQ Four-Model (1-minute)**.
+4. Open **Strategy** and choose **MNQ Four-Model (1-minute)**.
    The manager displays the active contract automatically, using
    NinjaTrader's `GetNextExpiry` rollover calendar.
 5. Click the large **Start Trading** button at the top. That single
@@ -109,3 +109,20 @@ load its own parameters, edit, and click **Save risk profile**.
 Editing 50K never overwrites 25K. Older saved state files gain missing
 standard risk bands without losing customized values. The live/prop
 order block is unchanged.
+
+## Cleaner screens
+
+Tabs: **Accounts / Strategy / Activity / Risk / Templates**. Plain
+non-numbered WPF tabs avoid NinjaTrader's unwanted tab-header suffixes.
+Every tab uses an independent vertical and horizontal ScrollViewer.
+Activity has compact readable trade/signal columns; audit data remains
+stored unchanged. **Risk** shows the selected plan size as $25K/$50K/etc,
+with one-size-at-a-time limits. Advanced settings are collapsed. Custom
+firm entry and diagnostics live on **Templates**, also collapsed.
+
+**MNQ discovery fix:** the previous bare \`Instrument.GetInstrument("MNQ")\`
+lookup can fail on a real NT8 AddOn. The new host probes installed
+quarterly contracts (e.g. \`MNQ 12-26\` and \`MNQ DEC26\`) to obtain the
+master instrument, then calls \`GetNextExpiry\` and validates the chosen
+active contract. If no valid installed contract is found, Start Trading
+refuses orders instead of guessing.
