@@ -1395,12 +1395,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                 s.Accounts.Count(a => a.Status != AccountStatus.Closed &&
                     !a.LocalSimApproved) + " tracking only. "
                 + "Click Start Trading to begin SIM operation.";
-            rotationSummary.Text = "Reservations: " + s.Reservations.Count
-                + " | Observed signals: "
-                + (s.SignalAudit == null ? 0 : s.SignalAudit.Count)
-                + " | Local SIM: " + (simExecutor == null ? "MISSING" :
-                    (simExecutor.Armed ? "ARMED" : "DISARMED"))
-                + " | Real/Prop broker routing: PERMANENTLY BLOCKED.";
+            rotationSummary.Text = "Trades tracked  " + s.Reservations.Count
+                + "     •     Signals  " +
+                (s.SignalAudit == null ? 0 : s.SignalAudit.Count)
+                + "     •     Recovered / P&L unverified  " +
+                s.Reservations.Count(r =>
+                    r.State == ReservationState.RecoveredFlat);
             reservationsGrid.ItemsSource = s.Reservations
                 .OrderByDescending(x => x.ReservedUtc).Take(100)
                 .Select(x => new ReservationRow
@@ -1410,7 +1410,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     Side = x.Direction.ToString(),
                     Contracts = x.Contracts,
                     CashRisk = x.CashRisk,
-                    State = x.State.ToString()
+                    State = x.State.ToString(),
+                    Note = x.ReconciliationNote
                 }).ToList();
             signalAuditGrid.ItemsSource = (s.SignalAudit ?? new List<SignalAuditEntry>())
                 .OrderByDescending(x => x.SignalUtc).Take(150)
@@ -1459,6 +1460,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public int Contracts { get; set; }
             public decimal CashRisk { get; set; }
             public string State { get; set; }
+            public string Note { get; set; }
         }
     }
 }
