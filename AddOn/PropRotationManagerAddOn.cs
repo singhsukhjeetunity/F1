@@ -1157,12 +1157,22 @@ namespace NinjaTrader.NinjaScript.AddOns
                 x => x.Id == SelectedAccount());
             if (!current.BrokerAccountId.Contains("Sim"))
                 throw new InvalidOperationException("Not a local SIM account");
-            if (MessageBox.Show(
-                "Approve this connected LOCAL NinjaTrader SIM account for automated"
-                + " simulated MNQ trades? It must have zero positions/orders"
-                + " and its initial balance must match the selected firm size.",
-                "Approve LOCAL SIM only", MessageBoxButton.YesNo,
-                MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            FirmProfile profile=AccountRules.ProfileFor(engine.Snapshot(),current);
+            if(profile==null)
+                throw new InvalidOperationException("Missing saved firm template");
+            if(!profile.Reviewed && !current.LocalSimAssumptionsAccepted)
+            {
+                if(MessageBox.Show(
+                    "This template is TRACKING ONLY. Its real firm rules, "
+                    + "payouts, scaling and automation permission are NOT verified.\n\n"
+                    + "Enable LOCAL SIM testing using reference assumptions? "
+                    + "The manager will cap this unverified SIM at 10 MNQ micros "
+                    + "and still block all real/prop orders.",
+                    "LOCAL SIM test of reference rules",
+                    MessageBoxButton.YesNo,MessageBoxImage.Warning)
+                    != MessageBoxResult.Yes) return;
+                engine.ConsentLocalSimReferenceTest(current.Id);
+            }
             simExecutor.Approve(current.Id);
             Refresh();
         }
@@ -1344,7 +1354,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 // NinjaTrader Simulator accounts using a SIM-ready profile.
                 // This never sends an order; Start Trading remains explicit.
                 ObservedAccount broker = ReadOnlyAccountTelemetry.Snapshot(key);
-                if (!accountProfile.Reviewed || !broker.CandidateLocalSim ||
+                if ((!accountProfile.Reviewed &&
+                    !existing.LocalSimAssumptionsAccepted) ||
+                    !broker.CandidateLocalSim ||
                     !broker.SnapshotRead || broker.Positions != 0 ||
                     broker.WorkingOrders != 0 || simExecutor == null)
                 {
