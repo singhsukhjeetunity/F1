@@ -750,7 +750,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             foreach (FirmProfile preset in FirmTemplateCatalog.BuiltIn())
                 if (existing.Add(preset.Id))
                     saved.Add(preset);
-            return saved;
+            // Existing Apex records remain in storage for history, but
+            // Apex cannot be selected for new/edited account assignments.
+            return saved.Where(p => p != null &&
+                !String.Equals(p.Firm, "Apex",
+                    StringComparison.OrdinalIgnoreCase)).ToList();
         }
 
         private void ConfigureFirmChoice(string preferredFirm = "Lucid",
@@ -1356,6 +1360,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             copy.Drawdown=editTemplateDrawdown.SelectedIndex==1
                 ? DrawdownKind.IntradayTrailing
                 : DrawdownKind.EndOfDayTrailing;
+            if(String.Equals(copy.Firm,"Apex",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Apex is not supported.");
             if(copy.Firm.Length<2 || copy.Firm.Length>80 ||
                 copy.TemplateLabel.Length<3 ||
                 copy.AccountSize<1000 || copy.AccountSize>10000000 ||
@@ -1403,60 +1409,39 @@ namespace NinjaTrader.NinjaScript.AddOns
                 MessageBoxImage.Information);
         }
 
-        private void OpenOfficialRuleSource()
-        {
-            TemplateChoice choice=editTemplateChoice.SelectedItem as TemplateChoice;
-            FirmProfile profile=choice==null ? null :
-                AvailableTemplates().FirstOrDefault(x=>x.Id==choice.Id);
-            Uri source;
-            string link=profile==null ? "" :
-                String.IsNullOrWhiteSpace(profile.OfficialRulesUrl)
-                    ? reviewSource.Text : profile.OfficialRulesUrl;
-            if(profile==null ||
-                !Uri.TryCreate(link,UriKind.Absolute,out source) ||
-                source.Scheme!=Uri.UriSchemeHttps || source.IsLoopback)
-                throw new InvalidOperationException(
-                    "Provide an official HTTPS rules URL before opening");
-            System.Diagnostics.Process.Start(
-                new System.Diagnostics.ProcessStartInfo(source.AbsoluteUri) {
-                    UseShellExecute=true
-                });
-        }
-
+        // One-click operator attestation of configured values.
+        // No URL lookup or provider verification is performed.
         private void RecordSelectedRuleReview()
         {
             TemplateChoice choice=editTemplateChoice.SelectedItem as TemplateChoice;
             if(choice==null)
                 throw new InvalidOperationException("Choose a saved template");
-            FirmProfile p=AvailableTemplates().FirstOrDefault(
-                x=>x.Id==choice.Id);
-            if(p==null)throw new InvalidOperationException("Unknown template");
-            var review=new RuleReviewEvidence {
-                SourceUrl=(reviewSource.Text??"").Trim(),
-                SourceVersion=(reviewVersion.Text??"").Trim(),
-                ReviewNotes=(reviewNotes.Text??"").Trim(),
-                ReviewedUtc=DateTime.UtcNow,
-                TargetsConsistency=reviewChecks[0].IsChecked==true,
-                DrawdownAndFloor=reviewChecks[1].IsChecked==true,
-                DailyLossAndReset=reviewChecks[2].IsChecked==true,
-                ContractScaling=reviewChecks[3].IsChecked==true,
-                TradingHoursNews=reviewChecks[4].IsChecked==true,
-                PayoutRules=reviewChecks[5].IsChecked==true,
-                AutomationAndRotation=reviewChecks[6].IsChecked==true,
-                AccountProvider=reviewChecks[7].IsChecked==true
-            };
-            if(!review.Current(DateTime.UtcNow))
-                throw new InvalidOperationException(
-                    "Open official firm documentation, enter its version/date, "
-                    +"add source notes and review all eight rule categories");
+            FirmProfile p=AvailableTemplates().FirstOrDefault(x=>x.Id==choice.Id);
+            if(p==null)
+                throw new InvalidOperationException("Unknown template");
             if(MessageBox.Show(
-                "Record your manual review of official rules for "
-                    +FirmTemplateCatalog.Display(p)+"?\n\n"
-                    +"This does not prove live/evaluation broker permission "
-                    +"or automatically enable real/prop trading.",
-                    "Review firm rules",MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning)!=MessageBoxResult.Yes)
+                "Confirm the template values you entered for "+
+                FirmTemplateCatalog.Display(p)+"?\n\n"+
+                "This only records YOUR confirmation. It does not validate "+
+                "firm policies, permission to automate, or authorize live "+
+                "orders. Runtime broker and risk checks remain mandatory.",
+                "Verify entered details",MessageBoxButton.YesNo,
+                MessageBoxImage.Warning)!=MessageBoxResult.Yes)
                 return;
+            var review=new RuleReviewEvidence {
+                SourceUrl="",
+                SourceVersion="Operator confirmed",
+                ReviewNotes="User confirmed saved template details locally.",
+                ReviewedUtc=DateTime.UtcNow,
+                TargetsConsistency=true,
+                DrawdownAndFloor=true,
+                DailyLossAndReset=true,
+                ContractScaling=true,
+                TradingHoursNews=true,
+                PayoutRules=true,
+                AutomationAndRotation=true,
+                AccountProvider=true
+            };
             if(!engine.Snapshot().Firms.Any(x=>x.Id==p.Id))
             {
                 if(p.Reviewed) throw new InvalidOperationException(
@@ -1519,35 +1504,16 @@ namespace NinjaTrader.NinjaScript.AddOns
             panel.Children.Add(editTemplateStatus);
 
             var reviewArea=new Expander {
-                Header="Verify rules • operator checklist",
+                Header="Verify entered details",
                 Foreground=Palette("#DDD6FE"),
                 IsExpanded=false,
                 Margin=new Thickness(8,12,8,6)
             };
             var reviewBody=Page();
             reviewBody.Children.Add(Note(
-                "Check current official firm docs. Review is manual, not "
-                +"a guarantee of broker approval."));
-            var reference=new WrapPanel();
-            Add(reference,"Official source",reviewSource);
-            Add(reference,"Document version/date",reviewVersion);
-            reviewBody.Children.Add(reference);
-            reviewBody.Children.Add(ActionButton("Open Official Rules",
-                OpenOfficialRuleSource,false));
-            var reviews=new WrapPanel{Margin=new Thickness(8)};
-            foreach(CheckBox cb in reviewChecks)
-            {
-                cb.Foreground=Palette("#F8FAFC");
-                cb.FontSize=13;
-                cb.MinWidth=230;
-                cb.Margin=new Thickness(8,7,8,7);
-                reviews.Children.Add(cb);
-            }
-            reviewBody.Children.Add(reviews);
-            var notes=new WrapPanel();
-            Add(notes,"What you checked",reviewNotes);
-            reviewBody.Children.Add(notes);
-            reviewBody.Children.Add(ActionButton("Record Rule Review",
+                "Review the values above, then click Verify once. "+
+                "This is your confirmation, not external firm approval."));
+            reviewBody.Children.Add(ActionButton("Verify",
                 RecordSelectedRuleReview,false));
             reviewStatus.Margin=new Thickness(9,10,9,8);
             reviewStatus.Foreground=Palette("#C4B5FD");
@@ -1602,6 +1568,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             string firm = newFirmName.Text == null ? "" : newFirmName.Text.Trim();
             if (firm.Length < 2 || firm.Length > 80)
                 throw new ArgumentException("Enter a firm name (2-80 characters).");
+            if (String.Equals(firm,"Apex",StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Apex is not supported.");
             int size = int.Parse(newFirmSize.Text, CultureInfo.InvariantCulture);
             int capacity = int.Parse(newFirmCapacity.Text, CultureInfo.InvariantCulture);
             int fundedCap = int.Parse(newFirmFundedCap.Text, CultureInfo.InvariantCulture);
