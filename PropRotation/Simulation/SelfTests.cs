@@ -690,6 +690,68 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestManualRuleReviewAndMultiTierScaling()
+        {
+            EngineState defaults=DefaultProfiles.CreateSimulationDefaults();
+            FirmProfile p=FirmTemplateCatalog.BuiltIn().First(x=>
+                x.Firm=="Lucid" && x.AccountSize==50000 &&
+                x.TemplateLabel.Contains("Flex") &&
+                x.TemplateLabel.Contains("40%") &&
+                x.TemplateLabel.Contains("DLL off"));
+            Assert(AccountRules.FundedTierForCompletedDay(p,0m)==20 &&
+                AccountRules.FundedTierForCompletedDay(p,1000m)==30 &&
+                AccountRules.FundedTierForCompletedDay(p,2000m)==40,
+                "Lucid 50K published funded 20/30/40 scaling reference");
+            Assert(AccountRules.FundedTierForCompletedDay(p,1500m)==30,
+                "scaling holds until next official profit threshold");
+            using(var manager=new RotationEngine(new MemoryStore(defaults)))
+            {
+                manager.AddUnverifiedFirmProfile(p);
+                var e=new RuleReviewEvidence {
+                    SourceUrl=p.OfficialRulesUrl,
+                    SourceVersion="2026-12-05 official rule review",
+                    ReviewNotes="Checked official evaluations and funded scaling",
+                    ReviewedUtc=DateTime.UtcNow,
+                    TargetsConsistency=true,DrawdownAndFloor=true,
+                    DailyLossAndReset=true,ContractScaling=true,
+                    TradingHoursNews=true,PayoutRules=true,
+                    AutomationAndRotation=true,AccountProvider=false
+                };
+                bool incomplete=false;
+                try { manager.RecordManualRuleReview(p.Id,e); }
+                catch(InvalidOperationException) { incomplete=true; }
+                Assert(incomplete,"missing a rule category cannot be reviewed");
+                e.AccountProvider=true;
+                e.SourceUrl="https://unknown.example.com/misleading";
+                bool wrongSource=false;
+                try { manager.RecordManualRuleReview(p.Id,e); }
+                catch(InvalidOperationException){wrongSource=true;}
+                Assert(wrongSource,"operator review rejects unrelated official site");
+                e.SourceUrl=p.OfficialRulesUrl;
+                manager.RecordManualRuleReview(p.Id,e);
+                FirmProfile stored=manager.Snapshot().Firms.Single(x=>x.Id==p.Id);
+                Assert(stored.RuleReview!=null &&
+                    stored.RuleReview.Current(DateTime.UtcNow),
+                    "signed review evidence persists through XML snapshot");
+                Assert(!stored.Reviewed &&
+                    !stored.AutomatedTradingPermitted &&
+                    !stored.CrossAccountAllocationPermitted,
+                    "operator review does not enable prop broker execution");
+            }
+            var stale=new RuleReviewEvidence {
+                SourceUrl=p.OfficialRulesUrl,
+                SourceVersion="outdated",
+                ReviewNotes="Historical source",
+                ReviewedUtc=DateTime.UtcNow.AddDays(-31),
+                TargetsConsistency=true,DrawdownAndFloor=true,
+                DailyLossAndReset=true,ContractScaling=true,
+                TradingHoursNews=true,PayoutRules=true,
+                AutomationAndRotation=true,AccountProvider=true
+            };
+            Assert(!stale.Current(DateTime.UtcNow),
+                "evidence automatically expires after 30 days");
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -711,6 +773,7 @@ namespace PropRotation.Simulation
             TestRealLocalSimRouting();
             TestReusableFirmTemplateCatalog();
             TestTrackingOnlyAndLocalSimIsolation();
+            TestManualRuleReviewAndMultiTierScaling();
             Console.WriteLine("SELF-TEST PASS: " + count
                 + " assertions across 18 deterministic suites.");
         }
