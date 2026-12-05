@@ -143,7 +143,8 @@ namespace PropRotation.Core
                         // with unsettled exposure blocks new allocations.
                         if (draft.Reservations.Any(r => r.AccountId == a.Id
                             && r.State != ReservationState.Completed
-                            && r.State != ReservationState.Cancelled))
+                            && r.State != ReservationState.Cancelled
+                            && r.State != ReservationState.RecoveredFlat))
                             throw new InvalidOperationException(
                                 "Unresolved SIM reservation crosses day boundary");
                         FinalizePreviousDay(a, AccountRules.ProfileFor(draft, a));
@@ -289,7 +290,10 @@ namespace PropRotation.Core
                 Reservation r = draft.Reservations.FirstOrDefault(
                     x => x.Id == reservationId);
                 if (r == null || r.State == ReservationState.Completed ||
-                    r.State == ReservationState.Cancelled)
+                    r.State == ReservationState.Cancelled ||
+                    r.State == ReservationState.RecoveredFlat ||
+                    r.State == ReservationState.RecoveredFlat ||
+                    r.State == ReservationState.RecoveredFlat)
                     throw new InvalidOperationException("Duplicate/missing SIM settlement");
                 EntryProtectionRecord entry = draft.ExecutionProtection.FirstOrDefault(
                     x => x.ReservationId == reservationId);
@@ -729,10 +733,12 @@ namespace PropRotation.Core
                 Reservation r = draft.Reservations.FirstOrDefault(x => x.Id == reservationId);
                 if (r == null) throw new InvalidOperationException("Unknown reservation");
                 if (r.State == ReservationState.Completed ||
-                    r.State == ReservationState.Cancelled)
+                    r.State == ReservationState.Cancelled ||
+                    r.State == ReservationState.RecoveredFlat)
                     throw new InvalidOperationException("Terminal reservation immutable");
                 if (nextState == ReservationState.Completed ||
-                    nextState == ReservationState.Cancelled)
+                    nextState == ReservationState.Cancelled ||
+                    nextState == ReservationState.RecoveredFlat)
                     throw new InvalidOperationException("Terminal state requires verification API");
                 r.State = nextState;
                 if (brokerOrderId != null) r.BrokerOrderId = brokerOrderId;
