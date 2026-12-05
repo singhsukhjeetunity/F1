@@ -975,18 +975,16 @@ namespace NinjaTrader.NinjaScript.AddOns
             evalMaximum.Text = r.EvaluationMax.ToString(CultureInfo.InvariantCulture);
             fundedMaximum.Text = r.FundedMax.ToString(CultureInfo.InvariantCulture);
             safetyReserve.Text = r.SafetyReserve.ToString(CultureInfo.InvariantCulture);
-            riskSummary.Text = "$" + size.ToString("N0") +
-                "  /  Normal min $" + r.NormalMinimum +
-                "  /  Recovery min $" + r.RecoveryMinimum +
-                "  /  Eval max $" + r.EvaluationMax +
-                "  /  Funded max $" + r.FundedMax +
-                "  /  Reserve $" + r.SafetyReserve;
+            riskSummary.Text = "Eval up to $" + r.EvaluationMax
+                + "  •  Funded up to $" + r.FundedMax
+                + "  •  Recovery min $" + r.RecoveryMinimum
+                + "  •  Reserve $" + r.SafetyReserve;
         }
 
         private UIElement BuildRisk()
         {
             var panel = Page();
-            panel.Children.Add(Note("Choose an account size. Each size has its own risk limits."));
+            panel.Children.Add(Note("F1 sizes trades automatically. Select the account size."));
             EngineState snap=engine.Snapshot();
             evalRisk.Text=snap.Settings.EvaluationRiskFraction.ToString(CultureInfo.InvariantCulture);
             fundedRisk.Text=snap.Settings.FundedRiskFraction.ToString(CultureInfo.InvariantCulture);
@@ -1011,19 +1009,29 @@ namespace NinjaTrader.NinjaScript.AddOns
             Add(picker,"Account size",riskSizeChoice);
             panel.Children.Add(picker);
 
-            var limits = new WrapPanel { Margin = new Thickness(2, 3, 2, 8) };
-            Add(limits, "Normal risk min $", normalMinimum);
-            Add(limits, "Recovery min $", recoveryMinimum);
-            Add(limits, "Eval risk max $", evalMaximum);
-            Add(limits, "Funded risk max $", fundedMaximum);
-            Add(limits, "Reserve $", safetyReserve);
-            panel.Children.Add(limits);
-            panel.Children.Add(ActionButton("Save Risk", SaveRisk, false));
-            riskSummary.Margin = new Thickness(10, 10, 8, 5);
-            riskSummary.FontSize = 13;
-            riskSummary.Foreground = Palette("#CBD5E1");
+            riskSummary.Margin = new Thickness(10, 6, 8, 12);
+            riskSummary.FontSize = 14;
+            riskSummary.Foreground = Palette("#D5E3F1");
             riskSummary.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(riskSummary);
+            var editor = new Expander
+            {
+                Header = "Edit limits",
+                Foreground = Palette("#D5E3F1"),
+                Margin = new Thickness(9, 8, 8, 6),
+                IsExpanded = false
+            };
+            var editFields = Page();
+            var limits = new WrapPanel { Margin = new Thickness(2, 3, 2, 8) };
+            Add(limits, "Normal min $", normalMinimum);
+            Add(limits, "Recovery min $", recoveryMinimum);
+            Add(limits, "Eval max $", evalMaximum);
+            Add(limits, "Funded max $", fundedMaximum);
+            Add(limits, "Reserve $", safetyReserve);
+            editFields.Children.Add(limits);
+            editFields.Children.Add(ActionButton("Save Limits", SaveRisk, false));
+            editor.Content=editFields;
+            panel.Children.Add(editor);
 
             var advanced = new Expander
             {
