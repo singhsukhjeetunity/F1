@@ -689,6 +689,18 @@ namespace PropRotation.Core
                     p.Id == profileId);
                 if (profile == null)
                     throw new InvalidOperationException("Saved template not found");
+                Uri official, supplied;
+                if (!Uri.TryCreate(profile.OfficialRulesUrl,UriKind.Absolute,
+                    out official) ||
+                    !Uri.TryCreate(evidence.SourceUrl,UriKind.Absolute,
+                        out supplied) ||
+                    official.Scheme != Uri.UriSchemeHttps ||
+                    supplied.Scheme != Uri.UriSchemeHttps ||
+                    !String.Equals(official.Host,supplied.Host,
+                        StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(
+                        "Rule evidence must link to the same official "
+                        +"provider documentation host as the saved template");
                 if (profile.EvaluationProfitTarget <= 0 ||
                     profile.MaxLoss <= 0 || profile.MaxLoss >= profile.AccountSize ||
                     profile.EvaluationMaxMicro <= 0 ||
