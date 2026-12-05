@@ -25,9 +25,13 @@ namespace PropRotation.Core
                 throw new InvalidOperationException("Unknown state schema; fail closed");
             // Non-destructive template migration: add only NEW IDs, never
             // rewrite a user's purchased account configuration or risk band.
-            foreach (FirmProfile template in DefaultProfiles.CreateSimulationDefaults().Firms)
+            EngineState defaults=DefaultProfiles.CreateSimulationDefaults();
+            foreach (FirmProfile template in defaults.Firms)
                 if (!state.Firms.Any(p => p.Id == template.Id))
                     state.Firms.Add(template);
+            foreach (RiskBands band in defaults.Bands)
+                if (!state.Bands.Any(p => p.AccountSize == band.AccountSize))
+                    state.Bands.Add(band);
             // Any previous broker confirmation EXPIRES on process restart.
             // Reconciliation/confirmation must occur again before routing,
             // even if the saved account timestamp was only seconds old.
