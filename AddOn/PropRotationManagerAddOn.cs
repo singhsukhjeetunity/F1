@@ -1101,47 +1101,234 @@ namespace NinjaTrader.NinjaScript.AddOns
             return panel;
         }
 
-                private UIElement BuildSettings()
+                private void RefreshEditableTemplates(string preferredId = null)
         {
-            var panel = Page();
-            panel.Children.Add(Note("Firm presets are already available on Accounts."));
-            var custom = new Expander
-            {
-                Header = "Create custom firm template",
-                IsExpanded = false,
-                Foreground = Palette("#F8FAFC"),
-                Margin = new Thickness(8, 12, 8, 6)
-            };
-            var body = Page();
-            body.Children.Add(Note("Tracking-only until firm rules are verified."));
-            var profiles = new WrapPanel();
-            Add(profiles, "Firm", newFirmName);
-            Add(profiles, "Size", newFirmSize);
-            Add(profiles, "Max loss", newFirmLoss);
-            Add(profiles, "Eval target", newFirmTarget);
-            Add(profiles, "Account limit", newFirmCapacity);
-            Add(profiles, "Funded limit", newFirmFundedCap);
-            body.Children.Add(profiles);
-            body.Children.Add(ActionButton("Save Template", AddCustomFirm, false));
-            custom.Content = body;
-            panel.Children.Add(custom);
+            TemplateChoice previous=editTemplateChoice.SelectedItem as TemplateChoice;
+            string keep=preferredId ?? (previous==null ? null : previous.Id);
+            var choices=AvailableTemplates()
+                .OrderBy(x=>x.Firm,StringComparer.OrdinalIgnoreCase)
+                .ThenBy(x=>FirmTemplateCatalog.Display(x),
+                    StringComparer.OrdinalIgnoreCase)
+                .Select(x=>new TemplateChoice { Id=x.Id,
+                    Label=x.Firm+"  /  "+FirmTemplateCatalog.Display(x) })
+                .ToArray();
+            editTemplateChoice.ItemsSource=choices;
+            editTemplateChoice.SelectedItem=
+                choices.FirstOrDefault(x=>x.Id==keep) ??
+                choices.FirstOrDefault();
+        }
 
-            var diagnostics = new Expander
-            {
-                Header = "Diagnostics",
-                IsExpanded = false,
-                Foreground = Palette("#CBD5E1"),
-                Margin = new Thickness(8, 14, 8, 6)
+        private void LoadEditableTemplate()
+        {
+            TemplateChoice choice=editTemplateChoice.SelectedItem as TemplateChoice;
+            FirmProfile p=choice==null ? null :
+                AvailableTemplates().FirstOrDefault(x=>x.Id==choice.Id);
+            if(p==null) return;
+            // Edit a COPY, never mutate the persistent source profile.
+            editTemplateLabel.Text=FirmTemplateCatalog.Display(p)+" - Edited";
+            editTemplateFirm.Text=p.Firm;
+            editTemplateSize.Text=p.AccountSize.ToString();
+            editTemplateLoss.Text=p.MaxLoss.ToString(CultureInfo.InvariantCulture);
+            editTemplateTarget.Text=p.EvaluationProfitTarget.ToString(
+                CultureInfo.InvariantCulture);
+            editTemplateEvalMicro.Text=p.EvaluationMaxMicro.ToString();
+            editTemplateFundedMicro.Text=p.FundedStartingMicro.ToString();
+            editTemplateHigherMicro.Text=p.FundedHigherMicro.ToString();
+            editTemplateScaleProfit.Text=p.FundedIncreaseProfit.ToString(
+                CultureInfo.InvariantCulture);
+            editTemplateDays.Text=p.MinimumTradingDays.ToString();
+            editTemplateConsistency.Text=(p.ConsistencyLimit*100m).ToString(
+                CultureInfo.InvariantCulture);
+            editTemplateAccounts.Text=p.MaxFirmAccounts.ToString();
+            editTemplateFundedAccounts.Text=p.MaxFundedAccounts.ToString();
+            editTemplatePayoutDays.Text=p.ProfitableDaysForPayout.ToString();
+            editTemplateQualifyingDay.Text=p.QualifyingDayProfit.ToString(
+                CultureInfo.InvariantCulture);
+            editTemplateMinPayout.Text=p.MinimumPayout.ToString(
+                CultureInfo.InvariantCulture);
+            editTemplateMaxPayout.Text=p.MaximumPayout.ToString(
+                CultureInfo.InvariantCulture);
+            editTemplatePayoutFraction.Text=p.PayoutFraction.ToString(
+                CultureInfo.InvariantCulture);
+            editTemplateSplit.Text=p.TraderSplit.ToString(
+                CultureInfo.InvariantCulture);
+            editTemplateLockedFloor.Text=p.LockedFloorOffset.ToString(
+                CultureInfo.InvariantCulture);
+            editTemplateDrawdown.SelectedIndex=
+                p.Drawdown==DrawdownKind.IntradayTrailing ? 1 : 0;
+            editTemplateStatus.Text="Original unchanged  •  Edited copies are "
+                +"tracking-only until LOCAL SIM test consent.";
+        }
+
+        private void SaveEditedTemplate()
+        {
+            TemplateChoice choice=editTemplateChoice.SelectedItem as TemplateChoice;
+            FirmProfile original=choice==null ? null :
+                AvailableTemplates().FirstOrDefault(x=>x.Id==choice.Id);
+            if(original==null)throw new InvalidOperationException(
+                "Select a template to edit");
+            var state=new EngineState();
+            state.Firms.Add(original);
+            FirmProfile copy=StateCodec.Copy(state).Firms.Single();
+            copy.Id="USER-EDIT-"+Guid.NewGuid().ToString("N");
+            copy.Version="USER-EDITED-REFERENCE";
+            copy.TemplateLabel=(editTemplateLabel.Text??"").Trim();
+            copy.Firm=(editTemplateFirm.Text??"").Trim();
+            copy.AccountSize=IntInput(editTemplateSize);
+            copy.MaxLoss=DecimalInput(editTemplateLoss);
+            copy.EvaluationProfitTarget=DecimalInput(editTemplateTarget);
+            copy.EvaluationMaxMicro=IntInput(editTemplateEvalMicro);
+            copy.FundedStartingMicro=IntInput(editTemplateFundedMicro);
+            copy.FundedHigherMicro=IntInput(editTemplateHigherMicro);
+            copy.FundedIncreaseProfit=DecimalInput(editTemplateScaleProfit);
+            copy.MinimumTradingDays=IntInput(editTemplateDays);
+            copy.ConsistencyLimit=DecimalInput(editTemplateConsistency)/100m;
+            copy.MaxFirmAccounts=IntInput(editTemplateAccounts);
+            copy.MaxFundedAccounts=IntInput(editTemplateFundedAccounts);
+            copy.ProfitableDaysForPayout=IntInput(editTemplatePayoutDays);
+            copy.QualifyingDayProfit=DecimalInput(editTemplateQualifyingDay);
+            copy.MinimumPayout=DecimalInput(editTemplateMinPayout);
+            copy.MaximumPayout=DecimalInput(editTemplateMaxPayout);
+            copy.PayoutFraction=DecimalInput(editTemplatePayoutFraction);
+            copy.TraderSplit=DecimalInput(editTemplateSplit);
+            copy.LockedFloorOffset=DecimalInput(editTemplateLockedFloor);
+            copy.Drawdown=editTemplateDrawdown.SelectedIndex==1
+                ? DrawdownKind.IntradayTrailing
+                : DrawdownKind.EndOfDayTrailing;
+            if(copy.Firm.Length<2 || copy.Firm.Length>80 ||
+                copy.TemplateLabel.Length<3 ||
+                copy.AccountSize<1000 || copy.AccountSize>10000000 ||
+                copy.MaxLoss<=0 || copy.MaxLoss>=copy.AccountSize ||
+                copy.EvaluationProfitTarget<=0 ||
+                copy.EvaluationMaxMicro<1 || copy.EvaluationMaxMicro>1000 ||
+                copy.FundedStartingMicro<0 || copy.FundedStartingMicro>1000 ||
+                copy.FundedHigherMicro<0 || copy.FundedHigherMicro>1000 ||
+                copy.FundedIncreaseProfit<0 ||
+                copy.MinimumTradingDays<0 || copy.MinimumTradingDays>100 ||
+                copy.ConsistencyLimit<0 || copy.ConsistencyLimit>1 ||
+                copy.MaxFirmAccounts<1 || copy.MaxFirmAccounts>100 ||
+                copy.MaxFundedAccounts<1 ||
+                copy.MaxFundedAccounts>copy.MaxFirmAccounts ||
+                copy.ProfitableDaysForPayout<0 ||
+                copy.QualifyingDayProfit<0 ||
+                copy.MinimumPayout<0 || copy.MaximumPayout<0 ||
+                copy.MinimumPayout>copy.MaximumPayout ||
+                copy.PayoutFraction<0 || copy.PayoutFraction>1 ||
+                copy.TraderSplit<0 || copy.TraderSplit>1 ||
+                copy.LockedFloorOffset<0)
+                throw new InvalidOperationException(
+                    "Check template size, contract limits, consistency, "
+                    +"account limits and payout values");
+            // A user edited reference is NEVER a verification of real
+            // firm policies, funded scaling or automated order permission.
+            copy.Reviewed=false;
+            copy.AutomatedTradingPermitted=false;
+            copy.CrossAccountAllocationPermitted=false;
+            copy.TemplateNotes="User-modified reference copy of "
+                +original.Id+". No real firm rule verification. "
+                +"LOCAL SIM test requires separate account consent.";
+            engine.AddUnverifiedFirmProfile(copy);
+            RefreshEditableTemplates(copy.Id);
+            ConfigureFirmChoice(copy.Firm,copy.Id);
+            editTemplateStatus.Text="Saved: "+copy.TemplateLabel
+                +". To use for an existing new SIM: Accounts > "
+                +"select it > Apply Template > Resume Selected.";
+            MessageBox.Show("Edited copy saved. The original and existing "
+                +"account mappings are unchanged.\n\n"
+                +"Select your paused SIM on Accounts, click Apply Template, "
+                +"then Resume Selected.",
+                "Template saved",MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+
+        private UIElement BuildSettings()
+        {
+            var panel=Page();
+            panel.Children.Add(Note("Pick any preset or saved template. Edit a copy."));
+            editTemplateChoice.Width=560;
+            StyleCombo(editTemplateChoice);
+            editTemplateChoice.DisplayMemberPath="Label";
+            editTemplateChoice.IsTextSearchEnabled=true;
+            var picker=new WrapPanel{Margin=new Thickness(4,8,4,12)};
+            Add(picker,"Template",editTemplateChoice);
+            panel.Children.Add(picker);
+            var main=new WrapPanel{Margin=new Thickness(4)};
+            Add(main,"Edited name",editTemplateLabel);
+            Add(main,"Firm",editTemplateFirm);
+            Add(main,"Size $",editTemplateSize);
+            Add(main,"Max loss $",editTemplateLoss);
+            Add(main,"Eval target $",editTemplateTarget);
+            Add(main,"Drawdown",editTemplateDrawdown);
+            Add(main,"Consistency %",editTemplateConsistency);
+            Add(main,"Eval days",editTemplateDays);
+            Add(main,"Eval MNQ limit",editTemplateEvalMicro);
+            Add(main,"Funded MNQ limit",editTemplateFundedMicro);
+            Add(main,"Firm account cap",editTemplateAccounts);
+            Add(main,"Funded account cap",editTemplateFundedAccounts);
+            panel.Children.Add(main);
+            var advanced=new Expander{
+                Header="Payout & scaling values",
+                IsExpanded=false,Foreground=Palette("#E2E8F0"),
+                Margin=new Thickness(8,12,8,6)
             };
-            var help = Page();
+            var detail=new WrapPanel{Margin=new Thickness(4,8,4,8)};
+            Add(detail,"Funded higher MNQ",editTemplateHigherMicro);
+            Add(detail,"Scale up profit $",editTemplateScaleProfit);
+            Add(detail,"Payout days",editTemplatePayoutDays);
+            Add(detail,"Qualifying day $",editTemplateQualifyingDay);
+            Add(detail,"Min payout $",editTemplateMinPayout);
+            Add(detail,"Max payout $",editTemplateMaxPayout);
+            Add(detail,"Payout fraction (0-1)",editTemplatePayoutFraction);
+            Add(detail,"Trader split (0-1)",editTemplateSplit);
+            Add(detail,"Locked floor offset $",editTemplateLockedFloor);
+            advanced.Content=detail;
+            panel.Children.Add(advanced);
+            panel.Children.Add(ActionButton("Save Edited Copy",
+                SaveEditedTemplate,false));
+            editTemplateStatus.TextWrapping=TextWrapping.Wrap;
+            editTemplateStatus.Foreground=Palette("#A8CCDB");
+            editTemplateStatus.Margin=new Thickness(10,8,10,12);
+            panel.Children.Add(editTemplateStatus);
+
+            var custom=new Expander {
+                Header="Create blank firm template",IsExpanded=false,
+                Foreground=Palette("#CBD5E1"),
+                Margin=new Thickness(8,14,8,6)
+            };
+            var body=Page();
+            var profiles=new WrapPanel();
+            Add(profiles,"Firm",newFirmName);
+            Add(profiles,"Size",newFirmSize);
+            Add(profiles,"Max loss",newFirmLoss);
+            Add(profiles,"Eval target",newFirmTarget);
+            Add(profiles,"Account cap",newFirmCapacity);
+            Add(profiles,"Funded cap",newFirmFundedCap);
+            body.Children.Add(profiles);
+            body.Children.Add(ActionButton("Save Blank Tracking Template",
+                AddCustomFirm,false));
+            custom.Content=body;
+            panel.Children.Add(custom);
+            var diagnostics=new Expander {
+                Header="Diagnostics",IsExpanded=false,
+                Foreground=Palette("#CBD5E1"),
+                Margin=new Thickness(8,14,8,6)
+            };
+            var help=Page();
             help.Children.Add(ActionButton("Show NinjaTrader Accounts",
-                ShowBrokerAccountNames, false));
-            brokerNames.Margin = new Thickness(8);
-            brokerNames.Foreground = Palette("#CBD5E1");
-            brokerNames.TextWrapping = TextWrapping.Wrap;
+                ShowBrokerAccountNames,false));
+            brokerNames.Margin=new Thickness(8);
+            brokerNames.Foreground=Palette("#CBD5E1");
             help.Children.Add(brokerNames);
-            diagnostics.Content = help;
+            diagnostics.Content=help;
             panel.Children.Add(diagnostics);
+            editTemplateDrawdown.Width=190;
+            StyleCombo(editTemplateDrawdown);
+            editTemplateDrawdown.ItemsSource=new[]{
+                "End-of-day trailing","Intraday trailing"
+            };
+            editTemplateChoice.SelectionChanged +=(sender,args)=>
+                LoadEditableTemplate();
+            RefreshEditableTemplates();
             return panel;
         }
 
@@ -1190,6 +1377,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     + "firm and payout rules not verified."
             };
             engine.AddUnverifiedFirmProfile(profile);
+            RefreshEditableTemplates(profile.Id);
             ConfigureFirmChoice(profile.Firm, profile.Id);
             MessageBox.Show("Profile saved for tracking. Trading not permitted: "
                 + "rules, scaling and firm permissions remain unverified.",
