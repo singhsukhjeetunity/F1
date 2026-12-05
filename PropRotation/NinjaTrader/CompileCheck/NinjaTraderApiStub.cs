@@ -87,6 +87,21 @@ namespace NinjaTrader.Cbi
         public string Name { get; set; } = "MNQ";
         public double PointValue { get; set; } = 2.0;
         public double TickSize { get; set; } = 0.25;
+        public System.DateTime GetNextExpiry(System.DateTime date)
+        {
+            // Stub-only quarterly calendar, NOT official exchange calendar.
+            // Real NT8 delegates to the installed rollover table.
+            int[] months = { 3, 6, 9, 12 };
+            foreach(int year in new[] { date.Year, date.Year+1 })
+                foreach(int month in months)
+                {
+                    System.DateTime expiry=new System.DateTime(year,month,1)
+                        .AddMonths(1).AddDays(-1);
+                    if(date.Date < expiry.AddDays(-12))
+                        return expiry;
+                }
+            throw new System.InvalidOperationException("No expiry");
+        }
     }
     public sealed class Instrument
     {
