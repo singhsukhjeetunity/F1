@@ -1389,6 +1389,23 @@ namespace NinjaTrader.NinjaScript.AddOns
                 MessageBoxImage.Information);
         }
 
+        private void OpenOfficialRuleSource()
+        {
+            TemplateChoice choice=editTemplateChoice.SelectedItem as TemplateChoice;
+            FirmProfile profile=choice==null ? null :
+                AvailableTemplates().FirstOrDefault(x=>x.Id==choice.Id);
+            Uri source;
+            if(profile==null ||
+                !Uri.TryCreate(profile.OfficialRulesUrl,UriKind.Absolute,
+                    out source) || source.Scheme!=Uri.UriSchemeHttps)
+                throw new InvalidOperationException(
+                    "No verified official source URL saved for this template");
+            System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo(source.AbsoluteUri) {
+                    UseShellExecute=true
+                });
+        }
+
         private void RecordSelectedRuleReview()
         {
             TemplateChoice choice=editTemplateChoice.SelectedItem as TemplateChoice;
@@ -1498,6 +1515,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             Add(reference,"Official source",reviewSource);
             Add(reference,"Document version/date",reviewVersion);
             reviewBody.Children.Add(reference);
+            reviewBody.Children.Add(ActionButton("Open Official Rules",
+                OpenOfficialRuleSource,false));
             var reviews=new WrapPanel{Margin=new Thickness(8)};
             foreach(CheckBox cb in reviewChecks)
             {
