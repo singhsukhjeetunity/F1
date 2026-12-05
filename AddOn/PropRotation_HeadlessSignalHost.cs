@@ -290,8 +290,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if(now.Kind!=DateTimeKind.Utc)
                         throw new InvalidOperationException("Managed source clock not UTC");
                     lastTickUtc=now;
-                    var bars=new List<ManagedFourModelBar>(closed+1);
-                    for(int i=0;i<=closed;i++)
+                    // Bounded history prevents the per-minute indicator
+                    // calculation from growing unbounded on an unattended VPS.
+                    // 1,500 bars is ample for EMA/ATR initialization.
+                    int first=Math.Max(0,closed-1499);
+                    var bars=new List<ManagedFourModelBar>(closed-first+1);
+                    for(int i=first;i<=closed;i++)
                         bars.Add(new ManagedFourModelBar {
                             Time=e.BarsSeries.GetTime(i),
                             Open=e.BarsSeries.GetOpen(i),
@@ -299,7 +303,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                             Low=e.BarsSeries.GetLow(i),
                             Close=e.BarsSeries.GetClose(i)
                         });
-                    signal=ManagedFourModelMath.Evaluate(bars,closed,instrument,now);
+                    signal=ManagedFourModelMath.Evaluate(bars,
+                        bars.Count-1,instrument,now);
                     status="RUNNING — last completed bar "+
                         time.ToString("yyyy-MM-dd HH:mm")+
                         (signal==null ? " (no setup)" : " (qualified signal)");
