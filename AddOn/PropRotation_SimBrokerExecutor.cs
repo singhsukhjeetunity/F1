@@ -250,6 +250,26 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        public void ChangePausedTemplate(string managerAccountId, string profileId)
+        {
+            lock(gate)
+            {
+                if(disposed || armed || sessions.Count!=0)
+                    throw new InvalidOperationException(
+                        "Stop Trading before updating a SIM template");
+                AccountRecord mapping=engine.Snapshot().Accounts
+                    .FirstOrDefault(x=>x.Id==managerAccountId);
+                if(mapping==null)
+                    throw new InvalidOperationException("Unknown SIM mapping");
+                Account broker=FindAccount(mapping.BrokerAccountId);
+                if(!IsLocalSim(broker))
+                    throw new InvalidOperationException(
+                        "Only verified NinjaTrader LOCAL SIM accounts");
+                engine.ChangePausedLocalSimTemplate(managerAccountId,
+                    profileId, SnapshotFor(broker));
+            }
+        }
+
         public void Approve(string managerAccountId)
         {
             lock (gate)
