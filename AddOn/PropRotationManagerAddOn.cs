@@ -71,7 +71,24 @@ namespace NinjaTrader.NinjaScript.AddOns
                         };
                         executionTimer.Tick += (sender, args) =>
                         {
-                            if (simExecutor != null) simExecutor.Tick();
+                            if (simExecutor == null) return;
+                            simExecutor.Tick(); // always manages outstanding brackets
+                            if (managedSignals == null || !managedSignals.Running)
+                                return;
+                            if (!simExecutor.Armed)
+                            {
+                                managedSignals.Stop();
+                                return;
+                            }
+                            if (simExecutor.ActiveSessions == 0)
+                            {
+                                try { managedSignals.RestartIfRollover(); }
+                                catch (Exception)
+                                {
+                                    managedSignals.Stop();
+                                    simExecutor.StopNew();
+                                }
+                            }
                         };
                         executionTimer.Start();
                     }));
@@ -1286,19 +1303,39 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void Refresh()
         {
-            managedSourceStatus.Text = managedSignals == null ?
-                "MANAGED SOURCE UNAVAILABLE" :
-                "Strategy: " + managedSignals.Status +
-                (managedSignals.InstrumentName == "" ? "" :
-                    " | " + managedSignals.InstrumentName);
+            string source = managedSignals == null
+                ? "Signal engine unavailable" : managedSignals.Status;
+            managedSourceStatus.Text = "Feed  /  " + source;
+            if (managedSignals != null)
+            {
+                try
+                {
+                    managedContractLabel.Text = "AUTO CONTRACT  /  " +
+                        managedSignals.AutoContract;
+                }
+                catch (Exception)
+                {
+                    managedContractLabel.Text = "AUTO CONTRACT  /  FEED UNAVAILABLE";
+                }
+            }
             RefreshAvailableAccounts();
             EngineState s = engine.Snapshot();
-            status.Foreground = Brushes.DarkRed;
-            status.Text = (s.GlobalKill ? "MANAGER STOP ACTIVE" :
-                (simExecutor != null && simExecutor.Armed
-                    ? "LOCAL SIM EXECUTION ARMED" : "SIM DISARMED"))
-                + " | Real/prop orders BLOCKED | " +
-                (simExecutor == null ? "No executor" : simExecutor.LastMessage);
+            bool running = managedSignals != null &&
+                managedSignals.Running && simExecutor != null &&
+                simExecutor.Armed;
+            int stale = simExecutor == null ? 0 :
+                simExecutor.OldUncertainReservationCount;
+            status.Foreground = running
+                ? Palette("#6EE7B7")
+                : stale > 0 ? Palette("#FCD34D") : Palette("#CBD5E1");
+            status.Text = running
+                ? "●  TRADING  /  LOCAL SIM ONLY  /  " +
+                    managedSignals.InstrumentName
+                : stale > 0
+                    ? "●  " + stale + " old SIM trades need review. "
+                        + "Start Trading will check flat accounts and recover them safely."
+                    : "●  STOPPED  /  Start Trading when ready. "
+                        + "Real and prop accounts remain blocked.";
             string selected = (accountsGrid.SelectedItem as AccountRow) == null
                 ? "" : ((AccountRow)accountsGrid.SelectedItem).AccountId;
             HashSet<string> listed = new HashSet<string>(
