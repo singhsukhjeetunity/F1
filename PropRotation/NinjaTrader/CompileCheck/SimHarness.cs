@@ -340,7 +340,7 @@ namespace PropRotation.CompileCheck
         {
             Account.All.Clear();
             Account broker=CreateSim("Sim103");
-            broker.Cash=50000m;
+            broker.Cash=50000.0;
             Account.All.Add(broker);
             var defaults=DefaultProfiles.CreateSimulationDefaults();
             FirmProfile original=FirmTemplateCatalog.BuiltIn().First(p=>
