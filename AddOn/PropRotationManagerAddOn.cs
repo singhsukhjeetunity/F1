@@ -877,8 +877,22 @@ namespace NinjaTrader.NinjaScript.AddOns
             { status="Restricted";detail="Daily trade limit reached"; }
             else if(!trading)
             { status="Restricted";detail="Strategy stopped"; }
-            else if(!a.BrokerReconciled || !a.BrokerDataAuthoritative)
-            { status="Blocked";detail="Broker state not reconciled"; }
+            else if(!a.BrokerReconciled || !a.BrokerDataAuthoritative ||
+                !a.BrokerConnected || !a.PermissionsConfirmed ||
+                !a.RuleSettingsConfirmed || !a.TradingHoursConfirmed ||
+                !a.NewsPermissionConfirmed ||
+                !a.DailyLossLimitSettingConfirmed)
+            { status="Blocked";detail="Broker or account-rule confirmation missing"; }
+            else if(a.LastBrokerUpdateUtc.Kind!=DateTimeKind.Utc ||
+                a.LastBrokerUpdateUtc>DateTime.UtcNow.AddSeconds(3) ||
+                (DateTime.UtcNow-a.LastBrokerUpdateUtc).TotalSeconds >
+                    state.Settings.StaleAfterSeconds)
+            { status="Blocked";detail="Broker snapshot stale"; }
+            else if(a.DailyLossLimit>0 &&
+                a.DailyPnl<=-a.DailyLossLimit)
+            { status="Blocked";detail="Daily loss limit reached"; }
+            else if(a.FrozenScalingMicroContracts<=0)
+            { status="Restricted";detail="No executable contract allocation"; }
             else if(p.RuleReview==null ||
                 !p.RuleReview.Current(DateTime.UtcNow))
             { status="Restricted";detail=p.Reviewed ?
