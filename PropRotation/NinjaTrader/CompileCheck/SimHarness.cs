@@ -329,6 +329,14 @@ namespace PropRotation.CompileCheck
                     Verify(editFirm.Text=="Topstep" &&
                         editLoss.Text=="2000",
                         "template editor loads selected firm reference values");
+                    var checks=(CheckBox[])windowType.GetField(
+                        "reviewChecks",flags).GetValue(window);
+                    Verify(checks!=null && checks.Length==8,
+                        "Templates contains eight required manual verification checks");
+                    var reviewSource=(TextBox)windowType.GetField(
+                        "reviewSource",flags).GetValue(window);
+                    Verify(reviewSource.Text.StartsWith("https://"),
+                        "official firm reference opens in source field");
                     var riskPicker=(ComboBox)windowType.GetField(
                         "riskSizeChoice",flags).GetValue(window);
                     Verify(riskPicker.Items.Cast<object>().Any(x=>
