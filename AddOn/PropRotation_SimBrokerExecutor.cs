@@ -197,6 +197,59 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        public int OldUncertainReservationCount
+        {
+            get
+            {
+                lock(gate)
+                {
+                    string today=EasternDay();
+                    return engine.Snapshot().Reservations.Count(r =>
+                        r.State == ReservationState.Uncertain &&
+                        String.CompareOrdinal(r.TradingDay,today)<0);
+                }
+            }
+        }
+
+        // Called only after one explicit recovery review in the manager.
+        // Uses fresh account/provider snapshots; no synthetic executions,
+        // P&L, payouts, or broker order changes.
+        public int RecoverPriorDayFlatSim()
+        {
+            lock(gate)
+            {
+                if (disposed || armed || sessions.Count != 0)
+                    throw new InvalidOperationException(
+                        "Historical recovery requires a stopped manager, "
+                        + "with no active in-memory trade");
+                EngineState state=engine.Snapshot();
+                var unresolved=state.Reservations.Where(r =>
+                    r.State != ReservationState.Completed &&
+                    r.State != ReservationState.Cancelled &&
+                    r.State != ReservationState.RecoveredFlat).ToArray();
+                var evidence=new List<LocalSimulationSnapshot>();
+                foreach (string accountId in unresolved.Select(r=>r.AccountId)
+                    .Distinct(StringComparer.Ordinal))
+                {
+                    AccountRecord record=state.Accounts.FirstOrDefault(a =>
+                        a.Id==accountId && a.LocalSimApproved);
+                    if (record==null)
+                        throw new InvalidOperationException(
+                            "Unresolved trade on an unapproved account");
+                    Account broker=FindAccount(record.BrokerAccountId);
+                    if (!IsLocalSim(broker))
+                        throw new InvalidOperationException(
+                            "Local SIM brokerage provider unavailable");
+                    evidence.Add(SnapshotFor(broker));
+                }
+                int count=engine.RecoverPriorDayFlatSim(evidence,
+                    EasternDay(),DateTime.UtcNow);
+                LastMessage=count+" historical SIM trades recovered as "
+                    +"FLAT / P&L UNVERIFIED. No historical payouts credited.";
+                return count;
+            }
+        }
+
         public void Approve(string managerAccountId)
         {
             lock (gate)
