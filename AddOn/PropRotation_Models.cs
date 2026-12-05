@@ -41,13 +41,10 @@ namespace PropRotation.Core
             return ReviewedUtc.Kind == DateTimeKind.Utc &&
                 ReviewedUtc <= utcNow &&
                 (utcNow - ReviewedUtc).TotalDays <= 30 &&
-                !String.IsNullOrWhiteSpace(SourceVersion) &&
                 !String.IsNullOrWhiteSpace(ReviewNotes) &&
                 TargetsConsistency && DrawdownAndFloor &&
                 DailyLossAndReset && ContractScaling && TradingHoursNews &&
-                PayoutRules && AutomationAndRotation && AccountProvider &&
-                SourceUrl != null &&
-                SourceUrl.StartsWith("https://",StringComparison.OrdinalIgnoreCase);
+                PayoutRules && AutomationAndRotation && AccountProvider;
         }
     }
 
@@ -431,8 +428,6 @@ namespace PropRotation.Core
             int[] lucidContracts = { 20, 40, 60, 100 };
             const string lucidFlex = "https://support.lucidtrading.com/en/articles/12945790-lucidflex-evaluation-account";
             const string lucidPro = "https://support.lucidtrading.com/en/articles/12890029-lucidpro-evaluation-account";
-            const string apexEod = "https://apextraderfunding.com/help-center/eod-accounts/eod-evaluations/";
-            const string apexIntraday = "https://apextraderfunding.com/help-center/evaluation-accounts/ea/intraday-trailing-drawdown-evaluations/";
             const string tradeifyGrowth = "https://help.tradeify.co/en/articles/10495915-growth-evaluation-accounts";
             const string tradeifySelect = "https://help.tradeify.co/en/articles/12853921-select-evaluation-accounts";
             const string topstep = "https://help.topstep.com/en/articles/8284197-trading-combine-parameters";
@@ -504,19 +499,6 @@ namespace PropRotation.Core
                 presets.Add(Reference("Lucid", "Pro", size, lucidTargets[i],
                     lucidMll[i], lucidContracts[i],
                     DrawdownKind.EndOfDayTrailing, 0m, 1, lucidPro, ""));
-            }
-
-            int[] apexMll = { 1000, 2000, 3000, 4000 };
-            int[] apexMicro = { 40, 60, 80, 120 };
-            for (int i = 0; i < sizes.Length; i++)
-            {
-                int target = i == 0 ? 1500 : i == 1 ? 3000 : i == 2 ? 6000 : 9000;
-                presets.Add(Reference("Apex", "EOD Eval", sizes[i], target,
-                    apexMll[i], apexMicro[i], DrawdownKind.EndOfDayTrailing,
-                    0m, 1, apexEod, "", 20));
-                presets.Add(Reference("Apex", "Intraday Eval", sizes[i], target,
-                    apexMll[i], apexMicro[i], DrawdownKind.IntradayTrailing,
-                    0m, 1, apexIntraday, "", 20));
             }
 
             int[] topstepSizes = { 50000, 100000, 150000 };
