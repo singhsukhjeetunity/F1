@@ -151,7 +151,32 @@ namespace PropRotation.Core
                             && r.State != ReservationState.RecoveredFlat))
                             throw new InvalidOperationException(
                                 "Unresolved SIM reservation crosses day boundary");
-                        FinalizePreviousDay(a, AccountRules.ProfileFor(draft, a));
+                        bool recoveredUnknownPnl = draft.Reservations.Any(r =>
+                            r.AccountId == a.Id &&
+                            r.TradingDay == a.TradingDay &&
+                            r.State == ReservationState.RecoveredFlat);
+                        if (recoveredUnknownPnl)
+                        {
+                            // An old trade has UNKNOWN realized trade P&L.
+                            // Apply only conservative drawdown tracking.
+                            // Never count its day as successful or qualified,
+                            // and never advance eval/payout status from it.
+                            FirmProfile p=AccountRules.ProfileFor(draft,a);
+                            if(p!=null && p.Drawdown==DrawdownKind.EndOfDayTrailing)
+                            {
+                                a.PeakEndOfDayBalance=Math.Max(
+                                    a.PeakEndOfDayBalance,a.Balance);
+                                a.DrawdownFloor=Math.Max(a.DrawdownFloor,
+                                    Math.Min(a.InitialBalance+p.LockedFloorOffset,
+                                        a.PeakEndOfDayBalance-p.MaxLoss));
+                            }
+                            if(a.Equity<=a.DrawdownFloor)
+                            {
+                                a.Status=AccountStatus.Failed;
+                                a.ManuallyEnabled=false;
+                            }
+                        }
+                        else FinalizePreviousDay(a, AccountRules.ProfileFor(draft, a));
                     }
                     a.TradingDay = day;
                     a.LocalSimDayOpeningCash = a.Balance;
@@ -252,6 +277,7 @@ namespace PropRotation.Core
                     // PayoutCycleProfit or performance results.
                     a.BrokerReconciled = false;
                     a.BrokerDataAuthoritative = false;
+                    a.LastBrokerUpdateUtc = nowUtc;
                     EntryProtectionRecord e = draft.ExecutionProtection
                         .First(x => x.ReservationId == r.Id);
                     e.Lifecycle = EntryLifecycle.BrokerUnknown;
