@@ -9,7 +9,6 @@ namespace NinjaTrader.Cbi
 }
 namespace NinjaTrader.Data
 {
-    public enum BarsPeriodType { Minute, Day, Tick }
     public class BarsPeriod
     {
         public BarsPeriodType BarsPeriodType { get; set; }
