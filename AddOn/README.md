@@ -60,12 +60,13 @@ high-frequency account state file.
 
 **Important:** Non-Lucid preset plans are currently
 **[TRACK ONLY]**. They include reference evaluation figures from
-official provider documentation, but funded drawdown, dynamic scaling,
-DLL variants, purchased-plan rules, payouts and automation permissions
-are not fully verified by the execution engine. They **cannot receive
-orders**. The existing LucidFlex 25K SIM profiles remain the only
-built-in SIM-eligible family. No real or prop-account broker execution
-is enabled.
+official provider documentation, but funded drawdown, scaling, DLL,
+payout and automation permissions are not verified. They cannot route
+by default. A user may explicitly consent to run one on a connected
+LOCAL NinjaTrader SIM account only (flat account, matching starting
+cash, conservative 10-MNQ-micro cap). Reference-mode trades are never
+proof of actual firm permissions or payable profit. No real or prop
+broker execution is enabled.
 
 To pause an account, select its row and click **Pause selected**.
 To restore an eligible local SIM, click **Approve / resume selected SIM**.
