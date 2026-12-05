@@ -155,6 +155,28 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             if (signal == null || managedSignals == null ||
                 !managedSignals.Running || !managedSignals.Ready) return;
+            // A contract can roll mid-update while a prior trade is
+            // resolving. Refuse outdated-contract signals rather than
+            // routing them to another account.
+            try
+            {
+                if (managedSignals.AutoContract != managedSignals.InstrumentName)
+                {
+                    if (simExecutor == null || simExecutor.ActiveSessions != 0)
+                    {
+                        managedSignals.Stop();
+                        if (simExecutor != null) simExecutor.StopNew();
+                    }
+                    else managedSignals.RestartIfRollover();
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+                managedSignals.Stop();
+                if (simExecutor != null) simExecutor.StopNew();
+                return;
+            }
             if (simExecutor != null) simExecutor.ReceiveSignal(signal);
             else if (engine != null)
                 engine.ObserveSignal(signal, "BLOCKED: SIM executor missing");
