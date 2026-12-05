@@ -350,6 +350,20 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBox editTemplateSplit = Field("", 80);
         private readonly TextBox editTemplateLockedFloor = Field("", 90);
         private readonly TextBlock editTemplateStatus = new TextBlock();
+        private readonly TextBox reviewSource = Field("", 510);
+        private readonly TextBox reviewVersion = Field("", 200);
+        private readonly TextBox reviewNotes = Field("", 510);
+        private readonly TextBlock reviewStatus = new TextBlock();
+        private readonly CheckBox[] reviewChecks = new[] {
+            new CheckBox { Content="Targets & consistency" },
+            new CheckBox { Content="Drawdown and lock floor" },
+            new CheckBox { Content="Daily loss and reset rules" },
+            new CheckBox { Content="Contracts and funded scaling" },
+            new CheckBox { Content="Trading hours and news" },
+            new CheckBox { Content="Payouts and trading days" },
+            new CheckBox { Content="Automation, rotation and hedging" },
+            new CheckBox { Content="Broker account and permissions" }
+        };
 
 
         // NinjaTrader requires an NTWindow subclass with a parameterless constructor.
@@ -1230,6 +1244,25 @@ namespace NinjaTrader.NinjaScript.AddOns
                 CultureInfo.InvariantCulture);
             editTemplateDrawdown.SelectedIndex=
                 p.Drawdown==DrawdownKind.IntradayTrailing ? 1 : 0;
+            RuleReviewEvidence evidence = p.RuleReview ??
+                new RuleReviewEvidence();
+            reviewSource.Text = String.IsNullOrWhiteSpace(evidence.SourceUrl)
+                ? p.OfficialRulesUrl : evidence.SourceUrl;
+            reviewVersion.Text = evidence.SourceVersion;
+            reviewNotes.Text = evidence.ReviewNotes;
+            bool[] checks = {
+                evidence.TargetsConsistency, evidence.DrawdownAndFloor,
+                evidence.DailyLossAndReset, evidence.ContractScaling,
+                evidence.TradingHoursNews, evidence.PayoutRules,
+                evidence.AutomationAndRotation, evidence.AccountProvider
+            };
+            for(int x=0;x<reviewChecks.Length;x++)
+                reviewChecks[x].IsChecked = checks[x];
+            reviewStatus.Text = evidence.Current(DateTime.UtcNow)
+                ? "Reviewed by operator • " +
+                    evidence.ReviewedUtc.ToString("yyyy-MM-dd") +
+                    " • expires after 30 days"
+                : "Not reviewed / review expired";
             editTemplateStatus.Text="Original unchanged  •  Edited copies are "
                 +"tracking-only until LOCAL SIM test consent.";
         }
@@ -1295,6 +1328,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     +"account limits and payout values");
             // A user edited reference is NEVER a verification of real
             // firm policies, funded scaling or automated order permission.
+            copy.RuleReview=new RuleReviewEvidence();
             copy.Reviewed=false;
             copy.AutomatedTradingPermitted=false;
             copy.CrossAccountAllocationPermitted=false;
@@ -1313,6 +1347,51 @@ namespace NinjaTrader.NinjaScript.AddOns
                 +"then Resume Selected.",
                 "Template saved",MessageBoxButton.OK,
                 MessageBoxImage.Information);
+        }
+
+        private void RecordSelectedRuleReview()
+        {
+            TemplateChoice choice=editTemplateChoice.SelectedItem as TemplateChoice;
+            if(choice==null)
+                throw new InvalidOperationException("Choose a saved template");
+            FirmProfile p=AvailableTemplates().FirstOrDefault(
+                x=>x.Id==choice.Id);
+            if(p==null)throw new InvalidOperationException("Unknown template");
+            var review=new RuleReviewEvidence {
+                SourceUrl=(reviewSource.Text??"").Trim(),
+                SourceVersion=(reviewVersion.Text??"").Trim(),
+                ReviewNotes=(reviewNotes.Text??"").Trim(),
+                ReviewedUtc=DateTime.UtcNow,
+                TargetsConsistency=reviewChecks[0].IsChecked==true,
+                DrawdownAndFloor=reviewChecks[1].IsChecked==true,
+                DailyLossAndReset=reviewChecks[2].IsChecked==true,
+                ContractScaling=reviewChecks[3].IsChecked==true,
+                TradingHoursNews=reviewChecks[4].IsChecked==true,
+                PayoutRules=reviewChecks[5].IsChecked==true,
+                AutomationAndRotation=reviewChecks[6].IsChecked==true,
+                AccountProvider=reviewChecks[7].IsChecked==true
+            };
+            if(!review.Current(DateTime.UtcNow))
+                throw new InvalidOperationException(
+                    "Open official firm documentation, enter its version/date, "
+                    +"add source notes and review all eight rule categories");
+            if(MessageBox.Show(
+                "Record your manual review of official rules for "
+                    +FirmTemplateCatalog.Display(p)+"?\n\n"
+                    +"This does not prove live/evaluation broker permission "
+                    +"or automatically enable real/prop trading.",
+                    "Review firm rules",MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning)!=MessageBoxResult.Yes)
+                return;
+            if(!engine.Snapshot().Firms.Any(x=>x.Id==p.Id))
+            {
+                if(p.Reviewed) throw new InvalidOperationException(
+                    "Reviewed profile missing from saved manager state");
+                engine.AddUnverifiedFirmProfile(p);
+            }
+            engine.RecordManualRuleReview(p.Id,review);
+            LoadEditableTemplate();
+            Refresh();
         }
 
         private UIElement BuildSettings()
@@ -1363,6 +1442,41 @@ namespace NinjaTrader.NinjaScript.AddOns
             editTemplateStatus.Foreground=Palette("#C4B5FD");
             editTemplateStatus.Margin=new Thickness(10,8,10,12);
             panel.Children.Add(editTemplateStatus);
+
+            var reviewArea=new Expander {
+                Header="Verify rules • operator checklist",
+                Foreground=Palette("#DDD6FE"),
+                IsExpanded=false,
+                Margin=new Thickness(8,12,8,6)
+            };
+            var reviewBody=Page();
+            reviewBody.Children.Add(Note(
+                "Check current official firm docs. Review is manual, not "
+                +"a guarantee of broker approval."));
+            var reference=new WrapPanel();
+            Add(reference,"Official source",reviewSource);
+            Add(reference,"Document version/date",reviewVersion);
+            reviewBody.Children.Add(reference);
+            var reviews=new WrapPanel{Margin=new Thickness(8)};
+            foreach(CheckBox cb in reviewChecks)
+            {
+                cb.Foreground=Palette("#F8FAFC");
+                cb.FontSize=13;
+                cb.MinWidth=230;
+                cb.Margin=new Thickness(8,7,8,7);
+                reviews.Children.Add(cb);
+            }
+            reviewBody.Children.Add(reviews);
+            var notes=new WrapPanel();
+            Add(notes,"What you checked",reviewNotes);
+            reviewBody.Children.Add(notes);
+            reviewBody.Children.Add(ActionButton("Record Rule Review",
+                RecordSelectedRuleReview,false));
+            reviewStatus.Margin=new Thickness(9,10,9,8);
+            reviewStatus.Foreground=Palette("#C4B5FD");
+            reviewBody.Children.Add(reviewStatus);
+            reviewArea.Content=reviewBody;
+            panel.Children.Add(reviewArea);
 
             var custom=new Expander {
                 Header="Create blank firm template",IsExpanded=false,
