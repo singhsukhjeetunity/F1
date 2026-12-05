@@ -73,6 +73,8 @@ namespace PropRotation.Core
         public int MaxFundedAccounts { get; set; }
         public int EvaluationMaxMicro { get; set; }
         public int FundedStartingMicro { get; set; }
+        public int FundedMiddleMicro { get; set; }
+        public decimal FundedMiddleIncreaseProfit { get; set; }
         public int FundedHigherMicro { get; set; }
         public decimal FundedIncreaseProfit { get; set; }
         public int ProfitableDaysForPayout { get; set; }
