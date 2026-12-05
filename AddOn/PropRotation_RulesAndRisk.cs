@@ -91,7 +91,24 @@ namespace PropRotation.Core
         public static int FundedTierForCompletedDay(FirmProfile p,
             decimal realizedProfit)
         {
-            if (p == null || p.FundedStartingMicro <= 0)
+            if (p == null) return 0;
+            if (p.FundedScalingTiers != null &&
+                p.FundedScalingTiers.Count > 0)
+            {
+                var tiers=p.FundedScalingTiers.OrderBy(t=>t.ProfitThreshold)
+                    .ToArray();
+                if (tiers[0].ProfitThreshold!=0m) return 0;
+                int cap=0;
+                foreach(FundedScalingTier tier in tiers)
+                {
+                    if(tier.MaxMicro<=0 || tier.ProfitThreshold<0)
+                        return 0;
+                    if(realizedProfit>=tier.ProfitThreshold)
+                        cap=tier.MaxMicro;
+                }
+                return Math.Min(cap,Math.Max(0,p.EvaluationMaxMicro));
+            }
+            if (p.FundedStartingMicro <= 0)
                 return 0;
             int cap = p.FundedStartingMicro;
             if (p.FundedMiddleMicro > 0 &&
