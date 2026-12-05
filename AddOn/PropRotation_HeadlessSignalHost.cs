@@ -174,6 +174,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly Func<DateTime> utcClock;
         private BarsRequest request;
         private Instrument instrument;
+        private string lastContract="";
         private int generation;
         private bool running, ready, disposed;
         private DateTime lastClosedBar = DateTime.MinValue;
@@ -193,7 +194,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         public bool Ready { get { lock(gate) return ready; } }
         public string Status { get { lock(gate) return status; } }
         public string InstrumentName { get { lock(gate)
-            return instrument == null ? "" : instrument.FullName; } }
+            return instrument == null ? lastContract : instrument.FullName; } }
         public DateTime LastClosedBar { get { lock(gate) return lastClosedBar; } }
 
         public void Start(string strategyId, string contract)
@@ -215,6 +216,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     selected.MasterInstrument.TickSize <= 0)
                     throw new InvalidOperationException("Invalid/unknown MNQ futures contract");
                 instrument=selected;
+                lastContract=selected.FullName;
                 generation++;
                 int token=generation;
                 lastClosedBar=DateTime.MinValue;
