@@ -83,3 +83,26 @@ contract lookup probes installed MNQ quarterly instruments in numeric
 (\`MNQ 12-26\`) or month-name (\`MNQ DEC26\`) format before consulting
 NinjaTrader's official rollover calendar. If the MNQ instrument is
 unavailable, entries remain blocked.
+
+## Updating and testing firm templates
+
+On **Templates**, choose any built-in or saved template. Edit its loss,
+evaluation target, contracts, consistency, account limits, or advanced
+payout/scaling rules. **Save Edited Copy** creates a separate persistent
+tracking-only profile; the original and existing account assignments
+remain unchanged. To use it for a new SIM, go to **Accounts**, select
+the saved edited template, select the paused never-traded SIM account,
+then click **Apply Template** (broker-flat and matching cash required).
+
+For a built-in reference plan such as **Lucid Flex 50K**, a new local
+Sim103 initially stays Paused/Tracking-only. Select its row and click
+**Resume Selected**. A specific **LOCAL SIM TEST** confirmation allows
+reference-assumption simulation with a conservative **10-MNQ-micro cap**
+provided its connected NinjaTrader Simulator account is flat and its
+cash matches the plan size. This never marks a prop firm's real rules,
+payouts or automation policy as verified. Unverified reference accounts
+do **not** credit official payout milestones or funded withdrawable
+balances. Real and prop broker execution stays blocked.
+
+Selected tab labels use an owned high-contrast WPF header template so
+the NinjaTrader skin cannot make the selected title invisible.
