@@ -709,43 +709,64 @@ namespace NinjaTrader.NinjaScript.AddOns
                 private UIElement BuildRotation()
         {
             var panel = Page();
-            panel.Children.Add(Note("Choose a strategy and MNQ expiry, then start the manager. "
-                + "No chart or external strategy activation is needed. LOCAL SIM only."));
+            panel.Children.Add(new TextBlock
+            {
+                Text = "STRATEGY CONTROL",
+                Foreground = Palette("#71D9E9"),
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(10, 10, 10, 8)
+            });
             var controls = new WrapPanel { Margin = new Thickness(4) };
-            managedStrategyChoice.Width = 235;
+            managedStrategyChoice.Width = 265;
             managedStrategyChoice.Margin = new Thickness(4);
             managedStrategyChoice.ItemsSource =
-                new[] { "MNQ Four-Model (1-minute)" };
+                new[] { "MNQ Four-Model  /  1-minute" };
             managedStrategyChoice.SelectedIndex = 0;
             Add(controls, "Strategy", managedStrategyChoice);
-            managedContract.Text = managedSignals == null ? "" :
-                managedSignals.InstrumentName;
-            Add(controls, "MNQ expiry", managedContract);
-            controls.Children.Add(ActionButton(
-                "START OPERATION", StartManagedOperation, false));
-            controls.Children.Add(ActionButton(
-                "STOP NEW ENTRIES", StopManagedOperation, true));
+            managedContractLabel.FontWeight = FontWeights.SemiBold;
+            managedContractLabel.FontSize = 14;
+            managedContractLabel.Foreground = Palette("#70E0D2");
+            managedContractLabel.VerticalAlignment = VerticalAlignment.Center;
+            managedContractLabel.Margin = new Thickness(10, 4, 10, 4);
+            controls.Children.Add(managedContractLabel);
             panel.Children.Add(controls);
-            managedSourceStatus.Margin = new Thickness(8, 4, 8, 8);
+            managedSourceStatus.Margin = new Thickness(12, 10, 12, 6);
+            managedSourceStatus.FontSize = 14;
+            managedSourceStatus.Foreground = Palette("#C8D8EE");
             managedSourceStatus.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(managedSourceStatus);
-            panel.Children.Add(Note("Use the exact MNQ contract shown in NinjaTrader "
-                + "(example: MNQ 03-27). History is only for warm-up and never places "
-                + "orders. Disable the old chart signal publisher while using this mode. "
-                + "STOP does not cancel protective orders."));
-            panel.Children.Add(Note("Completed MNQ M1 signals are dynamically assigned to one approved LOCAL SIM account. Each SIM fill receives its own OCO stop/target. This is NOT real prop execution."));
-            rotationSummary.Margin = new Thickness(8, 8, 8, 5);
+            panel.Children.Add(Note("Automatic MNQ contract rollover • Completed bars only • "
+                + "Existing stop/target orders remain managed after Stop Trading."));
+            rotationSummary.Margin = new Thickness(12, 12, 12, 8);
+            rotationSummary.Foreground = Palette("#F8FAFC");
+            rotationSummary.FontSize = 14;
             rotationSummary.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(rotationSummary);
+            panel.Children.Add(new TextBlock
+            {
+                Text = "TRADES & RESERVATIONS",
+                Foreground = Palette("#71D9E9"),
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(10, 10, 10, 8)
+            });
             reservationsGrid.AutoGenerateColumns = true;
             reservationsGrid.IsReadOnly = true;
-            reservationsGrid.MinHeight = 130;
-            reservationsGrid.MaxHeight = 200;
+            reservationsGrid.MinHeight = 150;
+            reservationsGrid.MaxHeight = 220;
             panel.Children.Add(reservationsGrid);
-            panel.Children.Add(Note("Actual NinjaTrader signals (read-only audit, never executed):"));
+            panel.Children.Add(new TextBlock
+            {
+                Text = "SIGNAL HISTORY",
+                Foreground = Palette("#71D9E9"),
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(10, 18, 10, 8)
+            });
             signalAuditGrid.AutoGenerateColumns = true;
             signalAuditGrid.IsReadOnly = true;
-            signalAuditGrid.MinHeight = 210;
+            signalAuditGrid.MinHeight = 215;
             panel.Children.Add(signalAuditGrid);
             return panel;
         }
@@ -754,20 +775,43 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             if (managedSignals == null || simExecutor == null)
                 throw new InvalidOperationException(
-                    "Manager signal source or SIM executor unavailable");
+                    "Manager signal source or SIM executor unavailable.");
             if (managedStrategyChoice.SelectedIndex != 0)
-                throw new InvalidOperationException("Unsupported strategy");
-            if (managedSignals.Running)
-                throw new InvalidOperationException("Already running");
+                throw new InvalidOperationException("Choose a supported strategy.");
+            if (managedSignals.Running) return;
+
+            int previous=simExecutor.OldUncertainReservationCount;
+            if(previous>0)
+            {
+                // NT8 cannot retrieve prior-session executions through an
+                // AddOn. Never fabricate a completed trade or historical P&L.
+                string message = previous + " old SIM trades are unresolved. "
+                    + "The manager will verify every affected account is "
+                    + "a connected LOCAL SIM, FLAT, with zero working orders. "
+                    + "After confirmation it can restore trading, while "
+                    + "keeping the old trade-level P&L marked UNVERIFIED "
+                    + "in the audit history.\n\nContinue with safe recovery?";
+                if(MessageBox.Show(message,"Recover old SIM trades",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning)
+                    != MessageBoxResult.Yes)
+                    return;
+                simExecutor.RecoverPriorDayFlatSim();
+            }
             try
             {
-                managedSignals.Start(PropRotationManagedSignalHost.FourModelId,
-                    managedContract.Text);
-                if (!simExecutor.Armed) simExecutor.Arm();
+                // Start is the single daily operator action. A STOP must
+                // clear before arming, but the actual SIM eligibility,
+                // unknown-exposure and broker checks remain unchanged.
+                if (engine.Snapshot().GlobalKill)
+                    simExecutor.ResetStop();
+                if (!simExecutor.Armed)
+                    simExecutor.Arm();
+                managedSignals.Start(PropRotationManagedSignalHost.FourModelId);
             }
             catch
             {
-                managedSignals.Stop();
+                if (managedSignals != null) managedSignals.Stop();
+                if (simExecutor != null) simExecutor.StopNew();
                 throw;
             }
             Refresh();
@@ -780,26 +824,73 @@ namespace NinjaTrader.NinjaScript.AddOns
             Refresh();
         }
 
+        private void LoadRiskSize()
+        {
+            if (!(riskSizeChoice.SelectedItem is int)) return;
+            int size = (int)riskSizeChoice.SelectedItem;
+            RiskBands r = engine.Snapshot().Bands
+                .FirstOrDefault(x => x.AccountSize == size);
+            if (r == null)
+            {
+                riskSummary.Text = "No risk configuration for $" +
+                    size.ToString("N0") + ". Configure values before routing.";
+                return;
+            }
+            normalMinimum.Text = r.NormalMinimum.ToString(CultureInfo.InvariantCulture);
+            recoveryMinimum.Text = r.RecoveryMinimum.ToString(CultureInfo.InvariantCulture);
+            evalMaximum.Text = r.EvaluationMax.ToString(CultureInfo.InvariantCulture);
+            fundedMaximum.Text = r.FundedMax.ToString(CultureInfo.InvariantCulture);
+            safetyReserve.Text = r.SafetyReserve.ToString(CultureInfo.InvariantCulture);
+            riskSummary.Text = "$" + size.ToString("N0") +
+                "  /  Normal min $" + r.NormalMinimum +
+                "  /  Recovery min $" + r.RecoveryMinimum +
+                "  /  Eval max $" + r.EvaluationMax +
+                "  /  Funded max $" + r.FundedMax +
+                "  /  Reserve $" + r.SafetyReserve;
+        }
+
         private UIElement BuildRisk()
         {
             var panel = Page();
-            panel.Children.Add(Note("Experimental defaults. Dollar thresholds never override firm drawdown, scaling or executable-contract constraints."));
-            var grid = new WrapPanel();
-            Add(grid, "Evaluation DD %", evalRisk);
-            Add(grid, "Funded DD %", fundedRisk);
-            Add(grid, "Trades/day/account", tradesDaily);
-            panel.Children.Add(grid);
+            panel.Children.Add(Note("Configure SIM risk separately for each account "
+                + "size. Firm drawdown, payout and contract restrictions always take precedence."));
+            EngineState snap=engine.Snapshot();
+            evalRisk.Text=snap.Settings.EvaluationRiskFraction.ToString(CultureInfo.InvariantCulture);
+            fundedRisk.Text=snap.Settings.FundedRiskFraction.ToString(CultureInfo.InvariantCulture);
+            tradesDaily.Text=snap.Settings.TradesPerAccountPerDay.ToString();
+            var universal = new WrapPanel();
+            Add(universal, "Evaluation DD fraction", evalRisk);
+            Add(universal, "Funded DD fraction", fundedRisk);
+            Add(universal, "Trades per account/day", tradesDaily);
+            panel.Children.Add(universal);
+
+            var picker = new WrapPanel { Margin = new Thickness(4, 14, 4, 4) };
+            riskSizeChoice.Width=185;
+            StyleCombo(riskSizeChoice);
+            var sizes = snap.Bands.Select(x => x.AccountSize)
+                .Concat(snap.Firms.Select(x => x.AccountSize))
+                .Where(x => x > 0).Distinct().OrderBy(x => x).ToArray();
+            riskSizeChoice.ItemsSource=sizes;
+            riskSizeChoice.SelectedItem=sizes.Contains(25000) ? 25000 :
+                (sizes.Length == 0 ? 0 : sizes[0]);
+            Add(picker,"Risk profile account size",riskSizeChoice);
+            panel.Children.Add(picker);
+
             var bands = new WrapPanel();
-            Add(bands, "25K normal min", normalMinimum);
-            Add(bands, "25K recovery min", recoveryMinimum);
-            Add(bands, "25K evaluation cap", evalMaximum);
-            Add(bands, "25K funded cap", fundedMaximum);
-            Add(bands, "25K reserve", safetyReserve);
+            Add(bands, "Normal minimum $", normalMinimum);
+            Add(bands, "Recovery minimum $", recoveryMinimum);
+            Add(bands, "Evaluation cap $", evalMaximum);
+            Add(bands, "Funded cap $", fundedMaximum);
+            Add(bands, "Reserve $", safetyReserve);
             panel.Children.Add(bands);
-            panel.Children.Add(ActionButton("Save risk settings (SIM only)", SaveRisk, false));
-            riskSummary.Margin = new Thickness(8, 10, 8, 6);
+            panel.Children.Add(ActionButton("Save risk profile", SaveRisk, false));
+            riskSummary.Margin = new Thickness(8, 12, 8, 6);
+            riskSummary.FontSize = 14;
+            riskSummary.Foreground = Palette("#C8D8EE");
             riskSummary.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(riskSummary);
+            riskSizeChoice.SelectionChanged += (sender,args) => LoadRiskSize();
+            LoadRiskSize();
             return panel;
         }
 
@@ -1168,13 +1259,16 @@ namespace NinjaTrader.NinjaScript.AddOns
             settings.EvaluationRiskFraction = DecimalInput(evalRisk);
             settings.FundedRiskFraction = DecimalInput(fundedRisk);
             settings.TradesPerAccountPerDay = IntInput(tradesDaily);
-            var bands = new RiskBands(25000, DecimalInput(normalMinimum),
+            if (!(riskSizeChoice.SelectedItem is int))
+                throw new InvalidOperationException("Choose account size first.");
+            var bands = new RiskBands((int)riskSizeChoice.SelectedItem,
+                DecimalInput(normalMinimum),
                 DecimalInput(recoveryMinimum), DecimalInput(evalMaximum),
                 DecimalInput(fundedMaximum), DecimalInput(safetyReserve));
             engine.UpdateRiskBands(bands);
             engine.UpdateSettings(settings);
-            status.Text = "Saved experimental risk settings. Live trading remains disabled.";
             Refresh();
+            LoadRiskSize();
         }
 
         private void ShowBrokerAccountNames()
@@ -1262,8 +1356,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 " eligible for LOCAL SIM | " +
                 s.Accounts.Count(a => a.Status != AccountStatus.Closed &&
                     !a.LocalSimApproved) + " tracking only. "
-                + "Click ARM LOCAL SIM ROUTING when ready. "
-                + "Real and prop orders remain blocked.";
+                + "Click Start Trading to begin SIM operation.";
             rotationSummary.Text = "Reservations: " + s.Reservations.Count
                 + " | Observed signals: "
                 + (s.SignalAudit == null ? 0 : s.SignalAudit.Count)
@@ -1293,13 +1386,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     TargetPts = x.TargetPoints,
                     Result = x.Result
                 }).ToList();
-            RiskBands b = s.Bands.FirstOrDefault(x => x.AccountSize == 25000);
-            if (b != null)
-                riskSummary.Text = "25K: Normal ≥ $" + b.NormalMinimum
-                    + ", Recovery ≥ $" + b.RecoveryMinimum
-                    + ", Eval cap $" + b.EvaluationMax
-                    + ", Funded cap $" + b.FundedMax
-                    + ", Reserve $" + b.SafetyReserve;
+
         }
 
         public sealed class AccountRow
