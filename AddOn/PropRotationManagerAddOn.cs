@@ -866,7 +866,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             else if(p==null)
             { status="Blocked";detail="Missing firm template"; }
             else if(!broker.CandidateLocalSim)
-            { status="Restricted";detail="Evaluation routing not yet validated"; }
+            { status="Blocked";detail="External evaluation broker adapter "
+                +"not validated. No real/prop order routing"; }
             else if(!a.LocalSimApproved || !a.ManuallyEnabled ||
                 a.Status!=AccountStatus.Active)
             { status="Restricted";detail="Paused / SIM approval required"; }
@@ -907,7 +908,9 @@ namespace NinjaTrader.NinjaScript.AddOns
         private UIElement BuildAccounts()
         {
             var panel = Page();
-            panel.Children.Add(Note("Select a template and your SIM accounts."));
+            panel.Children.Add(Note("Select your account and template. "
+                +"● Green ready   ● Amber restricted   ● Red blocked. "
+                +"Hover over a status dot for its reason."));
             var tools = new WrapPanel { Margin = new Thickness(4) };
             firmChoice.Width = 160;
             firmChoice.Margin = new Thickness(4);
