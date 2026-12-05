@@ -218,17 +218,20 @@ namespace NinjaTrader.NinjaScript.AddOns
             foreach (int distance in new[] { 0, 1, -1, 2, -2, 3, 4 })
             {
                 DateTime expiryMonth=quarter.AddMonths(distance*3);
-                string candidate="MNQ "+expiryMonth.ToString("MM-yy");
-                Instrument found=null;
-                try { found=Instrument.GetInstrument(candidate); }
-                catch { }
-                if(found!=null && found.MasterInstrument!=null &&
-                    found.MasterInstrument.Name=="MNQ" &&
-                    found.MasterInstrument.TickSize>0)
+                foreach(string candidate in ContractNames(expiryMonth))
                 {
-                    example=found;
-                    break;
+                    Instrument found=null;
+                    try { found=Instrument.GetInstrument(candidate); }
+                    catch { }
+                    if(found!=null && found.MasterInstrument!=null &&
+                        found.MasterInstrument.Name=="MNQ" &&
+                        found.MasterInstrument.TickSize>0)
+                    {
+                        example=found;
+                        break;
+                    }
                 }
+                if(example!=null) break;
             }
             if(example==null)
                 throw new InvalidOperationException(
@@ -238,15 +241,31 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (expiry.Year<utcNow.Year-1 || expiry.Year>utcNow.Year+2)
                 throw new InvalidOperationException(
                     "NinjaTrader returned an invalid MNQ rollover expiry");
-            string symbol="MNQ "+expiry.ToString("MM-yy");
-            Instrument selected=Instrument.GetInstrument(symbol);
-            if(selected==null || selected.MasterInstrument==null
-                || selected.MasterInstrument.Name!="MNQ" ||
-                selected.MasterInstrument.TickSize<=0)
-                throw new InvalidOperationException(
-                    "Active MNQ contract not available: "+symbol
-                    + ". Refresh instruments in NinjaTrader.");
-            return selected.FullName;
+            foreach(string symbol in ContractNames(expiry))
+            {
+                Instrument selected=null;
+                try { selected=Instrument.GetInstrument(symbol); }
+                catch { }
+                if(selected!=null && selected.MasterInstrument!=null &&
+                    selected.MasterInstrument.Name=="MNQ" &&
+                    selected.MasterInstrument.TickSize>0)
+                    return selected.FullName;
+            }
+            throw new InvalidOperationException(
+                "Active MNQ contract unavailable. Check Tools > Instruments.");
+        }
+
+        private static string[] ContractNames(DateTime month)
+        {
+            // NT8 can display the same futures contract either numerically
+            // (MNQ 12-26) or with a month label (MNQ DEC26).
+            string name = month.ToString("MMM",
+                System.Globalization.CultureInfo.InvariantCulture)
+                .ToUpperInvariant();
+            return new[] {
+                "MNQ "+month.ToString("MM-yy"),
+                "MNQ "+name+month.ToString("yy")
+            };
         }
 
         public string AutoContract
