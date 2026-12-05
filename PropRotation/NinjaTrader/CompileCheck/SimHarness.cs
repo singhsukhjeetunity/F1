@@ -332,6 +332,9 @@ namespace PropRotation.CompileCheck
                 utc.AddMinutes(10))==null,
                 "historical/stale completed bars cannot create entries");
 
+            string front=PropRotationManagedSignalHost.ResolveFrontMonth(utc);
+            Verify(front.StartsWith("MNQ ") && front.Length==9,
+                "NT8 GetNextExpiry selects explicit MNQ front month");
             int events=0;
             using(var host=new PropRotationManagedSignalHost(() => utc))
             {
@@ -356,6 +359,109 @@ namespace PropRotation.CompileCheck
                 Verify(host.Ready && events==0,
                     "host can restart with new history and no duplicates");
                 host.Stop();
+                host.Start(PropRotationManagedSignalHost.FourModelId);
+                Verify(host.Running && host.Ready &&
+                    host.InstrumentName==front,
+                    "manager starts auto-expiry MNQ feed without manual contract");
+                host.Stop();
+            }
+        }
+
+        private static void TestHistoricalFlatRecovery()
+        {
+            // Two persisted reservations from a previous ET day, with
+            // filled entries but without surviving previous-day execution
+            // events. Recovery must not invent historical trade P&L.
+            Account.All.Clear();
+            Account a=CreateSim("Sim101"),b=CreateSim("Sim102");
+            a.Cash=25071.50;
+            b.Cash=25085.50;
+            Account.All.Add(a);Account.All.Add(b);
+            TimeZoneInfo zone=TimeZoneInfo.FindSystemTimeZoneById(
+                "Eastern Standard Time");
+            DateTime today=TimeZoneInfo.ConvertTimeFromUtc(
+                DateTime.UtcNow,zone).Date;
+            string previous=today.AddDays(-1).ToString("yyyy-MM-dd");
+            string current=today.ToString("yyyy-MM-dd");
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            foreach(Account broker in new[]{a,b})
+            {
+                string id="REG-"+broker.Name;
+                state.Accounts.Add(new AccountRecord
+                {
+                    Id=id,BrokerAccountId=ReadOnlyAccountTelemetry.Key(broker),
+                    ProfileId=DefaultProfiles.LucidFlex25K().Id,
+                    InitialBalance=25000m,Balance=25000m,Equity=25000m,
+                    LocalSimDayOpeningCash=25000m,
+                    TradingDay=previous,TodayTradeCount=1,
+                    Stage=AccountStage.Evaluation,Status=AccountStatus.Active,
+                    LocalSimApproved=true,ManuallyEnabled=true,
+                    OpenSide=TradeSide.Short,OpenPositions=1,WorkingOrders=2,
+                    ReservedWorstCaseLoss=400m
+                });
+                string rid="old-"+broker.Name;
+                state.Reservations.Add(new Reservation
+                {
+                    Id=rid,SignalId="old-signal-"+broker.Name,
+                    AccountId=id,TradingDay=previous,
+                    State=ReservationState.Uncertain,Contracts=5,
+                    CashRisk=400m,FilledQuantity=5,
+                    Direction=TradeSide.Short,ReservedUtc=DateTime.UtcNow.AddDays(-1)
+                });
+                state.ExecutionProtection.Add(new EntryProtectionRecord
+                {
+                    ReservationId=rid,AccountId=id,
+                    Instrument="MNQ 12-26",
+                    FilledContracts=5,RequestedContracts=5,
+                    Lifecycle=EntryLifecycle.BrokerUnknown,
+                    ReconciliationRequired=true
+                });
+            }
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            using(var sim=new PropRotationSimExecutor(engine))
+            {
+                Verify(sim.OldUncertainReservationCount==2,
+                    "two historical reservations recognized for recovery");
+                bool blocked=false;
+                try{sim.RefreshBrokerStates();}
+                catch(InvalidOperationException){blocked=true;}
+                Verify(blocked,"cross-day rollover rejects uncertain trades");
+                b.Positions.Add(new Position {
+                    Instrument=Instrument.GetInstrument("MNQ 12-26"),
+                    MarketPosition=MarketPosition.Short, Quantity=5
+                });
+                bool unsafeAccepted=false;
+                try { sim.RecoverPriorDayFlatSim(); unsafeAccepted=true; }
+                catch(InvalidOperationException){ }
+                Verify(!unsafeAccepted &&
+                    engine.Snapshot().Reservations.All(r=>
+                        r.State==ReservationState.Uncertain),
+                    "any open position blocks atomic two-account recovery");
+                b.Positions.Clear();
+                int repaired=sim.RecoverPriorDayFlatSim();
+                Verify(repaired==2,"verified-flat recovery settles both stale records");
+                EngineState recovered=engine.Snapshot();
+                Verify(recovered.Reservations.All(r=>
+                    r.State==ReservationState.RecoveredFlat &&
+                    r.ReconciliationNote.Contains("NOT verified")),
+                    "historical reservations are terminal with explicit P&L uncertainty");
+                Verify(recovered.CompletedTrades==0 &&
+                    recovered.TotalPayoutsNet==0 &&
+                    recovered.Accounts.All(x=>x.DayNetProfit==0m),
+                    "recovery fabricates no completed trades, profits, or payouts");
+                Verify(recovered.Accounts.Single(x=>x.BrokerAccountId==
+                    ReadOnlyAccountTelemetry.Key(a)).Balance==25071.50m &&
+                    recovered.Accounts.Single(x=>x.BrokerAccountId==
+                    ReadOnlyAccountTelemetry.Key(b)).Balance==25085.50m,
+                    "restored account balances match actual local SIM snapshots");
+                sim.RefreshBrokerStates();
+                Verify(engine.Snapshot().Accounts.All(x=>x.TodayTradeCount==0 &&
+                    x.TradingDay==current),
+                    "recovery releases next-day one-trade slots after rollover");
+                sim.Arm();
+                Verify(sim.Armed && sim.OldUncertainReservationCount==0,
+                    "operator can start normally after recovered-flat audit");
+                sim.StopNew();
             }
         }
 
@@ -375,9 +481,13 @@ namespace PropRotation.CompileCheck
                     "button carries a visible text element");
                 Verify(Object.ReferenceEquals(label.Foreground, Brushes.White),
                     "label uses explicit white foreground");
-                Verify(Object.ReferenceEquals(button.Background,
-                    danger ? Brushes.Firebrick : Brushes.DarkSlateGray),
-                    "button has high-contrast dark background");
+                var bg = button.Background as SolidColorBrush;
+                string expected=danger ? "#9F2841" : "#166F9E";
+                var color=(System.Windows.Media.Color)
+                    System.Windows.Media.ColorConverter.ConvertFromString(expected);
+                Verify(bg!=null && bg.Color==color &&
+                    button.MinHeight>=40,
+                    "buttons use high-contrast slate/blue or emergency red");
             }
         }
 
@@ -389,6 +499,7 @@ namespace PropRotation.CompileCheck
                 CheckButtonContrast();
                 CheckTemplatePicker();
                 TestManagerOwnedChartlessSource();
+                TestHistoricalFlatRecovery();
                 TestScheduledFlattenRollover();
                 var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
                 var et = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
