@@ -1396,6 +1396,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             if(choice==null)
                 throw new InvalidOperationException(
                     "Choose a saved template above first");
+            FirmProfile newProfile=AvailableTemplates().FirstOrDefault(
+                x=>x.Id==choice.Id);
+            if(newProfile==null)
+                throw new InvalidOperationException("Template not found");
             AccountRecord a=engine.Snapshot().Accounts
                 .FirstOrDefault(x=>x.Id==accountId);
             if(a==null)
@@ -1407,6 +1411,15 @@ namespace NinjaTrader.NinjaScript.AddOns
                 "Change SIM template",MessageBoxButton.YesNo,
                 MessageBoxImage.Warning)!=MessageBoxResult.Yes)
                 return;
+            // The built-in reference catalog is lazy: persist only the
+            // chosen template when the user explicitly applies it.
+            if(!engine.Snapshot().Firms.Any(x=>x.Id==newProfile.Id))
+            {
+                if(newProfile.Reviewed)
+                    throw new InvalidOperationException(
+                        "Reviewed source profile missing from saved state");
+                engine.AddUnverifiedFirmProfile(newProfile);
+            }
             // Engine+adapter verify matching starting cash, known provider,
             // no working orders and zero prior reservations.
             simExecutor.ChangePausedTemplate(accountId,choice.Id);
