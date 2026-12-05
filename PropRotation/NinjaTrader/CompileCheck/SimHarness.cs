@@ -314,6 +314,21 @@ namespace PropRotation.CompileCheck
                         "payout option templates appear for Tradeify");
                     Verify(engine.Snapshot().Firms.Count < 20,
                         "opening template dropdown does not persist unused catalog");
+                    var editPicker=(ComboBox)windowType.GetField(
+                        "editTemplateChoice",flags).GetValue(window);
+                    Verify(editPicker.Items.Count>=60,
+                        "any built-in firm template is selectable for editing");
+                    var choice=editPicker.Items.Cast<object>().First(
+                        x=>x.ToString().Contains("Topstep") &&
+                            x.ToString().Contains("$50K"));
+                    editPicker.SelectedItem=choice;
+                    var editLoss=(TextBox)windowType.GetField(
+                        "editTemplateLoss",flags).GetValue(window);
+                    var editFirm=(TextBox)windowType.GetField(
+                        "editTemplateFirm",flags).GetValue(window);
+                    Verify(editFirm.Text=="Topstep" &&
+                        editLoss.Text=="2000",
+                        "template editor loads selected firm reference values");
                     var riskPicker=(ComboBox)windowType.GetField(
                         "riskSizeChoice",flags).GetValue(window);
                     Verify(riskPicker.Items.Cast<object>().Any(x=>
