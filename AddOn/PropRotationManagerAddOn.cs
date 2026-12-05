@@ -248,7 +248,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBlock rotationSummary = new TextBlock();
         private readonly TextBlock managedSourceStatus = new TextBlock();
         private readonly ComboBox managedStrategyChoice = new ComboBox();
-        private readonly TextBox managedContract = Field("", 125);
+        private readonly TextBlock managedContractLabel = new TextBlock();
         private readonly TextBlock riskSummary = new TextBlock();
         private readonly TextBlock brokerNames = new TextBlock();
 
@@ -278,7 +278,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBox recoveryMinimum = Field("100", 65);
         private readonly TextBox evalMaximum = Field("500", 65);
         private readonly TextBox fundedMaximum = Field("400", 65);
-        private readonly TextBox safetyReserve = Field("50", 65);
+        private readonly TextBox safetyReserve = Field("50", 85);
+        private readonly ComboBox riskSizeChoice = new ComboBox();
 
 
         // NinjaTrader requires an NTWindow subclass with a parameterless constructor.
@@ -300,47 +301,70 @@ namespace NinjaTrader.NinjaScript.AddOns
             engine = instance;
             simExecutor = sim;
             managedSignals = source;
-            Caption = "Futures Prop Manager | LOCAL SIM EXECUTION";
-            Width = 1400;
-            Height = 820;
+            Caption = "F1 | Futures Prop Manager — SIM";
+            Width = 1280;
+            Height = 800;
             MinWidth = 950;
             MinHeight = 550;
 
-            var root = new DockPanel();
+            Background = Palette("#0D1422");
+            Foreground = Palette("#F8FAFC");
+            FontFamily = new FontFamily("Segoe UI");
+            FontSize = 14;
+            var root = new DockPanel
+            {
+                Background = Palette("#0D1422"),
+                LastChildFill = true
+            };
             Content = root;
-            var header = new StackPanel { Margin = new Thickness(14, 12, 14, 6) };
+            var header = new StackPanel
+            {
+                Background = Palette("#152237"),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
             DockPanel.SetDock(header, Dock.Top);
             header.Children.Add(new TextBlock
             {
-                Text = "Futures Prop ROI — Account Manager",
+                Text = "F1   /   Futures Prop Manager",
                 FontSize = 23,
-                FontWeight = FontWeights.SemiBold
+                Foreground = Palette("#F8FAFC"),
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(22, 18, 22, 0)
             });
             header.Children.Add(new TextBlock
             {
-                Text = "LOCAL SIM ORDERS ONLY | ACCOUNT PROVIDER MUST BE SIMULATOR | REAL/PROP ACCOUNTS BLOCKED",
-                Foreground = Brushes.DarkRed,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 5, 0, 0)
+                Text = "SIMULATION   •   Real and prop execution disabled",
+                Foreground = Palette("#94A3B8"),
+                FontSize = 12,
+                Margin = new Thickness(22, 4, 22, 12)
             });
+            var actions = new WrapPanel
+            {
+                Margin = new Thickness(18, 0, 18, 12)
+            };
+            actions.Children.Add(ActionButton(
+                "Start Trading", StartManagedOperation, false));
+            actions.Children.Add(ActionButton(
+                "Stop Trading", StopManagedOperation, true));
+            actions.Children.Add(ActionButton(
+                "Emergency Flatten SIM", FlattenSim, true));
+            header.Children.Add(actions);
+            status.Margin = new Thickness(22, 0, 22, 15);
+            status.FontSize = 14;
+            status.FontWeight = FontWeights.SemiBold;
+            status.Foreground = Palette("#94A3B8");
+            status.TextWrapping = TextWrapping.Wrap;
+            header.Children.Add(status);
             root.Children.Add(header);
 
-            var actions = new WrapPanel { Margin = new Thickness(12, 5, 12, 8) };
-            DockPanel.SetDock(actions, Dock.Top);
-            actions.Children.Add(ActionButton("Refresh", Refresh, false));
-            actions.Children.Add(ActionButton("ARM LOCAL SIM ROUTING", ArmSim, false));
-            actions.Children.Add(ActionButton("STOP NEW SIM ROUTES", StopSim, true));
-            actions.Children.Add(ActionButton("STOP + FLATTEN LOCAL SIM", FlattenSim, true));
-            actions.Children.Add(ActionButton("Reset STOP (disarmed)", ResetSimStop, false));
-            root.Children.Add(actions);
-
-            status.Margin = new Thickness(14, 2, 14, 8);
-            status.TextWrapping = TextWrapping.Wrap;
-            DockPanel.SetDock(status, Dock.Top);
-            root.Children.Add(status);
-
             // Use native NinjaTrader NTTabPage items rather than WPF TabItems.
-            var tabs = new TabControl { Margin = new Thickness(10) };
+            var tabs = new TabControl
+            {
+                Margin = new Thickness(12, 0, 12, 12),
+                Background = Palette("#111D2F"),
+                Foreground = Palette("#F8FAFC"),
+                FontSize = 14
+            };
             TabControlManager.SetCanAddTabs(tabs, false);
             TabControlManager.SetCanRemoveTabs(tabs, false);
             TabControlManager.SetIsMovable(tabs, false);
@@ -349,6 +373,18 @@ namespace NinjaTrader.NinjaScript.AddOns
             tabs.AddNTTabPage(new PropRotationTabPage("Rotation", BuildRotation()));
             tabs.AddNTTabPage(new PropRotationTabPage("Settings", BuildSettings()));
 
+            StyleGrid(accountsGrid);
+            StyleGrid(reservationsGrid);
+            StyleGrid(signalAuditGrid);
+            StyleCombo(firmChoice);
+            StyleCombo(profileId);
+            StyleCombo(accountStage);
+            StyleCombo(managedStrategyChoice);
+            ntAccountChoices.Background = Palette("#18263B");
+            ntAccountChoices.Foreground = Palette("#F8FAFC");
+            ntAccountChoices.BorderBrush = Palette("#475569");
+            ntAccountChoices.FontSize = 14;
+            ntAccountChoices.Padding = new Thickness(6);
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             timer.Tick += (sender, args) => Refresh();
             timer.Start();
@@ -356,22 +392,89 @@ namespace NinjaTrader.NinjaScript.AddOns
             Refresh();
         }
 
+        private static Brush Palette(string hex)
+        {
+            return (Brush)new BrushConverter().ConvertFromString(hex);
+        }
+
         private static TextBox Field(string value, double width)
         {
             return new TextBox
             {
                 Text = value, Width = width,
-                Margin = new Thickness(4), Padding = new Thickness(5, 3, 5, 3)
+                Background = Brushes.White,
+                Foreground = Palette("#17243A"),
+                BorderBrush = Palette("#64748B"),
+                FontSize = 14,
+                MinHeight = 34,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(5), Padding = new Thickness(8, 5, 8, 5)
             };
+        }
+
+        private static void StyleCombo(ComboBox box)
+        {
+            box.Background = Brushes.White;
+            box.Foreground = Palette("#17243A");
+            box.BorderBrush = Palette("#94A3B8");
+            box.FontSize = 14;
+            box.MinHeight = 35;
+            box.Padding = new Thickness(6, 4, 6, 4);
+            var itemStyle = new Style(typeof(ComboBoxItem));
+            itemStyle.Setters.Add(new Setter(Control.ForegroundProperty,
+                Palette("#17243A")));
+            itemStyle.Setters.Add(new Setter(Control.BackgroundProperty,
+                Brushes.White));
+            box.ItemContainerStyle = itemStyle;
+        }
+
+        private static void StyleGrid(DataGrid grid)
+        {
+            grid.Background = Palette("#18263B");
+            grid.Foreground = Palette("#F8FAFC");
+            grid.BorderBrush = Palette("#334155");
+            grid.RowBackground = Palette("#17243A");
+            grid.AlternatingRowBackground = Palette("#22324A");
+            grid.GridLinesVisibility = DataGridGridLinesVisibility.Horizontal;
+            grid.HorizontalGridLinesBrush = Palette("#334155");
+            grid.HeadersVisibility = DataGridHeadersVisibility.Column;
+            grid.CanUserResizeColumns = true;
+            grid.FontSize = 13;
+            grid.RowHeight = 32;
+            grid.ColumnHeaderHeight = 38;
+            var rowStyle = new Style(typeof(DataGridRow));
+            rowStyle.Setters.Add(new Setter(Control.ForegroundProperty,
+                Palette("#F8FAFC")));
+            var selected = new Trigger
+            {
+                Property = DataGridRow.IsSelectedProperty,
+                Value = true
+            };
+            selected.Setters.Add(new Setter(Control.BackgroundProperty,
+                Palette("#1D4ED8")));
+            selected.Setters.Add(new Setter(Control.ForegroundProperty,
+                Brushes.White));
+            rowStyle.Triggers.Add(selected);
+            grid.RowStyle = rowStyle;
+            var headerStyle = new Style(typeof(DataGridColumnHeader));
+            headerStyle.Setters.Add(new Setter(Control.BackgroundProperty,
+                Palette("#24354E")));
+            headerStyle.Setters.Add(new Setter(Control.ForegroundProperty,
+                Palette("#F1F5F9")));
+            headerStyle.Setters.Add(new Setter(Control.FontWeightProperty,
+                FontWeights.SemiBold));
+            headerStyle.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
+            grid.ColumnHeaderStyle = headerStyle;
         }
 
         private static TextBlock Label(string value)
         {
             return new TextBlock
             {
-                Text = value,
+                Text = value, Foreground = Palette("#CBD5E1"),
+                FontSize = 13, FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(7, 4, 3, 4)
+                Margin = new Thickness(10, 5, 4, 5)
             };
         }
 
@@ -380,8 +483,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             return new TextBlock
             {
                 Text = value, TextWrapping = TextWrapping.Wrap,
-                Foreground = Brushes.DimGray,
-                Margin = new Thickness(8, 6, 8, 6)
+                FontSize = 13, Foreground = Palette("#CBD5E1"),
+                Margin = new Thickness(8, 9, 8, 9)
             };
         }
 
@@ -397,16 +500,17 @@ namespace NinjaTrader.NinjaScript.AddOns
                     Text = text,
                     Foreground = Brushes.White,
                     FontWeight = FontWeights.SemiBold,
+                    FontSize = 14,
                     TextAlignment = TextAlignment.Center
                 },
                 Foreground = Brushes.White,
-                Background = danger ? Brushes.Firebrick : Brushes.DarkSlateGray,
-                BorderBrush = danger ? Brushes.DarkRed : Brushes.SlateGray,
+                Background = danger ? Palette("#9F2841") : Palette("#166F9E"),
+                BorderBrush = danger ? Palette("#C94A60") : Palette("#3091BD"),
                 BorderThickness = new Thickness(1),
                 MinWidth = 110,
-                MinHeight = 34,
-                Margin = new Thickness(3),
-                Padding = new Thickness(10, 6, 10, 6)
+                MinHeight = 42,
+                Margin = new Thickness(5, 3, 5, 3),
+                Padding = new Thickness(16, 9, 16, 9)
             };
             b.Click += (sender, args) =>
             {
@@ -428,7 +532,11 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private StackPanel Page()
         {
-            return new StackPanel { Margin = new Thickness(8) };
+            return new StackPanel
+            {
+                Margin = new Thickness(12),
+                Background = Palette("#111D2F")
+            };
         }
 
         // Built-in templates stay in code, not the high-frequency XML
