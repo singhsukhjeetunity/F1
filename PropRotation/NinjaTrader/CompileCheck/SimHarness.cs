@@ -311,6 +311,23 @@ namespace PropRotation.CompileCheck
                         "payout option templates appear for Tradeify");
                     Verify(engine.Snapshot().Firms.Count < 20,
                         "opening template dropdown does not persist unused catalog");
+                    var riskPicker=(ComboBox)windowType.GetField(
+                        "riskSizeChoice",flags).GetValue(window);
+                    Verify(riskPicker.Items.Cast<object>().Any(x=>
+                        x.ToString()=="$25K") &&
+                        riskPicker.Items.Cast<object>().Any(x=>
+                        x.ToString()=="$50K") &&
+                        riskPicker.Items.Cast<object>().Any(x=>
+                        x.ToString()=="$100K") &&
+                        riskPicker.Items.Cast<object>().Any(x=>
+                        x.ToString()=="$150K"),
+                        "risk profile picker uses readable dollar tiers");
+                    riskPicker.SelectedItem=riskPicker.Items.Cast<object>()
+                        .First(x=>x.ToString()=="$50K");
+                    var normal=(TextBox)windowType.GetField(
+                        "normalMinimum",flags).GetValue(window);
+                    Verify(normal.Text=="400",
+                        "switching risk size loads its own saved risk minimum");
                 }
                 finally { window.Close(); }
             }
