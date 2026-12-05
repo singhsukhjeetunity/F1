@@ -775,7 +775,7 @@ namespace PropRotation.Simulation
             TestTrackingOnlyAndLocalSimIsolation();
             TestManualRuleReviewAndMultiTierScaling();
             Console.WriteLine("SELF-TEST PASS: " + count
-                + " assertions across 18 deterministic suites.");
+                + " assertions across 19 deterministic suites.");
         }
     }
 }
