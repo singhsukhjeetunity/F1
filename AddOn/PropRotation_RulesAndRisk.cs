@@ -98,15 +98,15 @@ namespace PropRotation.Core
                 var tiers=p.FundedScalingTiers.OrderBy(t=>t.ProfitThreshold)
                     .ToArray();
                 if (tiers[0].ProfitThreshold!=0m) return 0;
-                int cap=0;
+                int tierCap=0;
                 foreach(FundedScalingTier tier in tiers)
                 {
                     if(tier.MaxMicro<=0 || tier.ProfitThreshold<0)
                         return 0;
                     if(realizedProfit>=tier.ProfitThreshold)
-                        cap=tier.MaxMicro;
+                        tierCap=tier.MaxMicro;
                 }
-                return Math.Min(cap,Math.Max(0,p.EvaluationMaxMicro));
+                return Math.Min(tierCap,Math.Max(0,p.EvaluationMaxMicro));
             }
             if (p.FundedStartingMicro <= 0)
                 return 0;
