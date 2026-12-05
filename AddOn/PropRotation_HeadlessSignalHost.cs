@@ -275,7 +275,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock(gate)
             {
                 if (!running || !ready || disposed || e==null ||
-                    e.BarsSeries==null || !Object.ReferenceEquals(sender,request))
+                    e.BarsSeries==null || request==null)
                     return;
                 try
                 {
