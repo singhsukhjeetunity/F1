@@ -150,3 +150,44 @@ balances. Real and prop broker execution stays blocked.
 
 Selected tab labels use an owned high-contrast WPF header template so
 the NinjaTrader skin cannot make the selected title invisible.
+
+## Royal-purple interface and rule reviews (December 2026)
+
+The native manager uses a **royal-purple** theme with per-account health
+indicators: **green** means the local SIM is connected, rule-reviewed
+and ready; **amber** means a restriction applies (paused, scaling tier,
+daily trade cap, stale or incomplete rule review); **red** means broker
+state is invalid, the account failed, or the required broker adapter
+is not available. Hover over the dot or read **Reason**.
+
+**Templates → Verify rules • operator checklist** lets you open the
+official documentation, record its version/date and review notes, and
+check eight categories covering drawdown/DLL, consistency, contracts,
+news, payouts, automation and the account provider. The review is
+versioned, bound to the specific saved template, and expires after
+30 days. It is **manual operator evidence**, NOT automatic provider
+certification. Editing and saving a template copy clears earlier
+verification; the original and existing account assignments remain
+unchanged.
+
+Once current evidence exists, a consented **LOCAL SIM reference** can
+use the template's defined contract tiers rather than the conservative
+10-micro fallback. Funded sizing changes only at completed trading-day
+boundaries, not intraday. The published 2026 LucidFlex 50K example is
+20 → 30 → 40 MNQ at $0 / $1,000 / $2,000 funded profits. Plans with
+more tiers use the editable `profit:micros` entries under Templates
+(e.g. `0:20,1000:30,2000:40`).
+
+**Evaluation/prop brokerage execution remains disabled**. The generic
+NinjaTrader Account interface does not itself establish authoritative
+firm risk-floor, provider order permissions, daily lockouts or full
+cross-account restrictions. Those need a validated broker/provider
+adapter, provider-specific risk snapshots, connected account testing
+and execution/OCO reconciliation before any external broker account can
+be enabled. No manual review checkbox may bypass this safeguard.
+
+Official Lucid reference articles:
+- Evaluation: https://support.lucidtrading.com/en/articles/12945790-lucidflex-evaluation-account
+- Funded scaling: https://support.lucidtrading.com/en/articles/12945808-lucidflex-scaling-plan
+- Funded payouts: https://support.lucidtrading.com/en/articles/12945796-lucidflex-payouts
+- Drawdown: https://support.lucidtrading.com/en/articles/12945815-lucidflex-drawdown
