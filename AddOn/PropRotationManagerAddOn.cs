@@ -923,19 +923,13 @@ namespace NinjaTrader.NinjaScript.AddOns
         private UIElement BuildRisk()
         {
             var panel = Page();
-            panel.Children.Add(Note("Configure SIM risk separately for each account "
-                + "size. Firm drawdown, payout and contract restrictions always take precedence."));
+            panel.Children.Add(Note("Choose an account size. Each size has its own risk limits."));
             EngineState snap=engine.Snapshot();
             evalRisk.Text=snap.Settings.EvaluationRiskFraction.ToString(CultureInfo.InvariantCulture);
             fundedRisk.Text=snap.Settings.FundedRiskFraction.ToString(CultureInfo.InvariantCulture);
             tradesDaily.Text=snap.Settings.TradesPerAccountPerDay.ToString();
-            var universal = new WrapPanel();
-            Add(universal, "Evaluation DD fraction", evalRisk);
-            Add(universal, "Funded DD fraction", fundedRisk);
-            Add(universal, "Trades per account/day", tradesDaily);
-            panel.Children.Add(universal);
 
-            var picker = new WrapPanel { Margin = new Thickness(4, 14, 4, 4) };
+            var picker = new WrapPanel { Margin = new Thickness(4, 10, 4, 10) };
             riskSizeChoice.Width=185;
             StyleCombo(riskSizeChoice);
             var sizes = snap.Bands.Select(x => x.AccountSize)
@@ -944,68 +938,83 @@ namespace NinjaTrader.NinjaScript.AddOns
             riskSizeChoice.ItemsSource=sizes;
             riskSizeChoice.SelectedItem=sizes.Contains(25000) ? 25000 :
                 (sizes.Length == 0 ? 0 : sizes[0]);
-            Add(picker,"Risk profile account size",riskSizeChoice);
+            Add(picker,"Account size",riskSizeChoice);
             panel.Children.Add(picker);
 
-            var bands = new WrapPanel();
-            Add(bands, "Normal minimum $", normalMinimum);
-            Add(bands, "Recovery minimum $", recoveryMinimum);
-            Add(bands, "Evaluation cap $", evalMaximum);
-            Add(bands, "Funded cap $", fundedMaximum);
-            Add(bands, "Reserve $", safetyReserve);
-            panel.Children.Add(bands);
-            panel.Children.Add(ActionButton("Save risk profile", SaveRisk, false));
-            riskSummary.Margin = new Thickness(8, 12, 8, 6);
-            riskSummary.FontSize = 14;
-            riskSummary.Foreground = Palette("#C8D8EE");
+            var limits = new WrapPanel { Margin = new Thickness(2, 3, 2, 8) };
+            Add(limits, "Normal risk min $", normalMinimum);
+            Add(limits, "Recovery min $", recoveryMinimum);
+            Add(limits, "Eval risk max $", evalMaximum);
+            Add(limits, "Funded risk max $", fundedMaximum);
+            Add(limits, "Reserve $", safetyReserve);
+            panel.Children.Add(limits);
+            panel.Children.Add(ActionButton("Save Risk", SaveRisk, false));
+            riskSummary.Margin = new Thickness(10, 10, 8, 5);
+            riskSummary.FontSize = 13;
+            riskSummary.Foreground = Palette("#CBD5E1");
             riskSummary.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(riskSummary);
+
+            var advanced = new Expander
+            {
+                Header = "Advanced risk rules",
+                Margin = new Thickness(9, 18, 8, 6),
+                Foreground = Palette("#CBD5E1"),
+                IsExpanded = false
+            };
+            var shared = new WrapPanel { Margin = new Thickness(4, 10, 4, 10) };
+            Add(shared,"Eval DD fraction",evalRisk);
+            Add(shared,"Funded DD fraction",fundedRisk);
+            Add(shared,"Trades per account/day",tradesDaily);
+            advanced.Content=shared;
+            panel.Children.Add(advanced);
+            panel.Children.Add(Note("SIM research only. Firm loss and contract limits take priority."));
             riskSizeChoice.SelectionChanged += (sender,args) => LoadRiskSize();
             LoadRiskSize();
             return panel;
         }
 
-        private UIElement BuildSettings()
+                private UIElement BuildSettings()
         {
             var panel = Page();
-            panel.Children.Add(Note("Firm templates are saved permanently and reusable "
-                + "across many accounts. Choose them from Accounts; "
-                + "each account keeps its selected template. "
-                + "New reference templates are tracking-only until their "
-                + "complete funded and execution rules are verified."));
-            var advanced = new Expander
+            panel.Children.Add(Note("Firm presets are already available on Accounts."));
+            var custom = new Expander
             {
-                Header = "Advanced — risk parameters and custom templates",
+                Header = "Create custom firm template",
                 IsExpanded = false,
-                Margin = new Thickness(8, 10, 8, 6)
+                Foreground = Palette("#F8FAFC"),
+                Margin = new Thickness(8, 12, 8, 6)
             };
             var body = Page();
-            body.Children.Add(BuildRisk());
-            body.Children.Add(Note("Custom firm: creates a reusable, "
-                + "UNVERIFIED tracking template. It cannot route orders."));
+            body.Children.Add(Note("Tracking-only until firm rules are verified."));
             var profiles = new WrapPanel();
             Add(profiles, "Firm", newFirmName);
-            Add(profiles, "Account size", newFirmSize);
+            Add(profiles, "Size", newFirmSize);
             Add(profiles, "Max loss", newFirmLoss);
-            Add(profiles, "Evaluation target", newFirmTarget);
-            Add(profiles, "Total account cap", newFirmCapacity);
-            Add(profiles, "Funded cap", newFirmFundedCap);
-            profiles.Children.Add(ActionButton(
-                "Save custom tracking template", AddCustomFirm, false));
+            Add(profiles, "Eval target", newFirmTarget);
+            Add(profiles, "Account limit", newFirmCapacity);
+            Add(profiles, "Funded limit", newFirmFundedCap);
             body.Children.Add(profiles);
-            body.Children.Add(Note("State: %LOCALAPPDATA%\\NinjaTrader 8"
-                + "\\FuturesPropManager\\account-state.xml. "
-                + "Broker connections are managed in NinjaTrader Control Center."));
-            body.Children.Add(ActionButton("List NinjaTrader accounts",
+            body.Children.Add(ActionButton("Save Template", AddCustomFirm, false));
+            custom.Content = body;
+            panel.Children.Add(custom);
+
+            var diagnostics = new Expander
+            {
+                Header = "Diagnostics",
+                IsExpanded = false,
+                Foreground = Palette("#CBD5E1"),
+                Margin = new Thickness(8, 14, 8, 6)
+            };
+            var help = Page();
+            help.Children.Add(ActionButton("Show NinjaTrader Accounts",
                 ShowBrokerAccountNames, false));
             brokerNames.Margin = new Thickness(8);
+            brokerNames.Foreground = Palette("#CBD5E1");
             brokerNames.TextWrapping = TextWrapping.Wrap;
-            body.Children.Add(brokerNames);
-            advanced.Content = body;
-            panel.Children.Add(advanced);
-            panel.Children.Add(Note("Safety: only local NinjaTrader Simulator "
-                + "accounts can be approved for SIM routing. Actual prop/real "
-                + "accounts cannot receive orders through this manager."));
+            help.Children.Add(brokerNames);
+            diagnostics.Content = help;
+            panel.Children.Add(diagnostics);
             return panel;
         }
 
