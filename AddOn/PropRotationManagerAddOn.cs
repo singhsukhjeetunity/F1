@@ -327,6 +327,29 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBox fundedMaximum = Field("400", 65);
         private readonly TextBox safetyReserve = Field("50", 85);
         private readonly ComboBox riskSizeChoice = new ComboBox();
+        private readonly ComboBox editTemplateChoice = new ComboBox();
+        private readonly ComboBox editTemplateDrawdown = new ComboBox();
+        private readonly TextBox editTemplateLabel = Field("", 380);
+        private readonly TextBox editTemplateFirm = Field("", 140);
+        private readonly TextBox editTemplateSize = Field("", 92);
+        private readonly TextBox editTemplateLoss = Field("", 92);
+        private readonly TextBox editTemplateTarget = Field("", 92);
+        private readonly TextBox editTemplateEvalMicro = Field("", 75);
+        private readonly TextBox editTemplateFundedMicro = Field("", 75);
+        private readonly TextBox editTemplateHigherMicro = Field("", 75);
+        private readonly TextBox editTemplateScaleProfit = Field("", 90);
+        private readonly TextBox editTemplateDays = Field("", 70);
+        private readonly TextBox editTemplateConsistency = Field("", 80);
+        private readonly TextBox editTemplateAccounts = Field("", 65);
+        private readonly TextBox editTemplateFundedAccounts = Field("", 65);
+        private readonly TextBox editTemplatePayoutDays = Field("", 70);
+        private readonly TextBox editTemplateQualifyingDay = Field("", 90);
+        private readonly TextBox editTemplateMinPayout = Field("", 90);
+        private readonly TextBox editTemplateMaxPayout = Field("", 90);
+        private readonly TextBox editTemplatePayoutFraction = Field("", 80);
+        private readonly TextBox editTemplateSplit = Field("", 80);
+        private readonly TextBox editTemplateLockedFloor = Field("", 90);
+        private readonly TextBlock editTemplateStatus = new TextBlock();
 
 
         // NinjaTrader requires an NTWindow subclass with a parameterless constructor.
