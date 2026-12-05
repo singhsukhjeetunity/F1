@@ -338,6 +338,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBox editTemplateFundedMicro = Field("", 75);
         private readonly TextBox editTemplateHigherMicro = Field("", 75);
         private readonly TextBox editTemplateScaleProfit = Field("", 90);
+        private readonly TextBox editScalingTiers = Field("", 520);
         private readonly TextBox editTemplateDays = Field("", 70);
         private readonly TextBox editTemplateConsistency = Field("", 80);
         private readonly TextBox editTemplateAccounts = Field("", 65);
@@ -1224,6 +1225,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             editTemplateHigherMicro.Text=p.FundedHigherMicro.ToString();
             editTemplateScaleProfit.Text=p.FundedIncreaseProfit.ToString(
                 CultureInfo.InvariantCulture);
+            editScalingTiers.Text = p.FundedScalingTiers==null
+                ? "" : String.Join(", ",
+                    p.FundedScalingTiers.Select(t =>
+                        t.ProfitThreshold.ToString(CultureInfo.InvariantCulture)
+                        +":"+t.MaxMicro).ToArray());
             editTemplateDays.Text=p.MinimumTradingDays.ToString();
             editTemplateConsistency.Text=(p.ConsistencyLimit*100m).ToString(
                 CultureInfo.InvariantCulture);
@@ -1288,6 +1294,37 @@ namespace NinjaTrader.NinjaScript.AddOns
             copy.FundedStartingMicro=IntInput(editTemplateFundedMicro);
             copy.FundedHigherMicro=IntInput(editTemplateHigherMicro);
             copy.FundedIncreaseProfit=DecimalInput(editTemplateScaleProfit);
+            copy.FundedScalingTiers=new List<FundedScalingTier>();
+            if(!String.IsNullOrWhiteSpace(editScalingTiers.Text))
+            {
+                foreach(string section in editScalingTiers.Text.Split(','))
+                {
+                    string[] pair=section.Trim().Split(':');
+                    decimal profit;
+                    int micros;
+                    if(pair.Length!=2 ||
+                        !Decimal.TryParse(pair[0],NumberStyles.Number,
+                            CultureInfo.InvariantCulture,out profit) ||
+                        !Int32.TryParse(pair[1],NumberStyles.Integer,
+                            CultureInfo.InvariantCulture,out micros) ||
+                        profit<0m || micros<=0 || micros>1000)
+                        throw new InvalidOperationException(
+                            "Use tiers like 0:20, 1000:30, 2000:40");
+                    copy.FundedScalingTiers.Add(new FundedScalingTier {
+                        ProfitThreshold=profit,MaxMicro=micros
+                    });
+                }
+                var tiers=copy.FundedScalingTiers
+                    .OrderBy(t=>t.ProfitThreshold).ToArray();
+                if(tiers[0].ProfitThreshold!=0m ||
+                    tiers.Select(t=>t.ProfitThreshold).Distinct().Count()!=tiers.Length ||
+                    tiers.Zip(tiers.Skip(1),(a,b)=>b.MaxMicro>=a.MaxMicro)
+                        .Any(ok=>!ok) ||
+                    tiers.Any(t=>t.MaxMicro>copy.EvaluationMaxMicro))
+                    throw new InvalidOperationException(
+                        "Scaling tiers must start at 0 and increase "
+                        +"with unique thresholds below contract max");
+            }
             copy.MinimumTradingDays=IntInput(editTemplateDays);
             copy.ConsistencyLimit=DecimalInput(editTemplateConsistency)/100m;
             copy.MaxFirmAccounts=IntInput(editTemplateAccounts);
@@ -1427,6 +1464,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             var detail=new WrapPanel{Margin=new Thickness(4,8,4,8)};
             Add(detail,"Funded higher MNQ",editTemplateHigherMicro);
             Add(detail,"Scale up profit $",editTemplateScaleProfit);
+            Add(detail,"Funded tiers (profit:micros)",editScalingTiers);
             Add(detail,"Payout days",editTemplatePayoutDays);
             Add(detail,"Qualifying day $",editTemplateQualifyingDay);
             Add(detail,"Min payout $",editTemplateMinPayout);
