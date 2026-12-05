@@ -109,6 +109,12 @@ namespace NinjaTrader.Cbi
         public MasterInstrument MasterInstrument { get; set; } = new MasterInstrument();
         public static Instrument GetInstrument(string name)
         {
+            // Match the user's real NT8 AddOn environment where the bare
+            // futures master name may NOT be an Instrument instance.
+            if (name == "MNQ" || name == null || name.Length < 7)
+                return null;
+            if (!name.StartsWith("MNQ ", System.StringComparison.Ordinal))
+                return null;
             return new Instrument { FullName = name };
         }
     }
