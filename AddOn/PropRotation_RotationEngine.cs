@@ -32,6 +32,44 @@ namespace PropRotation.Core
             foreach (RiskBands band in defaults.Bands)
                 if (!state.Bands.Any(p => p.AccountSize == band.AccountSize))
                     state.Bands.Add(band);
+            // Migrate ONLY unpopulated legacy Lucid Flex reference data.
+            // Never modify a user's edited copy, account assignment or
+            // a manually configured nonempty scaling/payout schedule.
+            var builtIns=FirmTemplateCatalog.BuiltIn();
+            foreach (FirmProfile saved in state.Firms.Where(p =>
+                p.Firm=="Lucid" &&
+                p.Version=="REFERENCE-2026-12-04" &&
+                p.FundedStartingMicro==0 &&
+                (p.FundedScalingTiers==null ||
+                    p.FundedScalingTiers.Count==0)))
+            {
+                FirmProfile current=builtIns.FirstOrDefault(p =>
+                    p.Id==saved.Id && p.FundedStartingMicro>0);
+                if (current==null) continue;
+                saved.LockedFloorOffset=current.LockedFloorOffset;
+                saved.FundedStartingMicro=current.FundedStartingMicro;
+                saved.FundedMiddleMicro=current.FundedMiddleMicro;
+                saved.FundedMiddleIncreaseProfit=
+                    current.FundedMiddleIncreaseProfit;
+                saved.FundedHigherMicro=current.FundedHigherMicro;
+                saved.FundedIncreaseProfit=current.FundedIncreaseProfit;
+                saved.FundedScalingTiers=current.FundedScalingTiers
+                    .Select(t=>new FundedScalingTier {
+                        ProfitThreshold=t.ProfitThreshold,MaxMicro=t.MaxMicro
+                    }).ToList();
+                if(saved.MinimumPayout<=0) {
+                    saved.ProfitableDaysForPayout=current.ProfitableDaysForPayout;
+                    saved.QualifyingDayProfit=current.QualifyingDayProfit;
+                    saved.MinimumPayout=current.MinimumPayout;
+                    saved.MaximumPayout=current.MaximumPayout;
+                    saved.PayoutFraction=current.PayoutFraction;
+                    saved.TraderSplit=current.TraderSplit;
+                    saved.MaxPayoutsBeforeLive=current.MaxPayoutsBeforeLive;
+                }
+                saved.RuleReview=new RuleReviewEvidence();
+                saved.TemplateNotes=(saved.TemplateNotes??"")+
+                    " Updated empty reference scaling; fresh review required.";
+            }
             // Any previous broker confirmation EXPIRES on process restart.
             // Reconciliation/confirmation must occur again before routing,
             // even if the saved account timestamp was only seconds old.
