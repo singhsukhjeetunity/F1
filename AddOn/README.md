@@ -1,6 +1,6 @@
 # AddOn — NinjaTrader 8
 
-Copy the **11 `.cs` files** into:
+Copy the **12 `.cs` files** into:
 
 `Documents\NinjaTrader 8\bin\Custom\AddOns\`
 
@@ -13,9 +13,19 @@ Copy the files themselves, not the folder. Remove old duplicate
 2. Choose a **Firm**, a readable **Saved template**, and **Evaluation/Funded**.
 3. Click **Select all local SIM accounts**, then
    **Add selected accounts / approve eligible SIMs**.
-4. Click **ARM LOCAL SIM ROUTING**. Enabling the
-   `MNQFourModelSignalOnly` strategy on an MNQ 1-minute chart then
-   publishes signals to those eligible local SIM accounts.
+4. Open **Rotation**, choose **MNQ Four-Model (1-minute)**,
+   and enter the exact active MNQ contract (e.g. `MNQ 03-27`).
+5. Click **START OPERATION**. This starts a manager-owned MNQ 1-minute
+   ETH BarsRequest feed and arms eligible LOCAL SIM accounts. **No
+   chart or separate strategy needs to be opened.** The feed uses
+   historic candles only for indicator warm-up; only newly completed
+   realtime candles can trigger SIM rotation.
+
+Keep the old `MNQFourModelSignalOnly` chart publisher DISABLED when
+using managed mode. The manager blocks external chart signals while
+its own source is active. Existing trades continue to have their
+stop/target orders managed after **STOP NEW ENTRIES**. A restart does
+**not** auto-start or auto-arm.
 
 New registrations keep their chosen saved template. Reuse the same
 template for any number of accounts within the manager's configured
@@ -57,3 +67,17 @@ Windows CI uses API shims, not actual NinjaTrader binaries. All
 user-side NinjaScript compilation and Sim101 order/fill testing must
 still occur on your VPS. Keep real and prop brokerage connections
 disconnected during SIM tests.
+
+## Chartless source validation
+
+The AddOn's `PropRotation_HeadlessSignalHost.cs` is a **new**
+managed implementation of Four-Model indicator arithmetic over
+`BarsRequest` 1-minute ETH candles. NinjaTrader does not allow
+`BarsRequest` to feed ordinary strategy indicators. **Before relying
+on it, compare signal timestamps/directions and stop/target points
+with the existing `MNQFourModelSignalOnly` on the same MNQ contract
+in the user's installed NT8.** Windows mock CI is not a parity test.
+Until proven, use LOCAL SIM only. NinjaTrader's time zone must be
+Eastern to match the original strategy. Explicitly select the
+correct active contract again at expiry rollover; auto-roll is
+intentionally disabled to prevent contract mistakes.
