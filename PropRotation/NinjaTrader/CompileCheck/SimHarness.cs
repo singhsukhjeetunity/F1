@@ -365,6 +365,25 @@ namespace PropRotation.CompileCheck
                     "manager starts auto-expiry MNQ feed without manual contract");
                 host.Stop();
             }
+            DateTime rolloverNow=new DateTime(2026,12,1,15,0,0,
+                DateTimeKind.Utc);
+            using(var host=new PropRotationManagedSignalHost(
+                () => rolloverNow))
+            {
+                host.Start(PropRotationManagedSignalHost.FourModelId);
+                Verify(host.InstrumentName=="MNQ 12-26",
+                    "auto contract initially follows December");
+                Verify(!host.RestartIfRollover(),
+                    "no duplicate reload when front contract unchanged");
+                rolloverNow=new DateTime(2026,12,22,15,0,0,
+                    DateTimeKind.Utc);
+                Verify(host.RestartIfRollover() &&
+                    host.InstrumentName=="MNQ 03-27" && host.Ready,
+                    "manager rolls feed automatically when no trades open");
+                host.Stop();
+                Verify(!host.RestartIfRollover() && !host.Running,
+                    "manual stop disables background contract switching");
+            }
         }
 
         private static void TestHistoricalFlatRecovery()
