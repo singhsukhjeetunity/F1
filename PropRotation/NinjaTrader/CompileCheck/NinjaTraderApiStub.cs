@@ -105,6 +105,7 @@ namespace NinjaTrader.Cbi
     }
     public sealed class Instrument
     {
+        public static bool MonthNameOnly { get; set; }
         public string FullName { get; set; } = "MNQ 03-27";
         public MasterInstrument MasterInstrument { get; set; } = new MasterInstrument();
         public static Instrument GetInstrument(string name)
@@ -115,6 +116,8 @@ namespace NinjaTrader.Cbi
                 return null;
             if (!name.StartsWith("MNQ ", System.StringComparison.Ordinal))
                 return null;
+            bool letters=name.Length>4 && System.Char.IsLetter(name[4]);
+            if (MonthNameOnly != letters) return null;
             return new Instrument { FullName = name };
         }
     }
