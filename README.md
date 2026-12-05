@@ -21,7 +21,7 @@ Choose **Firm → Saved template → Stage**, select accounts
 (or click **Select all local SIM accounts**), then click
 **Add selected accounts / approve eligible SIMs**.
 
-On **Rotation**, choose **MNQ Four-Model**. Click **Start Trading**
+On **Strategy**, choose **MNQ Four-Model**. Click **Start Trading**
 on the top bar. The manager selects the active MNQ expiry using
 NinjaTrader's rollover calendar and starts its own ETH one-minute
 feed, signal engine, risk/rotation and local SIM execution. No chart,
@@ -39,8 +39,10 @@ trades remain marked **RecoveredFlat / P&L unverified** and do not
 increase verified trades, payout figures or winning-day statistics.
 It never silently marks a historical trade as completed.
 
-The manager has only three tabs: **Accounts**, **Rotation** and
-**Settings** (advanced settings collapsed by default). Stored
+The manager has five short tabs: **Accounts**, **Strategy**,
+**Activity**, **Risk**, and **Templates**. Each tab scrolls vertically and
+horizontally. They use fixed WPF tab headers without NinjaTrader's appended
+numbers. Advanced risk and custom-template options remain collapsed. Stored
 templates are reusable across multiple registered accounts. Six
 popular firm families are preloaded: Lucid, Apex, Tradeify, Topstep,
 MyFundedFutures and TradeDay, across their relevant programs, sizes
@@ -68,3 +70,16 @@ recovery, evaluation, funded and reserve risk values independently.
 Existing saved bands are preserved; missing standard sizes are
 non-destructively added. This is SIM research, not permission to
 exceed a firm's rules.
+
+## Interface revision
+
+**Accounts:** add, pause or resume SIMs. **Strategy:** view automatic
+MNQ contract and source state. **Activity:** trades and signals.
+**Risk:** choose a size such as $25K/$50K; adjust its risk limits.
+**Templates:** view or create tracking-only firm profiles, with rarely
+needed diagnostics collapsed. Buttons have rounded corners and a fixed
+size. No chart or manually entered expiry is needed. The automatic
+contract lookup probes installed MNQ quarterly instruments in numeric
+(\`MNQ 12-26\`) or month-name (\`MNQ DEC26\`) format before consulting
+NinjaTrader's official rollover calendar. If the MNQ instrument is
+unavailable, entries remain blocked.
