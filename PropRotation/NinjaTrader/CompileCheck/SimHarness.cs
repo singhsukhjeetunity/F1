@@ -262,6 +262,27 @@ namespace PropRotation.CompileCheck
                 var window = new PropRotationManagerWindow(engine, sim);
                 try
                 {
+                    var container = window.Content as DockPanel;
+                    Verify(container != null,
+                        "manager uses a standard WPF root container");
+                    var tabs = container.Children.OfType<TabControl>().Single();
+                    string[] labels = { "Accounts", "Strategy", "Activity",
+                        "Risk", "Templates" };
+                    Verify(tabs.Items.Count == labels.Length,
+                        "simple workflow has five clearly named tabs");
+                    for (int i=0; i<labels.Length; i++)
+                    {
+                        var page = tabs.Items[i] as TabItem;
+                        Verify(page != null && (string)page.Header == labels[i],
+                            "no native NinjaTrader tab header counters appended");
+                        var scroll = page.Content as ScrollViewer;
+                        Verify(scroll != null &&
+                            scroll.VerticalScrollBarVisibility ==
+                                ScrollBarVisibility.Auto &&
+                            scroll.HorizontalScrollBarVisibility ==
+                                ScrollBarVisibility.Auto,
+                            "each tab supports vertical and horizontal scrolling");
+                    }
                     var windowType = typeof(PropRotationManagerWindow);
                     var flags = BindingFlags.NonPublic | BindingFlags.Instance;
                     var profileField = windowType.GetField("profileId", flags);
@@ -332,6 +353,8 @@ namespace PropRotation.CompileCheck
                 utc.AddMinutes(10))==null,
                 "historical/stale completed bars cannot create entries");
 
+            Verify(Instrument.GetInstrument("MNQ")==null,
+                "stub reproduces the user's bare MNQ master lookup failure");
             string front=PropRotationManagedSignalHost.ResolveFrontMonth(utc);
             Verify(front.StartsWith("MNQ ") && front.Length==9,
                 "NT8 GetNextExpiry selects explicit MNQ front month");
@@ -507,6 +530,9 @@ namespace PropRotation.CompileCheck
                 Verify(bg!=null && bg.Color==color &&
                     button.MinHeight>=40,
                     "buttons use high-contrast slate/blue or emergency red");
+                var rounded = button.Template.LoadContent() as Border;
+                Verify(rounded!=null && rounded.CornerRadius.TopLeft>=10,
+                    "buttons have true rounded WPF corners");
             }
         }
 
