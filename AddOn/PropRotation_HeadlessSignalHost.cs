@@ -197,6 +197,57 @@ namespace NinjaTrader.NinjaScript.AddOns
             return instrument == null ? lastContract : instrument.FullName; } }
         public DateTime LastClosedBar { get { lock(gate) return lastClosedBar; } }
 
+        // Resolve contract from NinjaTrader's own rollover calendar, not
+        // hard-coded quarterly dates. GetNextExpiry is the supported NT8 API.
+        public static string ResolveFrontMonth(DateTime utcNow)
+        {
+            if (utcNow.Kind != DateTimeKind.Utc)
+                throw new ArgumentException("UTC required");
+            Instrument baseInstrument=Instrument.GetInstrument("MNQ");
+            if (baseInstrument==null || baseInstrument.MasterInstrument==null)
+                throw new InvalidOperationException(
+                    "MNQ master instrument unavailable in NinjaTrader");
+            TimeZoneInfo zone=TimeZoneInfo.FindSystemTimeZoneById(
+                "Eastern Standard Time");
+            DateTime eastern=TimeZoneInfo.ConvertTimeFromUtc(utcNow,zone);
+            DateTime expiry=baseInstrument.MasterInstrument.GetNextExpiry(eastern);
+            if (expiry.Year<utcNow.Year-1 || expiry.Year>utcNow.Year+2)
+                throw new InvalidOperationException(
+                    "NinjaTrader returned an invalid MNQ rollover expiry");
+            string symbol="MNQ "+expiry.ToString("MM-yy");
+            Instrument selected=Instrument.GetInstrument(symbol);
+            if(selected==null || selected.MasterInstrument==null
+                || selected.MasterInstrument.Name!="MNQ")
+                throw new InvalidOperationException(
+                    "Auto-selected MNQ expiry unavailable: "+symbol);
+            return symbol;
+        }
+
+        public string AutoContract
+        {
+            get { return ResolveFrontMonth(utcClock()); }
+        }
+
+        public void Start(string strategyId)
+        {
+            Start(strategyId,ResolveFrontMonth(utcClock()));
+        }
+
+        // Scheduled rollover between trading sessions (never inside a
+        // position). Caller ensures the executor has no active sessions.
+        public bool RestartIfRollover()
+        {
+            string next=ResolveFrontMonth(utcClock());
+            lock(gate)
+            {
+                if(!running || disposed || instrument==null ||
+                    instrument.FullName==next) return false;
+                StopInternal("ROLLING CONTRACT");
+                Start(FourModelId,next);
+                return true;
+            }
+        }
+
         public void Start(string strategyId, string contract)
         {
             if (strategyId != FourModelId)
