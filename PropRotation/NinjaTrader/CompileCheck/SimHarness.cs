@@ -295,6 +295,70 @@ namespace PropRotation.CompileCheck
             }
         }
 
+        private static void TestManagerOwnedChartlessSource()
+        {
+            TimeZoneInfo eastern=TimeZoneInfo.FindSystemTimeZoneById(
+                "Eastern Standard Time");
+            DateTime etDate=TimeZoneInfo.ConvertTimeFromUtc(
+                DateTime.UtcNow,eastern).Date;
+            DateTime etTime=etDate.AddHours(10);
+            DateTime utc=TimeZoneInfo.ConvertTimeToUtc(etTime,eastern);
+            Instrument instrument=Instrument.GetInstrument("MNQ 03-27");
+            var candles=new System.Collections.Generic.List<ManagedFourModelBar>();
+            for(int i=0;i<=124;i++)
+            {
+                DateTime t=etTime.AddMinutes(i-124);
+                candles.Add(new ManagedFourModelBar
+                {
+                    Time=t,Open=20000,High=20002,Low=19998,Close=20000
+                });
+            }
+            candles[124].Open=19998;
+            candles[124].High=20000;
+            candles[124].Low=19988;
+            candles[124].Close=19990;
+            TradeSignal qualifying=ManagedFourModelMath.Evaluate(
+                candles,124,instrument,utc);
+            Verify(qualifying!=null &&
+                qualifying.StrategyId=="MNQ-FourModel-M2" &&
+                qualifying.Direction==TradeSide.Long,
+                "same completed candle produces the ROC-fade Long setup");
+            Verify(qualifying.StopPoints>0 && qualifying.TargetPoints>0
+                && qualifying.Instrument=="MNQ 03-27",
+                "chartless envelope carries tick-rounded stop, target and contract");
+            Verify(ManagedFourModelMath.Evaluate(candles,113,instrument,utc)==null,
+                "insufficient 1-minute history cannot produce a signal");
+            Verify(ManagedFourModelMath.Evaluate(candles,124,instrument,
+                utc.AddMinutes(10))==null,
+                "historical/stale completed bars cannot create entries");
+
+            int events=0;
+            using(var host=new PropRotationManagedSignalHost(() => utc))
+            {
+                host.SignalReady+=signal=>events++;
+                bool invalid=false;
+                try{host.Start(PropRotationManagedSignalHost.FourModelId,"NQ 03-27");}
+                catch(InvalidOperationException){invalid=true;}
+                Verify(invalid && !host.Running,
+                    "reject chartless non-MNQ contracts");
+                host.Start(PropRotationManagedSignalHost.FourModelId,"MNQ 03-27");
+                Verify(host.Running && host.Ready &&
+                    host.InstrumentName=="MNQ 03-27",
+                    "host requests one-minute ETH bars without charts");
+                Verify(events==0,
+                    "loading historical bars does not replay previous signals");
+                var bars=NinjaTrader.Data.BarsRequest.MostRecent;
+                host.Stop();
+                bars.SimulateNewBar(etTime,19990);
+                Verify(events==0 && !host.Running,
+                    "stopped feed ignores later updates and makes no orders");
+                host.Start(PropRotationManagedSignalHost.FourModelId,"MNQ 03-27");
+                Verify(host.Ready && events==0,
+                    "host can restart with new history and no duplicates");
+                host.Stop();
+            }
+        }
+
         private static void CheckButtonContrast()
         {
             // Regresses the reported NT8 problem: white-on-light buttons.
@@ -324,6 +388,7 @@ namespace PropRotation.CompileCheck
             {
                 CheckButtonContrast();
                 CheckTemplatePicker();
+                TestManagerOwnedChartlessSource();
                 TestScheduledFlattenRollover();
                 var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
                 var et = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
