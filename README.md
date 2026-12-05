@@ -21,13 +21,23 @@ Choose **Firm → Saved template → Stage**, select accounts
 (or click **Select all local SIM accounts**), then click
 **Add selected accounts / approve eligible SIMs**.
 
-On **Rotation**, choose **MNQ Four-Model**, select the current MNQ
-expiry, and click **START OPERATION**. The manager hosts its own
-ETH one-minute data feed, strategy signals, risk/rotation and local
-SIM execution. No chart is required. The old signal-only chart
-publisher must remain disabled while the manager is running.
-**STOP NEW ENTRIES** stops the hosted signal engine and prevents
-new orders while existing protective orders remain managed.
+On **Rotation**, choose **MNQ Four-Model**. Click **Start Trading**
+on the top bar. The manager selects the active MNQ expiry using
+NinjaTrader's rollover calendar and starts its own ETH one-minute
+feed, signal engine, risk/rotation and local SIM execution. No chart,
+expiry entry or separate arming is required. Leave the old chart
+signal-only publisher disabled.
+
+**Stop Trading** stops new entries; any existing protective orders
+remain under SIM execution monitoring. **Emergency Flatten SIM**
+requests liquidation and cancellation of managed SIM brackets.
+
+If a prior-day trade is still **Uncertain**, Start Trading offers a
+one-time verified-flat recovery. This requires fresh, connected LOCAL
+SIM accounts with zero positions and working orders. Recovered old
+trades remain marked **RecoveredFlat / P&L unverified** and do not
+increase verified trades, payout figures or winning-day statistics.
+It never silently marks a historical trade as completed.
 
 The manager has only three tabs: **Accounts**, **Rotation** and
 **Settings** (advanced settings collapsed by default). Stored
@@ -49,3 +59,12 @@ its signal parity with the old chart publisher remains to be verified
 on actual NinjaTrader before relying on it. The source passes Windows
 CI using API shims; confirm compilation
 against your own NT8 installation before running unattended.
+
+## Risk profiles
+
+Settings → Advanced lets you select account sizes (25K, 50K, 100K,
+150K, plus any registered custom size) and edit each size's normal,
+recovery, evaluation, funded and reserve risk values independently.
+Existing saved bands are preserved; missing standard sizes are
+non-destructively added. This is SIM research, not permission to
+exceed a firm's rules.
