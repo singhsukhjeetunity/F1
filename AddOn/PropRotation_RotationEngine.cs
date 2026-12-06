@@ -432,7 +432,6 @@ namespace PropRotation.Core
                 // Do not reset the original P&L basis after trading or restart.
                 bool newRegistration = a.LastBrokerUpdateUtc == default(DateTime)
                     && a.TodayTradeCount == 0 && a.TradingDays == 0
-                    && a.CompletedTrades == 0
                     && !draft.Reservations.Any(r => r.AccountId == a.Id);
                 if (newRegistration)
                 {
