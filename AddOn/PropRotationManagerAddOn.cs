@@ -562,7 +562,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static void StyleGrid(DataGrid grid)
         {
             grid.Background = Palette("#25282C");
-            grid.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            ScrollViewer.SetHorizontalScrollBarVisibility(grid, ScrollBarVisibility.Disabled);
             grid.ColumnWidth = new DataGridLength(1,DataGridLengthUnitType.Star);
             grid.Foreground = Palette("#F8FAFC");
             grid.BorderBrush = Palette("#41454B");
