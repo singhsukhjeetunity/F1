@@ -131,10 +131,6 @@ namespace PropRotation.Core
                 if (draft.Accounts.Any(a => a.BrokerAccountId == account.BrokerAccountId
                     && a.Status != AccountStatus.Closed))
                     throw new InvalidOperationException("Broker account is already tracked");
-                if (draft.Accounts.Count(x => x.Status != AccountStatus.Closed
-                    && x.Status != AccountStatus.Failed)
-                    >= draft.Settings.MaxAccountsAcrossFirms)
-                    throw new InvalidOperationException("Global account capacity reached");
                 FirmProfile p = AccountRules.ProfileFor(draft, account);
                 if (p == null)
                     throw new InvalidOperationException("Firm profile missing");
