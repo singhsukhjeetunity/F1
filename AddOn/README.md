@@ -195,3 +195,7 @@ Official Lucid reference articles:
 ### Local SIM balance baseline
 
 New, never-traded local SIM accounts no longer need cash equal to the selected firm template's nominal size. On first reconciliation F1 Prop uses the actual NinjaTrader cash balance as the SIM P&L baseline. Template max-loss settings remain in force and historical traded accounts are not automatically rebased. Broker connection and order exposure safeguards remain in place.
+
+### Account setup without verification
+
+F1 Prop no longer asks to review URLs, verify a firm, or consent to test reference assumptions. Register a local NinjaTrader SIM account with a saved template, then approve it (or allow automatic approval when connected and flat). The manager uses saved template settings for SIM limits, trade progression and risk. This does **not** enable real/prop order routing, which remains unimplemented. Broker connectivity, exposure, protective orders and drawdown checks still apply.
