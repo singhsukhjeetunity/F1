@@ -203,3 +203,7 @@ F1 Prop no longer asks to review URLs, verify a firm, or consent to test referen
 ### Status colors and responsive layout
 
 Green means an armed LOCAL SIM account can accept a new trade. Orange means active trading is managing a position/order or another operational alert exists. Red means no new trade can be routed (for example, stopped, disconnected, paused, daily cap reached, or risk limit breached). A valid funded scaling cap is not compared with the evaluation cap for display purposes. The header uses the same colors and accounts/activity grids use proportional widths with no horizontal scrollbar. The manager still enforces actual funded contract caps at order sizing.
+
+### Manager-wide account capacity
+
+F1 Prop has **no global account-count cap**. The legacy `MaxAccountsAcrossFirms` field is retained only for compatibility with saved account-state XML; its previous value (25) is ignored. Per-firm evaluation/funded caps specified in individual firm templates still apply separately. Each live account must eventually use an execution adapter capable of routing to that provider; current integration supports local NinjaTrader SIM orders only.
