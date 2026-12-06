@@ -42,7 +42,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             if (State == State.SetDefaults)
             {
-                Name = "Futures Prop Manager (SIMULATION)";
+                Name = "F1 Prop";
                 Description = "Integrated prop-account manager, risk preview and simulator. Live execution disabled.";
             }
             else if (State == State.Active)
@@ -197,7 +197,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (controlCenterNewMenu == null) return;
             managerMenu = new NTMenuItem
             {
-                Header = "Futures Prop Manager",
+                Header = "F1 Prop",
                 Style = Application.Current.TryFindResource("MainMenuItem") as Style
             };
             controlCenterNewMenu.Items.Add(managerMenu);
@@ -225,7 +225,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     MessageBox.Show("The manager is DISABLED (fail closed):\n"
                         + startupError
                         + "\n\nInspect the account-state file and other NinjaTrader instances.",
-                        "Futures Prop Manager", MessageBoxButton.OK,
+                        "F1 Prop", MessageBoxButton.OK,
                         MessageBoxImage.Error);
                     return;
                 }
@@ -248,7 +248,7 @@ namespace NinjaTrader.NinjaScript.AddOns
     {
         private readonly string tabTitle;
 
-        public PropRotationTabPage() { tabTitle = "Futures Prop Manager"; }
+        public PropRotationTabPage() { tabTitle = "F1 Prop"; }
 
         public PropRotationTabPage(string title, UIElement body)
         {
@@ -386,31 +386,31 @@ namespace NinjaTrader.NinjaScript.AddOns
             engine = instance;
             simExecutor = sim;
             managedSignals = source;
-            Caption = "F1 | Futures Prop Manager — SIM";
+            Caption = "F1 Prop";
             Width = 1280;
             Height = 800;
             MinWidth = 950;
             MinHeight = 550;
 
-            Background = Palette("#11081F");
+            Background = Palette("#111214");
             Foreground = Palette("#F8FAFC");
             FontFamily = new FontFamily("Segoe UI");
             FontSize = 14;
             var root = new DockPanel
             {
-                Background = Palette("#11081F"),
+                Background = Palette("#111214"),
                 LastChildFill = true
             };
             Content = root;
             var header = new StackPanel
             {
-                Background = Palette("#251040"),
+                Background = Palette("#1C1E21"),
                 Margin = new Thickness(0, 0, 0, 8)
             };
             DockPanel.SetDock(header, Dock.Top);
             header.Children.Add(new TextBlock
             {
-                Text = "F1   /   Futures Prop Manager",
+                Text = "F1 Prop",
                 FontSize = 23,
                 Foreground = Palette("#F8FAFC"),
                 FontWeight = FontWeights.SemiBold,
@@ -448,9 +448,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             var tabs = new TabControl
             {
                 Margin = new Thickness(12, 0, 12, 12),
-                Background = Palette("#190D2F"),
+                Background = Palette("#181A1D"),
                 Foreground = Palette("#F8FAFC"),
-                BorderBrush = Palette("#5B3B7F"),
+                BorderBrush = Palette("#41454B"),
                 FontSize = 14,
                 VerticalContentAlignment = VerticalAlignment.Stretch
             };
@@ -468,8 +468,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             border.Name="TabChrome";
             border.SetValue(Border.CornerRadiusProperty,
                 new CornerRadius(10,10,0,0));
-            border.SetValue(Border.BackgroundProperty,Palette("#392057"));
-            border.SetValue(Border.BorderBrushProperty,Palette("#76559C"));
+            border.SetValue(Border.BackgroundProperty,Palette("#30343A"));
+            border.SetValue(Border.BorderBrushProperty,Palette("#555B63"));
             border.SetValue(Border.BorderThicknessProperty,new Thickness(1));
             border.SetValue(Border.MarginProperty,new Thickness(2,0,2,0));
             border.SetValue(Border.PaddingProperty,new Thickness(18,10,18,10));
@@ -484,9 +484,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             var selectedTrigger=new Trigger {
                 Property=TabItem.IsSelectedProperty, Value=true };
             selectedTrigger.Setters.Add(new Setter(Border.BackgroundProperty,
-                Palette("#6D28D9"),"TabChrome"));
+                Palette("#555B63"),"TabChrome"));
             selectedTrigger.Setters.Add(new Setter(Border.BorderBrushProperty,
-                Palette("#C4B5FD"),"TabChrome"));
+                Palette("#D0D3D6"),"TabChrome"));
             tabTemplate.Triggers.Add(selectedTrigger);
             var hoverTrigger=new Trigger {
                 Property=TabItem.IsMouseOverProperty, Value=true };
@@ -511,9 +511,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             StyleCombo(profileId);
             StyleCombo(accountStage);
             StyleCombo(managedStrategyChoice);
-            ntAccountChoices.Background = Palette("#2A1643");
+            ntAccountChoices.Background = Palette("#25282C");
             ntAccountChoices.Foreground = Palette("#F8FAFC");
-            ntAccountChoices.BorderBrush = Palette("#715292");
+            ntAccountChoices.BorderBrush = Palette("#626970");
             ntAccountChoices.FontSize = 14;
             ntAccountChoices.Padding = new Thickness(6);
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -534,8 +534,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 Text = value, Width = width,
                 Background = Brushes.White,
-                Foreground = Palette("#26143C"),
-                BorderBrush = Palette("#8D74AE"),
+                Foreground = Palette("#25282C"),
+                BorderBrush = Palette("#828991"),
                 FontSize = 14,
                 MinHeight = 34,
                 VerticalContentAlignment = VerticalAlignment.Center,
@@ -546,14 +546,14 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static void StyleCombo(ComboBox box)
         {
             box.Background = Brushes.White;
-            box.Foreground = Palette("#26143C");
+            box.Foreground = Palette("#25282C");
             box.BorderBrush = Palette("#94A3B8");
             box.FontSize = 14;
             box.MinHeight = 35;
             box.Padding = new Thickness(6, 4, 6, 4);
             var itemStyle = new Style(typeof(ComboBoxItem));
             itemStyle.Setters.Add(new Setter(Control.ForegroundProperty,
-                Palette("#26143C")));
+                Palette("#25282C")));
             itemStyle.Setters.Add(new Setter(Control.BackgroundProperty,
                 Brushes.White));
             box.ItemContainerStyle = itemStyle;
@@ -561,13 +561,13 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private static void StyleGrid(DataGrid grid)
         {
-            grid.Background = Palette("#2A1643");
+            grid.Background = Palette("#25282C");
             grid.Foreground = Palette("#F8FAFC");
-            grid.BorderBrush = Palette("#5B3B7F");
-            grid.RowBackground = Palette("#26143C");
-            grid.AlternatingRowBackground = Palette("#311C4B");
+            grid.BorderBrush = Palette("#41454B");
+            grid.RowBackground = Palette("#25282C");
+            grid.AlternatingRowBackground = Palette("#2C3035");
             grid.GridLinesVisibility = DataGridGridLinesVisibility.Horizontal;
-            grid.HorizontalGridLinesBrush = Palette("#5B3B7F");
+            grid.HorizontalGridLinesBrush = Palette("#41454B");
             grid.HeadersVisibility = DataGridHeadersVisibility.Column;
             grid.CanUserResizeColumns = true;
             grid.FontSize = 13;
@@ -582,14 +582,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                 Value = true
             };
             selected.Setters.Add(new Setter(Control.BackgroundProperty,
-                Palette("#7C3AED")));
+                Palette("#444B53")));
             selected.Setters.Add(new Setter(Control.ForegroundProperty,
                 Brushes.White));
             rowStyle.Triggers.Add(selected);
             grid.RowStyle = rowStyle;
             var headerStyle = new Style(typeof(DataGridColumnHeader));
             headerStyle.Setters.Add(new Setter(Control.BackgroundProperty,
-                Palette("#3C245A")));
+                Palette("#373C42")));
             headerStyle.Setters.Add(new Setter(Control.ForegroundProperty,
                 Palette("#F1F5F9")));
             headerStyle.Setters.Add(new Setter(Control.FontWeightProperty,
@@ -636,10 +636,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                     TextAlignment = TextAlignment.Center
                 },
                 Foreground = Brushes.White,
-                Background = neutral ? Palette("#5B3B7F") :
-                    danger ? Palette("#9F2841") : Palette("#6D28D9"),
-                BorderBrush = neutral ? Palette("#8D74AE") :
-                    danger ? Palette("#C94A60") : Palette("#A78BFA"),
+                Background = neutral ? Palette("#41454B") :
+                    danger ? Palette("#51565C") : Palette("#555B63"),
+                BorderBrush = neutral ? Palette("#828991") :
+                    danger ? Palette("#777D84") : Palette("#AEB4BA"),
                 BorderThickness = new Thickness(1),
                 MinWidth = 104,
                 MinHeight = 42,
@@ -693,7 +693,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 try { action(); }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(ex.Message, "Futures Prop Manager: action refused",
+                    MessageBox.Show(ex.Message, "F1 Prop: action refused",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
             };
@@ -725,7 +725,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                     CanContentScroll = false,
                     PanningMode = PanningMode.VerticalFirst,
-                    Background = Palette("#190D2F"),
+                    Background = Palette("#181A1D"),
                     Padding = new Thickness(5)
                 }
             };
@@ -736,7 +736,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             return new StackPanel
             {
                 Margin = new Thickness(12),
-                Background = Palette("#190D2F")
+                Background = Palette("#181A1D")
             };
         }
 
@@ -907,9 +907,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             { status="Restricted";detail="Funded scaling tier limits contracts"; }
             level=status;
             reason=detail;
-            brush=status=="Ready" ? Palette("#34D399") :
-                status=="Blocked" ? Palette("#FB7185") :
-                Palette("#FBBF24");
+            brush=status=="Ready" ? Palette("#D6DADD") :
+                status=="Blocked" ? Palette("#777D84") :
+                Palette("#A3A8AE");
         }
 
         private static void AddAccountColumn(DataGrid table, string title,
@@ -946,7 +946,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
             templateSummary.Margin = new Thickness(8, 3, 8, 8);
             templateSummary.TextWrapping = TextWrapping.Wrap;
-            templateSummary.Foreground = Palette("#D5E3F1");
+            templateSummary.Foreground = Palette("#D3D6DA");
             templateSummary.FontSize = 13;
             panel.Children.Add(templateSummary);
             panel.Children.Add(Note("Available accounts · Ctrl/Shift for multiple"));
@@ -1011,14 +1011,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             Add(controls, "Strategy", managedStrategyChoice);
             managedContractLabel.FontWeight = FontWeights.SemiBold;
             managedContractLabel.FontSize = 14;
-            managedContractLabel.Foreground = Palette("#DDD6FE");
+            managedContractLabel.Foreground = Palette("#D1D5DA");
             managedContractLabel.VerticalAlignment = VerticalAlignment.Center;
             managedContractLabel.Margin = new Thickness(10, 4, 10, 4);
             controls.Children.Add(managedContractLabel);
             panel.Children.Add(controls);
             managedSourceStatus.Margin = new Thickness(12, 10, 12, 6);
             managedSourceStatus.FontSize = 14;
-            managedSourceStatus.Foreground = Palette("#E9DDFF");
+            managedSourceStatus.Foreground = Palette("#E3E5E8");
             managedSourceStatus.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(managedSourceStatus);
             panel.Children.Add(Note("Start Trading above to run. Stop Trading "
@@ -1170,13 +1170,13 @@ namespace NinjaTrader.NinjaScript.AddOns
 
             riskSummary.Margin = new Thickness(10, 6, 8, 12);
             riskSummary.FontSize = 14;
-            riskSummary.Foreground = Palette("#D5E3F1");
+            riskSummary.Foreground = Palette("#D3D6DA");
             riskSummary.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(riskSummary);
             var editor = new Expander
             {
                 Header = "Edit limits",
-                Foreground = Palette("#D5E3F1"),
+                Foreground = Palette("#D3D6DA"),
                 Margin = new Thickness(9, 8, 8, 6),
                 IsExpanded = false
             };
@@ -1499,13 +1499,13 @@ namespace NinjaTrader.NinjaScript.AddOns
             panel.Children.Add(ActionButton("Save Edited Copy",
                 SaveEditedTemplate,false));
             editTemplateStatus.TextWrapping=TextWrapping.Wrap;
-            editTemplateStatus.Foreground=Palette("#C4B5FD");
+            editTemplateStatus.Foreground=Palette("#D0D3D6");
             editTemplateStatus.Margin=new Thickness(10,8,10,12);
             panel.Children.Add(editTemplateStatus);
 
             var reviewArea=new Expander {
                 Header="Verify entered details",
-                Foreground=Palette("#DDD6FE"),
+                Foreground=Palette("#D1D5DA"),
                 IsExpanded=false,
                 Margin=new Thickness(8,12,8,6)
             };
@@ -1516,7 +1516,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             reviewBody.Children.Add(ActionButton("Verify",
                 RecordSelectedRuleReview,false));
             reviewStatus.Margin=new Thickness(9,10,9,8);
-            reviewStatus.Foreground=Palette("#C4B5FD");
+            reviewStatus.Foreground=Palette("#D0D3D6");
             reviewBody.Children.Add(reviewStatus);
             reviewArea.Content=reviewBody;
             panel.Children.Add(reviewArea);
@@ -1652,7 +1652,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                         "Reviewed source profile missing from saved state");
                 engine.AddUnverifiedFirmProfile(newProfile);
             }
-            // Engine+adapter verify matching starting cash, known provider,
+            // Engine+adapter verify local account identity, exposure,
             // no working orders and zero prior reservations.
             simExecutor.ChangePausedTemplate(accountId,choice.Id);
             Refresh();
@@ -1996,8 +1996,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             int stale = simExecutor == null ? 0 :
                 simExecutor.OldUncertainReservationCount;
             status.Foreground = running
-                ? Palette("#6EE7B7")
-                : stale > 0 ? Palette("#FCD34D") : Palette("#CBD5E1");
+                ? Palette("#ECEFF1")
+                : stale > 0 ? Palette("#B8BDC2") : Palette("#CBD5E1");
             status.Text = running
                 ? "●  TRADING  /  LOCAL SIM ONLY  /  " +
                     managedSignals.InstrumentName
