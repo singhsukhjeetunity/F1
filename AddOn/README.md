@@ -9,7 +9,7 @@ Copy the files themselves, not the folder. Remove old duplicate
 
 ## Quick setup — local SIM rotation
 
-1. Open **New → Futures Prop Manager → Accounts**.
+1. Open **New → F1 Prop → Accounts**.
 2. Choose a **Firm**, a readable **Saved template**, and **Evaluation/Funded**.
 3. Click **Select all local SIM accounts**, then
    **Add selected accounts / approve eligible SIMs**.
@@ -191,3 +191,7 @@ Official Lucid reference articles:
 - Funded scaling: https://support.lucidtrading.com/en/articles/12945808-lucidflex-scaling-plan
 - Funded payouts: https://support.lucidtrading.com/en/articles/12945796-lucidflex-payouts
 - Drawdown: https://support.lucidtrading.com/en/articles/12945815-lucidflex-drawdown
+
+### Local SIM balance baseline
+
+New, never-traded local SIM accounts no longer need cash equal to the selected firm template's nominal size. On first reconciliation F1 Prop uses the actual NinjaTrader cash balance as the SIM P&L baseline. Template max-loss settings remain in force and historical traded accounts are not automatically rebased. Broker connection and order exposure safeguards remain in place.
