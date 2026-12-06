@@ -413,7 +413,6 @@ namespace PropRotation.Core
                     && snap.Complete && snap.UnknownOrders == 0
                     && snap.Cash > 0 && snap.Equity > 0
                     && profile != null
-                    && (profile.Reviewed || a.LocalSimAssumptionsAccepted)
                     && snap.Positions >= 0 && snap.WorkingOrders >= 0
                     && (snap.Positions == 0 || (snap.Positions == 1
                         && snap.PositionSide != TradeSide.Flat
@@ -426,7 +425,7 @@ namespace PropRotation.Core
                     runtimeArmed = false;
                     Commit(draft);
                     throw new InvalidOperationException(
-                        "Local SIM disconnected, incomplete, unverified firm, or unknown position/order");
+                        "Local SIM disconnected, incomplete, or unknown position/order");
                 }
                 // Baseline only never-traded accounts at their actual SIM cash.
                 // Do not reset the original P&L basis after trading or restart.
@@ -463,14 +462,9 @@ namespace PropRotation.Core
                 a.WorkingOrders = snap.WorkingOrders;
                 a.OpenSide = snap.PositionSide;
                 a.OpenSymbolGroup = snap.PositionExposureGroup;
-                bool operatorReviewed = profile.RuleReview != null &&
-                    profile.RuleReview.Current(DateTime.UtcNow);
                 int baseMicro = a.Stage == AccountStage.Evaluation
                     ? profile.EvaluationMaxMicro : AccountRules
                         .FundedTierForCompletedDay(profile,0m);
-                if (!profile.Reviewed && a.LocalSimAssumptionsAccepted &&
-                    !operatorReviewed)
-                    baseMicro = Math.Min(10,profile.EvaluationMaxMicro);
                 // Do not reset a funded tier on each read-only snapshot.
                 // The tier changes ONLY in FinalizePreviousDay below.
                 if (a.FrozenScalingMicroContracts <= 0)
@@ -584,7 +578,7 @@ namespace PropRotation.Core
                 a.DayNetProfit += netCashPnl;
                 FirmProfile profile=AccountRules.ProfileFor(draft,a);
                 if (a.Stage == AccountStage.Funded &&
-                    profile!=null && profile.Reviewed)
+                    profile!=null)
                 {
                     a.PayoutCycleProfit += netCashPnl;
                     a.WithdrawableProfit = Math.Max(0m, a.PayoutCycleProfit);
@@ -820,7 +814,7 @@ namespace PropRotation.Core
                 a.TradingDays++;
                 if (a.DayNetProfit > a.LargestProfitDay)
                     a.LargestProfitDay = a.DayNetProfit;
-                if (p.Reviewed && a.DayNetProfit >= p.QualifyingDayProfit)
+                if (a.DayNetProfit >= p.QualifyingDayProfit)
                 {
                     a.QualifyingProfitableDays++;
                     if (a.Stage == AccountStage.Funded)
@@ -836,12 +830,8 @@ namespace PropRotation.Core
             // Funded scaling uses PREVIOUS COMPLETED EOD profit only.
             if (a.Stage == AccountStage.Funded)
             {
-                bool operatorReviewed = p.RuleReview != null &&
-                    p.RuleReview.Current(DateTime.UtcNow);
-                a.FrozenScalingMicroContracts = (!p.Reviewed &&
-                    a.LocalSimAssumptionsAccepted && !operatorReviewed)
-                    ? Math.Min(10,p.EvaluationMaxMicro)
-                    : AccountRules.FundedTierForCompletedDay(p,
+                a.FrozenScalingMicroContracts =
+                    AccountRules.FundedTierForCompletedDay(p,
                         a.Balance - a.InitialBalance);
                 // Synthetic broker mirror ONLY. A future LIVE adapter must
                 // read the actual confirmed limit; never invent upgrades.
@@ -855,13 +845,13 @@ namespace PropRotation.Core
                 a.Status = AccountStatus.Failed;
                 a.ManuallyEnabled = false;
             }
-            else if (p.Reviewed && a.Stage == AccountStage.Evaluation &&
+            else if (a.Stage == AccountStage.Evaluation &&
                 AccountRules.CanPassEvaluation(a, p))
             {
                 a.Status = AccountStatus.PassedReview;
                 a.ManuallyEnabled = false;
             }
-            else if (p.Reviewed && a.Stage == AccountStage.Funded &&
+            else if (a.Stage == AccountStage.Funded &&
                 AccountRules.CanRequestPayout(a, p))
             {
                 a.Status = AccountStatus.PayoutReview;
