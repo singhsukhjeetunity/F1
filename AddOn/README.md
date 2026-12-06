@@ -199,3 +199,7 @@ New, never-traded local SIM accounts no longer need cash equal to the selected f
 ### Account setup without verification
 
 F1 Prop no longer asks to review URLs, verify a firm, or consent to test reference assumptions. Register a local NinjaTrader SIM account with a saved template, then approve it (or allow automatic approval when connected and flat). The manager uses saved template settings for SIM limits, trade progression and risk. This does **not** enable real/prop order routing, which remains unimplemented. Broker connectivity, exposure, protective orders and drawdown checks still apply.
+
+### Status colors and responsive layout
+
+Green means an armed LOCAL SIM account can accept a new trade. Orange means active trading is managing a position/order or another operational alert exists. Red means no new trade can be routed (for example, stopped, disconnected, paused, daily cap reached, or risk limit breached). A valid funded scaling cap is not compared with the evaluation cap for display purposes. The header uses the same colors and accounts/activity grids use proportional widths with no horizontal scrollbar. The manager still enforces actual funded contract caps at order sizing.
