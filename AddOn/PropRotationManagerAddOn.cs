@@ -562,6 +562,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static void StyleGrid(DataGrid grid)
         {
             grid.Background = Palette("#25282C");
+            grid.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            grid.ColumnWidth = new DataGridLength(1,DataGridLengthUnitType.Star);
             grid.Foreground = Palette("#F8FAFC");
             grid.BorderBrush = Palette("#41454B");
             grid.RowBackground = Palette("#25282C");
@@ -572,6 +574,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             grid.CanUserResizeColumns = true;
             grid.FontSize = 13;
             grid.RowHeight = 32;
+            grid.MinColumnWidth = 28;
             grid.ColumnHeaderHeight = 38;
             var rowStyle = new Style(typeof(DataGridRow));
             rowStyle.Setters.Add(new Setter(Control.ForegroundProperty,
@@ -722,7 +725,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 {
                     Content = content,
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                     CanContentScroll = false,
                     PanningMode = PanningMode.VerticalFirst,
                     Background = Palette("#181A1D"),
@@ -848,61 +851,62 @@ namespace NinjaTrader.NinjaScript.AddOns
             line.AppendChild(name);
             cell.VisualTree=line;
             table.Columns.Add(new DataGridTemplateColumn {
-                Header="Account", CellTemplate=cell, Width=new DataGridLength(155)
+                Header="Account", CellTemplate=cell,
+                Width=new DataGridLength(1.3,DataGridLengthUnitType.Star),
+                MinWidth=60
             });
         }
 
+        // Green = routing-ready, amber = still running but attention needed,
+        // red = cannot receive a new trade. Limits that are normal under a
+        // selected funded plan do not imply a malfunction.
         private static void Health(EngineState state,AccountRecord a,
             FirmProfile p, ObservedAccount broker, bool trading,
             out string level,out string reason,out Brush brush)
         {
-            string status="Ready", detail="Trading permitted";
+            string condition="Ready", detail="Ready for new SIM trade";
             if(a.Status==AccountStatus.Failed ||
                 a.Status==AccountStatus.Closed ||
                 (p!=null && a.Equity>0 && a.Equity<=a.DrawdownFloor))
-            { status="Blocked";detail="Loss limit or closed account"; }
+            { condition="Blocked";detail="Loss limit or closed account"; }
             else if(broker==null || !broker.SnapshotRead)
-            { status="Blocked";detail="Broker snapshot unavailable / disconnected"; }
+            { condition="Blocked";detail="Broker snapshot unavailable / disconnected"; }
             else if(broker.UnknownOrders!=0)
-            { status="Blocked";detail="Unknown broker order"; }
+            { condition="Blocked";detail="Unknown broker order"; }
             else if(p==null)
-            { status="Blocked";detail="Missing firm template"; }
+            { condition="Blocked";detail="Missing firm template"; }
             else if(!broker.CandidateLocalSim)
-            { status="Blocked";detail="External evaluation broker adapter "
-                +"not validated. No real/prop order routing"; }
+            { condition="Blocked";detail="Not a supported LOCAL SIM execution account"; }
+            else if(!trading)
+            { condition="Blocked";detail="Trading is stopped"; }
             else if(!a.LocalSimApproved || !a.ManuallyEnabled ||
                 a.Status!=AccountStatus.Active)
-            { status="Restricted";detail="Paused / SIM approval required"; }
-            else if(a.OpenPositions!=0 || a.WorkingOrders!=0)
-            { status="Restricted";detail="Position or orders being managed"; }
-            else if(a.TodayTradeCount>=state.Settings.TradesPerAccountPerDay)
-            { status="Restricted";detail="Daily trade limit reached"; }
-            else if(!trading)
-            { status="Restricted";detail="Strategy stopped"; }
+            { condition="Blocked";detail="Account paused / not enabled"; }
             else if(!a.BrokerReconciled || !a.BrokerDataAuthoritative ||
                 !a.BrokerConnected || !a.PermissionsConfirmed ||
                 !a.RuleSettingsConfirmed || !a.TradingHoursConfirmed ||
                 !a.NewsPermissionConfirmed ||
                 !a.DailyLossLimitSettingConfirmed)
-            { status="Blocked";detail="Broker or account-rule confirmation missing"; }
+            { condition="Blocked";detail="Broker or rule state not synchronized"; }
             else if(a.LastBrokerUpdateUtc.Kind!=DateTimeKind.Utc ||
                 a.LastBrokerUpdateUtc>DateTime.UtcNow.AddSeconds(3) ||
                 (DateTime.UtcNow-a.LastBrokerUpdateUtc).TotalSeconds >
                     state.Settings.StaleAfterSeconds)
-            { status="Blocked";detail="Broker snapshot stale"; }
-            else if(a.DailyLossLimit>0 &&
-                a.DailyPnl<=-a.DailyLossLimit)
-            { status="Blocked";detail="Daily loss limit reached"; }
-            else if(a.FrozenScalingMicroContracts<=0)
-            { status="Restricted";detail="No executable contract allocation"; }
-            else if(a.FrozenScalingMicroContracts <
-                Math.Max(1,p.EvaluationMaxMicro))
-            { status="Restricted";detail="Funded scaling tier limits contracts"; }
-            level=status;
+            { condition="Blocked";detail="Broker snapshot stale"; }
+            else if(a.DailyLossLimit>0 && a.DailyPnl<=-a.DailyLossLimit)
+            { condition="Blocked";detail="Daily loss limit reached"; }
+            else if(a.TodayTradeCount>=state.Settings.TradesPerAccountPerDay)
+            { condition="Blocked";detail="Daily trade cap reached"; }
+            else if(a.FrozenScalingMicroContracts<=0 ||
+                a.BrokerPermittedMicroContracts<=0)
+            { condition="Blocked";detail="No available contract allocation"; }
+            else if(a.OpenPositions!=0 || a.WorkingOrders!=0)
+            { condition="Warning";detail="Trading is active; current orders or position being managed"; }
+            level=condition;
             reason=detail;
-            brush=status=="Ready" ? Palette("#D6DADD") :
-                status=="Blocked" ? Palette("#777D84") :
-                Palette("#A3A8AE");
+            brush=condition=="Ready" ? Palette("#22C55E") :
+                condition=="Warning" ? Palette("#F59E0B") :
+                Palette("#EF4444");
         }
 
         private static void AddAccountColumn(DataGrid table, string title,
@@ -912,16 +916,18 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 Header = title,
                 Binding = new Binding(binding),
-                Width = new DataGridLength(width)
+                Width = new DataGridLength(Math.Max(1,width),
+                    DataGridLengthUnitType.Star),
+                MinWidth = 28
             });
         }
 
         private UIElement BuildAccounts()
         {
             var panel = Page();
-            panel.Children.Add(Note("Select your account and template. "
-                +"● Green ready   ● Amber restricted   ● Red blocked. "
-                +"Hover over a status dot for its reason."));
+            panel.Children.Add(Note("Select an account and template. "
+                +"Green: trading ready  •  Orange: trading with an alert  •  "
+                +"Red: not trading. Hover over the dot for details."));
             var tools = new WrapPanel { Margin = new Thickness(4) };
             firmChoice.Width = 160;
             firmChoice.Margin = new Thickness(4);
@@ -971,16 +977,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             accountsGrid.SelectionMode = DataGridSelectionMode.Single;
             accountsGrid.MinHeight = 245;
             AddHealthAccountColumn(accountsGrid);
-            AddAccountColumn(accountsGrid,"Health","HealthLabel",105);
-            AddAccountColumn(accountsGrid, "Template", "Template", 335);
+            AddAccountColumn(accountsGrid, "Template", "Template", 185);
             AddAccountColumn(accountsGrid, "Stage", "Stage", 92);
             AddAccountColumn(accountsGrid, "Status", "Status", 90);
-            AddAccountColumn(accountsGrid, "Balance", "Balance", 142);
+            AddAccountColumn(accountsGrid, "Balance", "Balance", 135);
             AddAccountColumn(accountsGrid, "Trades today", "DailyTrades", 95);
             AddAccountColumn(accountsGrid, "Positions", "OpenPositions", 86);
             AddAccountColumn(accountsGrid, "Orders", "WorkingOrders", 76);
-            AddAccountColumn(accountsGrid,"Reason","HealthReason",300);
-            AddAccountColumn(accountsGrid, "Connection", "Connection", 165);
+            AddAccountColumn(accountsGrid,"Details","HealthReason",145);
             panel.Children.Add(accountsGrid);
 
             firmChoice.SelectionChanged += (sender, args) =>
@@ -1903,17 +1907,6 @@ namespace NinjaTrader.NinjaScript.AddOns
                 simExecutor.Armed;
             int stale = simExecutor == null ? 0 :
                 simExecutor.OldUncertainReservationCount;
-            status.Foreground = running
-                ? Palette("#ECEFF1")
-                : stale > 0 ? Palette("#B8BDC2") : Palette("#CBD5E1");
-            status.Text = running
-                ? "●  TRADING  /  LOCAL SIM ONLY  /  " +
-                    managedSignals.InstrumentName
-                : stale > 0
-                    ? "●  " + stale + " old SIM trades need review. "
-                        + "Start Trading will check flat accounts and recover them safely."
-                    : "●  STOPPED  /  Start Trading when ready. "
-                        + "Real and prop accounts remain blocked.";
             string selected = (accountsGrid.SelectedItem as AccountRow) == null
                 ? "" : ((AccountRow)accountsGrid.SelectedItem).AccountId;
             HashSet<string> listed = new HashSet<string>(
@@ -1968,6 +1961,26 @@ namespace NinjaTrader.NinjaScript.AddOns
                         : (observed.Error == "" ? "Not connected" : observed.Error)
                 });
             }
+            // The main trading indicator follows the same readiness colors
+            // as the account dots, including after Start Trading is pressed.
+            int readyCount=rows.Count(x=>x.HealthLabel=="Ready");
+            int warningCount=rows.Count(x=>x.HealthLabel=="Warning");
+            int blockedCount=rows.Count(x=>x.HealthLabel=="Blocked");
+            bool tradingReady=running && (readyCount>0 || warningCount>0);
+            bool hasAlert=stale>0 || warningCount>0 || blockedCount>0;
+            status.Foreground = tradingReady
+                ? (hasAlert ? Palette("#F59E0B") : Palette("#22C55E"))
+                : Palette("#EF4444");
+            status.Text = tradingReady
+                ? "●  TRADING  •  " + readyCount + " ready / " +
+                    warningCount + " managing / " + blockedCount +
+                    " unavailable  •  LOCAL SIM ONLY"
+                : running
+                    ? "●  NOT ROUTING  •  No account currently available for a new trade"
+                    : stale>0
+                        ? "●  STOPPED  •  " + stale +
+                            " old SIM trades require recovery"
+                        : "●  STOPPED  •  Press Start Trading to enable LOCAL SIM";
             accountsGrid.ItemsSource = rows;
             AccountRow previous = rows.FirstOrDefault(x => x.AccountId == selected);
             if (previous != null) accountsGrid.SelectedItem = previous;
