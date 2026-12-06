@@ -136,17 +136,8 @@ namespace PropRotation.Core
             if (state.Mode == ExecutionMode.Live)
                 return "Live routing is not implemented or authorized";
             if (p == null) return "Firm profile missing";
-            // Reference assumptions are eligible ONLY with explicit
-            // consent on this specific approved LOCAL SIM account.
-            // A live adapter cannot use this permission.
-            bool simTest = state.Mode == ExecutionMode.Simulation &&
-                a.LocalSimApproved && a.LocalSimAssumptionsAccepted &&
-                !p.Reviewed;
-            if (!p.Reviewed && !simTest)
-                return "Reference firm rules require LOCAL SIM test consent";
-            if ((!p.AutomatedTradingPermitted ||
-                 !p.CrossAccountAllocationPermitted) && !simTest)
-                return "Firm automation/rotation not permitted";
+            // LOCAL SIM uses the saved user-configured template directly.
+            // Live routing remains unavailable and cannot inherit SIM consent.
             if (a.Status != AccountStatus.Active || !a.ManuallyEnabled)
                 return "Paused or inactive account";
             if (!a.PermissionsConfirmed || !a.RuleSettingsConfirmed
@@ -172,10 +163,10 @@ namespace PropRotation.Core
             if (RemainingDrawdown(a) <= 0) return "Drawdown breached";
             if (a.DailyLossLimit > 0 && a.DailyPnl <= -a.DailyLossLimit)
                 return "Daily loss limit reached";
-            if (p.Reviewed && a.Stage == AccountStage.Evaluation &&
+            if (a.Stage == AccountStage.Evaluation &&
                 CanPassEvaluation(a, p))
                 return "Evaluation passed; review required";
-            if (p.Reviewed && a.Stage == AccountStage.Funded &&
+            if (a.Stage == AccountStage.Funded &&
                 CanRequestPayout(a, p))
                 return "Payout ready; review required";
 
