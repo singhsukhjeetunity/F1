@@ -194,20 +194,17 @@ namespace PropRotation.Core
                     draft.Reservations.Any(r=>r.AccountId==a.Id))
                     throw new InvalidOperationException(
                         "Only a never-traded, paused, unapproved SIM can change template");
-                if(Math.Abs(broker.Cash-next.AccountSize)>1m ||
-                    Math.Abs(broker.Equity-next.AccountSize)>1m)
-                    throw new InvalidOperationException(
-                        "SIM cash must match the template account size");
                 a.ProfileId=next.Id;
-                a.InitialBalance=next.AccountSize;
+                // Adopt observed cash for a fresh SIM, independently of plan size.
+                a.InitialBalance=broker.Cash;
                 a.Balance=broker.Cash;
                 a.Equity=broker.Equity;
                 a.RealizedPnl=0m;
-                a.UnrealizedPnl=0m;
-                a.DrawdownFloor=next.AccountSize-next.MaxLoss;
-                a.PeakEndOfDayBalance=next.AccountSize;
-                a.PeakIntradayEquity=next.AccountSize;
-                a.LocalSimDayOpeningCash=next.AccountSize;
+                a.UnrealizedPnl=broker.Equity-broker.Cash;
+                a.DrawdownFloor=broker.Cash-next.MaxLoss;
+                a.PeakEndOfDayBalance=broker.Cash;
+                a.PeakIntradayEquity=broker.Equity;
+                a.LocalSimDayOpeningCash=broker.Cash;
                 a.BrokerReconciled=false;
                 a.BrokerDataAuthoritative=false;
                 a.LastBrokerUpdateUtc=default(DateTime);
@@ -431,21 +428,24 @@ namespace PropRotation.Core
                     throw new InvalidOperationException(
                         "Local SIM disconnected, incomplete, unverified firm, or unknown position/order");
                 }
-                // The first account sync must start with a clean $25K / $50K
-                // simulator. No hidden PnL or real provider values accepted.
-                if (a.LastBrokerUpdateUtc == default(DateTime)
-                    && Math.Abs(snap.Cash - profile.AccountSize) > 1m)
+                // Baseline only never-traded accounts at their actual SIM cash.
+                // Do not reset the original P&L basis after trading or restart.
+                bool newRegistration = a.LastBrokerUpdateUtc == default(DateTime)
+                    && a.TodayTradeCount == 0 && a.TradingDays == 0
+                    && a.CompletedTrades == 0
+                    && !draft.Reservations.Any(r => r.AccountId == a.Id);
+                if (newRegistration)
                 {
-                    a.BrokerReconciled = false;
-                    runtimeArmed = false;
-                    Commit(draft);
-                    throw new InvalidOperationException(
-                        "Set local simulation initial cash to $" + profile.AccountSize);
+                    a.InitialBalance = snap.Cash;
+                    a.PeakEndOfDayBalance = snap.Cash;
+                    a.PeakIntradayEquity = snap.Equity;
+                    a.DrawdownFloor = snap.Cash - profile.MaxLoss;
+                    a.LocalSimDayOpeningCash = snap.Cash;
                 }
                 if (a.PeakEndOfDayBalance <= 0)
-                    a.PeakEndOfDayBalance = profile.AccountSize;
+                    a.PeakEndOfDayBalance = a.InitialBalance;
                 if (a.DrawdownFloor <= 0)
-                    a.DrawdownFloor = profile.AccountSize - profile.MaxLoss;
+                    a.DrawdownFloor = a.InitialBalance - profile.MaxLoss;
                 if (a.TradingDay == "")
                     throw new InvalidOperationException("Begin SIM trading day before reconciliation");
                 if (a.LastBrokerUpdateUtc == default(DateTime))
