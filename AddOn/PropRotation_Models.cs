@@ -133,6 +133,7 @@ namespace PropRotation.Core
         public int StaleAfterSeconds { get; set; }
         public decimal AssumedWinProbability { get; set; }
         public decimal ExpectedRewardRisk { get; set; }
+        // Legacy persisted setting: no longer used to cap F1 Prop accounts.
         public int MaxAccountsAcrossFirms { get; set; }
         public decimal InitialBankroll { get; set; }
         public decimal SimulationEvalFee { get; set; }
@@ -151,7 +152,7 @@ namespace PropRotation.Core
             StaleAfterSeconds = 90;
             AssumedWinProbability = 0.46m;
             ExpectedRewardRisk = 1.5m;
-            MaxAccountsAcrossFirms = 25;
+            MaxAccountsAcrossFirms = 0; // Unlimited; old saved values are ignored.
             InitialBankroll = 10000m;
             SimulationEvalFee = 56m;
             SimulationReplacementFee = 56m;
