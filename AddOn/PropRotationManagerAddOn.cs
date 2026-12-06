@@ -790,8 +790,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 .Select(p => new TemplateChoice
                 {
                     Id = p.Id,
-                    Label = FirmTemplateCatalog.Display(p) +
-                        (p.Reviewed ? "  [LOCAL SIM]" : "  [TRACK ONLY]")
+                    Label = FirmTemplateCatalog.Display(p)
                 }).ToList();
             profileId.ItemsSource = choices;
             profileId.SelectedItem = choices.FirstOrDefault(x => x.Id == keep)
@@ -822,8 +821,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     "Intraday DD" : "EOD DD") +
                 "  •  " + p.EvaluationMaxMicro +
                 " MNQ  •  " + consistency +
-                " consistency  •  " + (p.Reviewed ?
-                    "SIM-ready" : "Tracking only");
+                " consistency";
         }
 
         // Health dot is separately colored; the account name remains
@@ -897,11 +895,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             { status="Blocked";detail="Daily loss limit reached"; }
             else if(a.FrozenScalingMicroContracts<=0)
             { status="Restricted";detail="No executable contract allocation"; }
-            else if(p.RuleReview==null ||
-                !p.RuleReview.Current(DateTime.UtcNow))
-            { status="Restricted";detail=p.Reviewed ?
-                "Rule review due (source checklist)" :
-                "Reference rules: 10 MNQ cap until reviewed"; }
             else if(a.FrozenScalingMicroContracts <
                 Math.Max(1,p.EvaluationMaxMicro))
             { status="Restricted";detail="Funded scaling tier limits contracts"; }
@@ -1285,13 +1278,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             };
             for(int x=0;x<reviewChecks.Length;x++)
                 reviewChecks[x].IsChecked = checks[x];
-            reviewStatus.Text = evidence.Current(DateTime.UtcNow)
-                ? "Reviewed by operator • " +
-                    evidence.ReviewedUtc.ToString("yyyy-MM-dd") +
-                    " • expires after 30 days"
-                : "Not reviewed / review expired";
-            editTemplateStatus.Text="Original unchanged  •  Edited copies are "
-                +"tracking-only until LOCAL SIM test consent.";
+            editTemplateStatus.Text="Original unchanged. Saved templates can be used immediately.";
         }
 
         private void SaveEditedTemplate()
@@ -1392,9 +1379,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             copy.Reviewed=false;
             copy.AutomatedTradingPermitted=false;
             copy.CrossAccountAllocationPermitted=false;
-            copy.TemplateNotes="User-modified reference copy of "
-                +original.Id+". No real firm rule verification. "
-                +"LOCAL SIM test requires separate account consent.";
+            copy.TemplateNotes="User-configured copy of "+original.Id+
+                ". Account settings apply automatically in LOCAL SIM.";
             engine.AddUnverifiedFirmProfile(copy);
             RefreshEditableTemplates(copy.Id);
             ConfigureFirmChoice(copy.Firm,copy.Id);
@@ -1407,50 +1393,6 @@ namespace NinjaTrader.NinjaScript.AddOns
                 +"then Resume Selected.",
                 "Template saved",MessageBoxButton.OK,
                 MessageBoxImage.Information);
-        }
-
-        // One-click operator attestation of configured values.
-        // No URL lookup or provider verification is performed.
-        private void RecordSelectedRuleReview()
-        {
-            TemplateChoice choice=editTemplateChoice.SelectedItem as TemplateChoice;
-            if(choice==null)
-                throw new InvalidOperationException("Choose a saved template");
-            FirmProfile p=AvailableTemplates().FirstOrDefault(x=>x.Id==choice.Id);
-            if(p==null)
-                throw new InvalidOperationException("Unknown template");
-            if(MessageBox.Show(
-                "Confirm the template values you entered for "+
-                FirmTemplateCatalog.Display(p)+"?\n\n"+
-                "This only records YOUR confirmation. It does not validate "+
-                "firm policies, permission to automate, or authorize live "+
-                "orders. Runtime broker and risk checks remain mandatory.",
-                "Verify entered details",MessageBoxButton.YesNo,
-                MessageBoxImage.Warning)!=MessageBoxResult.Yes)
-                return;
-            var review=new RuleReviewEvidence {
-                SourceUrl="",
-                SourceVersion="Operator confirmed",
-                ReviewNotes="User confirmed saved template details locally.",
-                ReviewedUtc=DateTime.UtcNow,
-                TargetsConsistency=true,
-                DrawdownAndFloor=true,
-                DailyLossAndReset=true,
-                ContractScaling=true,
-                TradingHoursNews=true,
-                PayoutRules=true,
-                AutomationAndRotation=true,
-                AccountProvider=true
-            };
-            if(!engine.Snapshot().Firms.Any(x=>x.Id==p.Id))
-            {
-                if(p.Reviewed) throw new InvalidOperationException(
-                    "Reviewed profile missing from saved manager state");
-                engine.AddUnverifiedFirmProfile(p);
-            }
-            engine.RecordManualRuleReview(p.Id,review);
-            LoadEditableTemplate();
-            Refresh();
         }
 
         private UIElement BuildSettings()
@@ -1502,24 +1444,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             editTemplateStatus.Foreground=Palette("#D0D3D6");
             editTemplateStatus.Margin=new Thickness(10,8,10,12);
             panel.Children.Add(editTemplateStatus);
-
-            var reviewArea=new Expander {
-                Header="Verify entered details",
-                Foreground=Palette("#D1D5DA"),
-                IsExpanded=false,
-                Margin=new Thickness(8,12,8,6)
-            };
-            var reviewBody=Page();
-            reviewBody.Children.Add(Note(
-                "Review the values above, then click Verify once. "+
-                "This is your confirmation, not external firm approval."));
-            reviewBody.Children.Add(ActionButton("Verify",
-                RecordSelectedRuleReview,false));
-            reviewStatus.Margin=new Thickness(9,10,9,8);
-            reviewStatus.Foreground=Palette("#D0D3D6");
-            reviewBody.Children.Add(reviewStatus);
-            reviewArea.Content=reviewBody;
-            panel.Children.Add(reviewArea);
 
             var custom=new Expander {
                 Header="Create blank firm template",IsExpanded=false,
@@ -1606,15 +1530,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                 PayoutFraction = 0m,
                 TraderSplit = 0m,
                 TemplateLabel = firm + " | Custom $" + (size / 1000) + "K",
-                TemplateNotes = "User-defined tracking-only profile; "
+                TemplateNotes = "User-defined SIM-inactive profile; "
                     + "firm and payout rules not verified."
             };
             engine.AddUnverifiedFirmProfile(profile);
             RefreshEditableTemplates(profile.Id);
             ConfigureFirmChoice(profile.Firm, profile.Id);
-            MessageBox.Show("Profile saved for tracking. Trading not permitted: "
-                + "rules, scaling and firm permissions remain unverified.",
-                "Unverified firm template", MessageBoxButton.OK,
+            MessageBox.Show("Template saved. LOCAL SIM accounts can use its settings.",
+                "Firm template", MessageBoxButton.OK,
                 MessageBoxImage.Information);
             Refresh();
         }
@@ -1673,19 +1596,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             FirmProfile profile=AccountRules.ProfileFor(engine.Snapshot(),current);
             if(profile==null)
                 throw new InvalidOperationException("Missing saved firm template");
-            if(!profile.Reviewed && !current.LocalSimAssumptionsAccepted)
-            {
-                if(MessageBox.Show(
-                    "This template is TRACKING ONLY. Its real firm rules, "
-                    + "payouts, scaling and automation permission are NOT verified.\n\n"
-                    + "Enable LOCAL SIM testing using reference assumptions? "
-                    + "The manager will cap this unverified SIM at 10 MNQ micros "
-                    + "and still block all real/prop orders.",
-                    "LOCAL SIM test of reference rules",
-                    MessageBoxButton.YesNo,MessageBoxImage.Warning)
-                    != MessageBoxResult.Yes) return;
-                engine.ConsentLocalSimReferenceTest(current.Id);
-            }
             simExecutor.Approve(current.Id);
             Refresh();
         }
@@ -1867,9 +1777,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 // NinjaTrader Simulator accounts using a SIM-ready profile.
                 // This never sends an order; Start Trading remains explicit.
                 ObservedAccount broker = ReadOnlyAccountTelemetry.Snapshot(key);
-                if ((!accountProfile.Reviewed &&
-                    !existing.LocalSimAssumptionsAccepted) ||
-                    !broker.CandidateLocalSim ||
+                if (!broker.CandidateLocalSim ||
                     !broker.SnapshotRead || broker.Positions != 0 ||
                     broker.WorkingOrders != 0 || simExecutor == null)
                 {
@@ -1896,7 +1804,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             Refresh();
             string summary = "Registered " + added + ", already tracked " +
                 already + ", SIM approved/ready " + approved +
-                ", tracking-only " + tracked + ".";
+                ", SIM-inactive " + tracked + ".";
             if (failures.Count > 0)
                 summary += "\n\nReview these accounts (not auto-approved):\n" +
                     String.Join("\n", failures.Take(8).ToArray());
