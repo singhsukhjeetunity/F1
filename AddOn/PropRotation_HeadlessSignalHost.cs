@@ -23,7 +23,8 @@ namespace NinjaTrader.NinjaScript.AddOns
     public static class ManagedFourModelMath
     {
         public static TradeSignal Evaluate(IList<ManagedFourModelBar> bars,
-            int index, Instrument instrument, DateTime nowUtc)
+            int index, Instrument instrument, DateTime nowUtc,
+            TimeZoneInfo barTimeZone = null)
         {
             if (bars == null || instrument == null || nowUtc.Kind != DateTimeKind.Utc
                 || index < 114 || index >= bars.Count
@@ -38,9 +39,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                 "Eastern Standard Time");
             DateTime nowET = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, eastern);
             DateTime barTime = bars[index].Time;
-            // NinjaTrader user setting must be Eastern (same as original
-            // chart publisher). Do not silently remap arbitrary timezones.
-            if (Math.Abs((nowET - barTime).TotalMinutes) > 2.0)
+            // BarsRequest timestamps follow the configured display time
+            // zone, which may differ from Eastern on a remote VPS.
+            // Trading sessions and trading day remain Eastern.
+            TimeZoneInfo displayZone = barTimeZone ?? eastern;
+            DateTime nowDisplay = TimeZoneInfo.ConvertTimeFromUtc(
+                nowUtc, displayZone);
+            if (Math.Abs((nowDisplay - barTime).TotalMinutes) > 2.0)
                 return null;
             int clock = nowET.Hour * 10000 + nowET.Minute * 100 + nowET.Second;
             if (clock <= 0 || clock > 155600 || clock >= 160000)
@@ -179,6 +184,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         private bool running, ready, disposed;
         private DateTime lastClosedBar = DateTime.MinValue;
         private DateTime lastTickUtc = DateTime.MinValue;
+        private DateTime feedReadyUtc = DateTime.MinValue;
+        private int barsEvaluated, signalsQualified, barsWithNoSetup;
         private string status = "STOPPED";
         public event Action<TradeSignal> SignalReady;
         public event Action<string> Faulted;
@@ -192,7 +199,27 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         public bool Running { get { lock(gate) return running; } }
         public bool Ready { get { lock(gate) return ready; } }
-        public string Status { get { lock(gate) return status; } }
+        public string Status
+        {
+            get
+            {
+                lock(gate)
+                {
+                    if (!running || !ready) return status;
+                    DateTime lastFeed = lastTickUtc == DateTime.MinValue
+                        ? feedReadyUtc : lastTickUtc;
+                    if (lastFeed != DateTime.MinValue &&
+                        (utcClock()-lastFeed).TotalSeconds > 150)
+                        return "NO LIVE MNQ M1 BAR UPDATES for >150 seconds; " +
+                            "check contract, data connection and market hours. " +
+                            "Last update: " +
+                            lastFeed.ToString("yyyy-MM-dd HH:mm:ss") + " UTC";
+                    return status + "  |  Bars checked: " + barsEvaluated +
+                        "  |  Qualified: " + signalsQualified +
+                        "  |  No setup: " + barsWithNoSetup;
+                }
+            }
+        }
         public string InstrumentName { get { lock(gate)
             return instrument == null ? lastContract : instrument.FullName; } }
         public DateTime LastClosedBar { get { lock(gate) return lastClosedBar; } }
@@ -317,6 +344,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                 int token=generation;
                 lastClosedBar=DateTime.MinValue;
                 lastTickUtc=DateTime.MinValue;
+                feedReadyUtc=DateTime.MinValue;
+                barsEvaluated=0;
+                signalsQualified=0;
+                barsWithNoSetup=0;
                 status="LOADING MNQ M1 ETH HISTORY — NO SIGNALS YET";
                 running=true;
                 ready=false;
@@ -349,7 +380,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                                 // A new completed real-time bar is required.
                                 lastClosedBar=bars.Bars.GetTime(bars.Bars.Count-2);
                                 ready=true;
-                                status="RUNNING — awaiting NEXT completed MNQ M1 bar";
+                                feedReadyUtc=utcClock();
+                                status="FEED READY — waiting for next live MNQ M1 close";
                             }
                         }
                         if (fail != null) Fail(fail);
@@ -399,11 +431,16 @@ namespace NinjaTrader.NinjaScript.AddOns
                             Low=e.BarsSeries.GetLow(i),
                             Close=e.BarsSeries.GetClose(i)
                         });
+                    TimeZoneInfo platformZone =
+                        NinjaTrader.Core.Globals.GeneralOptions.TimeZoneInfo;
                     signal=ManagedFourModelMath.Evaluate(bars,
-                        bars.Count-1,instrument,now);
-                    status="RUNNING — last completed bar "+
+                        bars.Count-1,instrument,now,platformZone);
+                    barsEvaluated++;
+                    if(signal==null) barsWithNoSetup++;
+                    else signalsQualified++;
+                    status="MNQ M1 LIVE — last closed "+
                         time.ToString("yyyy-MM-dd HH:mm")+
-                        (signal==null ? " (no setup)" : " (qualified signal)");
+                        (signal==null ? " (no setup)" : " (QUALIFIED)");
                 }
                 catch(Exception ex) { fail=ex.Message; }
             }
