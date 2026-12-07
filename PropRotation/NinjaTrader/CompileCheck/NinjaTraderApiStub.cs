@@ -56,8 +56,15 @@ namespace NinjaTrader.Gui.Tools
 }
 namespace NinjaTrader.Core
 {
+    public sealed class GeneralOptionsStub
+    {
+        public System.TimeZoneInfo TimeZoneInfo { get; set; } =
+            System.TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+    }
     public static class Globals
     {
+        public static GeneralOptionsStub GeneralOptions { get; } =
+            new GeneralOptionsStub();
         public static System.DateTime MaxDate { get { return System.DateTime.MaxValue; } }
         public static Dispatcher RandomDispatcher
         {
