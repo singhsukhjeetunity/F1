@@ -528,6 +528,20 @@ namespace PropRotation.CompileCheck
             Verify(qualifying.StopPoints>0 && qualifying.TargetPoints>0
                 && qualifying.Instrument=="MNQ 03-27",
                 "chartless envelope carries tick-rounded stop, target and contract");
+            // Regression: platform timezone may not be Eastern on a VPS.
+            var utcDisplayCandles = candles.Select(b => new ManagedFourModelBar
+            {
+                Time=b.Time.Add(utc-etTime),
+                Open=b.Open,High=b.High,Low=b.Low,Close=b.Close
+            }).ToList();
+            Verify(ManagedFourModelMath.Evaluate(utcDisplayCandles,124,
+                instrument,utc)==null,
+                "Eastern-only freshness must not accept UTC-display bars");
+            TradeSignal utcQualified=ManagedFourModelMath.Evaluate(
+                utcDisplayCandles,124,instrument,utc,TimeZoneInfo.Utc);
+            Verify(utcQualified!=null &&
+                utcQualified.StrategyId==qualifying.StrategyId,
+                "configured UTC display timezone permits valid live bars");
             Verify(ManagedFourModelMath.Evaluate(candles,113,instrument,utc)==null,
                 "insufficient 1-minute history cannot produce a signal");
             Verify(ManagedFourModelMath.Evaluate(candles,124,instrument,
