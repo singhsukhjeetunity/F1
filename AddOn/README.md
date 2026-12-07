@@ -207,3 +207,7 @@ Green means an armed LOCAL SIM account can accept a new trade. Orange means acti
 ### Manager-wide account capacity
 
 F1 Prop has **no global account-count cap**. The legacy `MaxAccountsAcrossFirms` field is retained only for compatibility with saved account-state XML; its previous value (25) is ignored. Per-firm evaluation/funded caps specified in individual firm templates still apply separately. Each live account must eventually use an execution adapter capable of routing to that provider; current integration supports local NinjaTrader SIM orders only.
+
+### Signal-feed diagnostics
+
+In F1 Prop → Strategy, Feed shows bars checked and qualified signal counts. FEED READY means historical data loaded; MNQ M1 LIVE (no setup) means bars are arriving but the unchanged model conditions did not qualify. QUALIFIED means a model produced a signal; Activity contains routing outcomes. NO LIVE MNQ M1 BAR UPDATES after 150 seconds indicates missing real-time bar updates (which may be normal while the market is closed). The host now uses the NinjaTrader application's configured display time zone when checking bar freshness while retaining Eastern trading-session boundaries. No historical replay or synthetic trades are created. Check Tools → Settings → General → Time Zone and the MNQ data subscription if feed updates are missing.
