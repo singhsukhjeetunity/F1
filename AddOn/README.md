@@ -211,3 +211,25 @@ F1 Prop has **no global account-count cap**. The legacy `MaxAccountsAcrossFirms`
 ### Signal-feed diagnostics
 
 In F1 Prop → Strategy, Feed shows bars checked and qualified signal counts. FEED READY means historical data loaded; MNQ M1 LIVE (no setup) means bars are arriving but the unchanged model conditions did not qualify. QUALIFIED means a model produced a signal; Activity contains routing outcomes. NO LIVE MNQ M1 BAR UPDATES after 150 seconds indicates missing real-time bar updates (which may be normal while the market is closed). The host now uses the NinjaTrader application's configured display time zone when checking bar freshness while retaining Eastern trading-session boundaries. No historical replay or synthetic trades are created. Check Tools → Settings → General → Time Zone and the MNQ data subscription if feed updates are missing.
+
+## F1 Prop watchdog (LOCAL SIM only)
+
+**Start Trading once** persists an auto-run request in the existing account-state XML, so the AddOn can resume after NinjaTrader relaunch, a temporary MNQ BarsRequest fault, or a routine session close. It **never** grants real/prop execution; this remains the NinjaTrader LOCAL Simulator adapter only. The AddOn timer continues even when the F1 Prop window is closed, while NinjaTrader itself is running.
+
+- Every 2 seconds the existing execution timer reconciles local SIM orders and polls the watchdog. It only retries arming/reloading when no in-memory trade sessions remain, the emergency stop is clear, and the time is within the same Eastern signal cutoff (before 15:56 ET, weekdays).
+- Temporary feed faults or stale MNQ bars are restarted using a bounded retry/backoff. Market closure or missing data cannot generate synthetic signals.
+- One disconnected **previously reconciled flat** SIM with no manager orders or reservations may be isolated and reintroduced only after a fresh broker snapshot. The other approved and reconciled LOCAL SIM accounts remain eligible. Uncertain exposure cannot be isolated.
+- Scheduled **15:58 ET** flatten remains. Only entries with confirmed protective brackets use a routine close path; once execution and OCO terminal states settle, the manager can resume next session. If a protected routine close remains unverified across the day boundary, the watchdog may mark it **RecoveredFlat / P&L unverified** only after the same strict existing recovery checks (fresh connected flat snapshot, no working orders, historical entry fill evidence). Unknown historical P&L is never counted as an earned evaluation, payout or completed trade.
+- Missing protection, uncertain fills, unknown broker exposure, failed flatten, manual **Stop Trading**, and **Emergency Flatten** leave the global hard-stop latch engaged. Auto-run intent is cleared by hard stops and will **not** override that latch. Review the exposure and intentionally press Start again only after it is resolved.
+- Process restart with an active managed SIM trade is **not** treated as safely recoverable: shutdown requests a flatten and engages the hard latch. A crashed process with open or unknown orders cannot assume it is flat.
+
+### Install and verify
+
+1. Close NinjaTrader 8; back up the existing `Documents\\NinjaTrader 8\\bin\\Custom\\AddOns` F1 files and the manager account-state XML under the NinjaTrader LocalAppData FuturesPropManager folder.
+2. Download `main` as ZIP; copy the twelve updated `AddOn/*.cs` files into NinjaTrader 8's AddOns directory. Replace older F1 files; do not create duplicates.
+3. Open NinjaTrader 8 > New > NinjaScript Editor > F5. Resolve any errors before enabling any accounts, then restart NinjaTrader.
+4. With two locally simulated accounts connected and flat, select **Start Trading** in **F1 Prop**. Observe **Strategy > Feed / Watchdog / Broker** and the colored status under Start.
+5. Test a data interruption and reconnection while flat, then a manual Stop. The transient fault should recover; manual Stop must stay stopped. Verify that existing protective orders and the daily trade cap remain intact.
+6. Check a complete 15:58 ET flatten and next eligible session in SIM before relying on unattended operation. Never use these source files to route real/prop orders without a separately verified broker adapter.
+
+Local NinjaTrader compilation/runtime behavior remains a separate acceptance requirement from the API-shim continuous-integration tests.
