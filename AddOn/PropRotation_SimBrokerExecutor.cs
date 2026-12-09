@@ -467,6 +467,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (outstanding.Length == 0) return true;
 
             string today = EasternDay();
+            bool waiting = false;
             foreach (Reservation r in outstanding)
             {
                 if (sessions.ContainsKey(r.AccountId)) continue;
@@ -479,7 +480,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     engine.SuspendSimulation();
                     LastMessage = "REVIEW REQUIRED: prior-day reservation " + r.Id +
                         " cannot be adopted as an active position";
-                    return false;
+                    waiting = true;
+                    continue;
                 }
 
                 AccountRecord record = state.Accounts.FirstOrDefault(a =>
@@ -488,7 +490,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (record == null)
                 {
                     FailRestartRecovery("Missing approved local SIM mapping for " + r.Id);
-                    return false;
+                    waiting = true;
+                    continue;
                 }
                 Account account = FindAccount(record.BrokerAccountId);
                 if (!IsLocalSim(account))
@@ -500,7 +503,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     engine.SuspendSimulation();
                     LastMessage = "WAITING FOR SIM CONNECTION / BROKER SNAPSHOT: " +
                         record.BrokerAccountId;
-                    return false;
+                    waiting = true;
+                    continue;
                 }
                 try
                 {
@@ -518,10 +522,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                 catch (Exception ex)
                 {
                     FailRestartRecovery(r.Id + ": " + ex.Message);
-                    return false;
+                    waiting = true;
+                    continue;
                 }
             }
-            return true;
+            return !waiting;
         }
 
         private void FailRestartRecovery(string reason)
@@ -581,7 +586,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                 !orders.Contains(session.Brackets[0].Stop) ||
                 !orders.Contains(session.Brackets[0].Target) ||
                 !WorkingProtection(session.Brackets[0].Stop) ||
-                !WorkingProtection(session.Brackets[0].Target))
+                !WorkingProtection(session.Brackets[0].Target) ||
+                session.Brackets[0].Stop.OrderId != session.Protection.StopOrderId ||
+                session.Brackets[0].Target.OrderId != session.Protection.TargetOrderId ||
+                session.Brackets[0].Stop.Oco != session.Brackets[0].Target.Oco ||
+                String.IsNullOrWhiteSpace(session.Brackets[0].Stop.Oco))
                 throw new InvalidOperationException(
                     "Open position or broker OCO changed during restart");
         }
@@ -1131,7 +1140,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (disposed) return;
                 try
                 {
-                    if (!RestorePersistedSessions()) return;
+                    if (!RestorePersistedSessions())
+                    {
+                        // A second disconnected account must not prevent us
+                        // from protecting any successfully re-adopted sessions.
+                        foreach (TradeSession active in sessions.Values.ToArray())
+                            ReconcileTrade(active);
+                        return;
+                    }
                     RefreshBrokerStates();
                     if (engine.Snapshot().GlobalKill) armed = false;
                 }
