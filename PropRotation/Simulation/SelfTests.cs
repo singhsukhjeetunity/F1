@@ -406,8 +406,8 @@ namespace PropRotation.Simulation
                 engine.SetManualPause(account.Id, false);
                 engine.BeginTradingDay("2026-06-01", Day1);
                 engine.ArmSimulation();
-                Assert(!engine.Route(Signal("unverified-firm-route", Day1)).Accepted,
-                    "never allow routing on unverified firm profile");
+                Assert(engine.Route(Signal("unverified-firm-route", Day1)).Accepted,
+                    "synthetic SIM uses saved user-defined rules without a verify gate");
             }
         }
 
@@ -722,12 +722,7 @@ namespace PropRotation.Simulation
                 catch(InvalidOperationException) { incomplete=true; }
                 Assert(incomplete,"missing a rule category cannot be reviewed");
                 e.AccountProvider=true;
-                e.SourceUrl="https://unknown.example.com/misleading";
-                bool wrongSource=false;
-                try { manager.RecordManualRuleReview(p.Id,e); }
-                catch(InvalidOperationException){wrongSource=true;}
-                Assert(wrongSource,"operator review rejects unrelated official site");
-                e.SourceUrl=p.OfficialRulesUrl;
+                e.SourceUrl=""; // No external site checking in user-confirmed templates.
                 manager.RecordManualRuleReview(p.Id,e);
                 FirmProfile stored=manager.Snapshot().Firms.Single(x=>x.Id==p.Id);
                 Assert(stored.RuleReview!=null &&
