@@ -218,6 +218,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                 }
                 foreach (TradeSession session in sessions.Values.ToArray())
                     ReconcileTrade(session);
+                // A rejected snapshot may have suspended the core engine
+                // before the executor isolated that proven-flat account.
+                // Re-enable core routing only if the executor stayed armed
+                // and no global hard stop was raised.
+                if (armed && !engine.Snapshot().GlobalKill)
+                    engine.ArmSimulation();
             }
         }
 
