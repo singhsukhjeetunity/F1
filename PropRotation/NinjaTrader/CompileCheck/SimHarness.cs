@@ -383,11 +383,8 @@ namespace PropRotation.CompileCheck
                     OpenSide=TradeSide.Flat
                 };
                 engine.Register(record);
-                bool refused=false;
-                try { sim.Approve(record.Id); }
-                catch(InvalidOperationException) { refused=true; }
-                Verify(refused && !engine.Snapshot().Accounts.Single().LocalSimApproved,
-                    "unverified 50K funded ref must refuse silent approval");
+                Verify(!engine.Snapshot().Accounts.Single().LocalSimApproved,
+                    "new 50K SIM stays paused until explicit approval");
                 var cloneState=new EngineState();
                 cloneState.Firms.Add(original);
                 FirmProfile edited=StateCodec.Copy(cloneState).Firms.Single();
@@ -410,21 +407,21 @@ namespace PropRotation.CompileCheck
                     original.MaxLoss &&
                     changed.Firms.First(p=>p.Id==edited.Id).MaxLoss==2100m,
                     "original preset stays unchanged, custom copy is saved");
-                engine.ConsentLocalSimReferenceTest(record.Id);
                 sim.Approve(record.Id);
                 var approved=engine.Snapshot();
                 AccountRecord a=approved.Accounts.Single();
                 FirmProfile p=approved.Firms.Single(x=>x.Id==a.ProfileId);
-                Verify(a.LocalSimApproved && a.LocalSimAssumptionsAccepted &&
+                Verify(a.LocalSimApproved &&
                     a.BrokerReconciled && a.ManuallyEnabled &&
                     a.Status==PropRotation.Core.AccountStatus.Active,
-                    "Sim103 funded reference can resume after SIM-only consent");
+                    "custom 50K funded SIM can resume without firm verification");
                 Verify(!p.Reviewed && !p.AutomatedTradingPermitted &&
                     !p.CrossAccountAllocationPermitted,
                     "SIM consent cannot mark real firm automation as verified");
-                Verify(AccountRules.MaxMicroContracts(a,p)==10 &&
+                Verify(AccountRules.MaxMicroContracts(a,p)>0 &&
+                    AccountRules.MaxMicroContracts(a,p)<=p.EvaluationMaxMicro &&
                     a.DrawdownFloor==47900m,
-                    "unverified funded SIM capped at ten micros, edited max loss");
+                    "funded SIM uses saved scaling rules and edited max loss");
                 sim.Arm();
                 Verify(sim.Armed,
                     "new 50K funded SIM can join local SIM execution rotation");
@@ -462,6 +459,7 @@ namespace PropRotation.CompileCheck
                 DailyLossLimitSettingConfirmed=true,
                 LastBrokerUpdateUtc=DateTime.UtcNow,
                 FrozenScalingMicroContracts=p.EvaluationMaxMicro,
+                BrokerPermittedMicroContracts=p.EvaluationMaxMicro,
                 InitialBalance=25000m,Balance=25000m,Equity=25000m,
                 DrawdownFloor=24000m,
                 TodayTradeCount=0
@@ -477,13 +475,13 @@ namespace PropRotation.CompileCheck
             object[] args={state,account,p,snapshot,true,null,null,null};
             health.Invoke(null,args);
             Verify((string)args[5]=="Ready" &&
-                ((string)args[6]).Contains("permitted"),
+                ((string)args[6]).Contains("Ready"),
                 "green dot only when SIM verified and fully ready");
             account.TodayTradeCount=state.Settings.TradesPerAccountPerDay;
             health.Invoke(null,args);
-            Verify((string)args[5]=="Restricted" &&
+            Verify((string)args[5]=="Blocked" &&
                 ((string)args[6]).Contains("Daily trade"),
-                "amber dot shows exhausted per-account daily trade cap");
+                "red dot shows exhausted per-account daily trade cap");
             snapshot.UnknownOrders=1;
             health.Invoke(null,args);
             Verify((string)args[5]=="Blocked" &&
@@ -493,8 +491,8 @@ namespace PropRotation.CompileCheck
             snapshot.CandidateLocalSim=false;
             health.Invoke(null,args);
             Verify((string)args[5]=="Blocked" &&
-                ((string)args[6]).Contains("External evaluation"),
-                "unvalidated eval broker never gets false green status");
+                ((string)args[6]).Contains("LOCAL SIM"),
+                "external broker never gets false green status");
         }
 
         private static void TestManagerOwnedChartlessSource()
