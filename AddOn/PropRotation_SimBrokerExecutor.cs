@@ -511,7 +511,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                         LastProgressUtc = DateTime.UtcNow,
                         Protection = ExecutionSafety.Reserve(reservation, DateTime.UtcNow)
                     };
-                    // Make reservation and protection durable before any submit.
+                    // Make original instrument and pre-entry cash durable BEFORE
+                    // submitting the broker order. Never reconstruct profit from
+                    // the current cash balance after a process crash.
+                    session.Protection.Instrument = instrument.FullName;
+                    session.Protection.StartingCash = o.Cash;
                     engine.PersistProtection(session.Protection);
                     sessions.Add(selected.Id, session);
                     Subscribe(account);
@@ -601,6 +605,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                         {
                             ExecutionSafety.EntryFill(session.Protection,
                                 executionId, e.Quantity, DateTime.UtcNow);
+                            session.Protection.BrokerEntryId = session.Entry.OrderId;
                             engine.PersistProtection(session.Protection);
                             engine.SetReservationState(session.Reservation.Id,
                                 session.Protection.FilledContracts ==
@@ -812,8 +817,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                         try
                         {
                             ExecutionSafety.ConfirmProtection(session.Protection,
-                                "STOPS-" + session.Reservation.Id,
-                                "TARGETS-" + session.Reservation.Id,
+                                session.Brackets.Count == 1
+                                    ? session.Brackets[0].Stop.OrderId
+                                    : String.Join("|",session.Brackets.Select(b => b.Stop.OrderId)),
+                                session.Brackets.Count == 1
+                                    ? session.Brackets[0].Target.OrderId
+                                    : String.Join("|",session.Brackets.Select(b => b.Target.OrderId)),
                                 protectedQty, protectedQty, DateTime.UtcNow);
                             engine.PersistProtection(session.Protection);
                         }
