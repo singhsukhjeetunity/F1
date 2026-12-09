@@ -133,7 +133,7 @@ namespace PropRotation.Core
         public int StaleAfterSeconds { get; set; }
         public decimal AssumedWinProbability { get; set; }
         public decimal ExpectedRewardRisk { get; set; }
-        // Legacy persisted setting: no longer used to cap F1 Prop accounts.
+        // Legacy persisted setting: no longer used to cap F1 Manager accounts.
         public int MaxAccountsAcrossFirms { get; set; }
         public decimal InitialBankroll { get; set; }
         public decimal SimulationEvalFee { get; set; }
