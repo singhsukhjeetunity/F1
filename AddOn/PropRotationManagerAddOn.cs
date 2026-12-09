@@ -32,10 +32,12 @@ namespace NinjaTrader.NinjaScript.AddOns
         private RotationEngine engine;
         private PropRotationSimExecutor simExecutor;
         private PropRotationManagedSignalHost managedSignals;
+        private PropRotationWatchdog watchdog;
         private DispatcherTimer executionTimer;
         internal static RotationEngine SharedEngine;
         internal static PropRotationSimExecutor SharedSimExecutor;
         internal static PropRotationManagedSignalHost SharedManagedSignals;
+        internal static PropRotationWatchdog SharedWatchdog;
         private string startupError = "";
 
         protected override void OnStateChange()
@@ -60,6 +62,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     SharedSimExecutor = simExecutor;
                     managedSignals = new PropRotationManagedSignalHost();
                     SharedManagedSignals = managedSignals;
+                    watchdog = new PropRotationWatchdog(engine, simExecutor, managedSignals);
+                    SharedWatchdog = watchdog;
                     managedSignals.SignalReady += OnManagedSignal;
                     managedSignals.Faulted += OnManagedFault;
                     SignalBus.SignalPublished += OnNeutralSignal;
@@ -74,22 +78,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                         {
                             if (simExecutor == null) return;
                             simExecutor.Tick(); // always manages outstanding brackets
-                            if (managedSignals == null || !managedSignals.Running)
-                                return;
-                            if (!simExecutor.Armed)
-                            {
-                                managedSignals.Stop();
-                                return;
-                            }
-                            if (simExecutor.ActiveSessions == 0)
-                            {
-                                try { managedSignals.RestartIfRollover(); }
-                                catch (Exception)
-                                {
-                                    managedSignals.Stop();
-                                    simExecutor.StopNew();
-                                }
-                            }
+                            if (watchdog != null) watchdog.Tick();
                         };
                         executionTimer.Start();
                     }));
@@ -105,6 +94,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (managedSignals != null) managedSignals.Dispose();
                     managedSignals = null;
                     SharedManagedSignals = null;
+                    SharedWatchdog = null;
+                    watchdog = null;
                     if (simExecutor != null) simExecutor.Dispose();
                     simExecutor = null;
                 }
@@ -123,9 +114,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (executionTimer != null) executionTimer.Stop();
                 if (simExecutor != null)
                 {
-                    simExecutor.StopAndFlattenSim();
+                    simExecutor.ShutdownForProcessExit();
                     simExecutor.Dispose();
                 }
+                watchdog = null;
+                SharedWatchdog = null;
                 simExecutor = null;
                 SharedSimExecutor = null;
                 if (managerWindow != null)
@@ -165,7 +158,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (simExecutor == null || simExecutor.ActiveSessions != 0)
                     {
                         managedSignals.Stop();
-                        if (simExecutor != null) simExecutor.StopNew();
+                        if (simExecutor != null) simExecutor.SuspendNew("contract rollover pending");
                     }
                     else managedSignals.RestartIfRollover();
                     return;
@@ -174,7 +167,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             catch (Exception)
             {
                 managedSignals.Stop();
-                if (simExecutor != null) simExecutor.StopNew();
+                if (simExecutor != null) simExecutor.SuspendNew("MNQ contract resolution failed");
                 return;
             }
             if (simExecutor != null) simExecutor.ReceiveSignal(signal);
@@ -184,8 +177,9 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void OnManagedFault(string reason)
         {
-            // Fail closed: leave existing protective orders under polling.
-            if (simExecutor != null) simExecutor.StopNew();
+            // The watchdog retries feed failures on a bounded schedule.
+            // Existing SIM brackets remain continuously reconciled by Tick.
+            if (watchdog != null) watchdog.ReportFeedFault(reason);
         }
 
         protected override void OnWindowCreated(Window window)
@@ -239,6 +233,131 @@ namespace NinjaTrader.NinjaScript.AddOns
                 managerWindow.Closed += (o, args) => managerWindow = null;
                 managerWindow.Show();
             }));
+        }
+    }
+
+    // Always-on LOCAL SIM watchdog. The UI is optional; this worker belongs
+    // to the AddOn, and runs on its existing 2-second dispatcher.
+    // Auto-run intent survives restart; broker reconciliation never does.
+    public sealed class PropRotationWatchdog
+    {
+        private readonly RotationEngine engine;
+        private readonly PropRotationSimExecutor sim;
+        private readonly PropRotationManagedSignalHost feed;
+        private readonly Func<DateTime> clock;
+        private DateTime nextAttemptUtc = DateTime.MinValue;
+        private string status = "OFF — press Start Trading once";
+
+        public PropRotationWatchdog(RotationEngine state,
+            PropRotationSimExecutor executor, PropRotationManagedSignalHost host)
+            : this(state,executor,host,()=>DateTime.UtcNow) { }
+
+        internal PropRotationWatchdog(RotationEngine state,
+            PropRotationSimExecutor executor, PropRotationManagedSignalHost host,
+            Func<DateTime> utcClock)
+        {
+            engine = state ?? throw new ArgumentNullException("state");
+            sim = executor ?? throw new ArgumentNullException("executor");
+            feed = host ?? throw new ArgumentNullException("host");
+            clock = utcClock ?? throw new ArgumentNullException("utcClock");
+        }
+
+        public string Status { get { return status; } }
+        public void ReportFeedFault(string reason)
+        {
+            status = "FEED FAULT — retry after broker safety check: " + reason;
+            nextAttemptUtc = clock().AddSeconds(30);
+        }
+        public void Enable()
+        {
+            engine.SetAutoRunRequested(true);
+            nextAttemptUtc = DateTime.MinValue;
+            status = "WATCHDOG ON — checking LOCAL SIM conditions";
+        }
+        public void Disable()
+        {
+            engine.SetAutoRunRequested(false);
+            status = "OFF — stopped by operator";
+        }
+
+        private static bool EntryWindow(DateTime utc)
+        {
+            TimeZoneInfo et = TimeZoneInfo.FindSystemTimeZoneById(
+                "Eastern Standard Time");
+            DateTime local = TimeZoneInfo.ConvertTimeFromUtc(utc, et);
+            if (local.DayOfWeek == DayOfWeek.Saturday ||
+                local.DayOfWeek == DayOfWeek.Sunday) return false;
+            int hhmmss=local.Hour*10000+local.Minute*100+local.Second;
+            // Mirrors the source's Eastern entry cutoff; never place orders
+            // during the 15:56 flatten window or after-hours maintenance.
+            return hhmmss > 0 && hhmmss < 155600;
+        }
+
+        public void Tick()
+        {
+            EngineState snapshot = engine.Snapshot();
+            if (!snapshot.AutoRunRequested)
+            {
+                status = snapshot.GlobalKill
+                    ? "OFF — manual STOP / emergency latch"
+                    : "OFF — press Start Trading once";
+                return;
+            }
+            if (snapshot.GlobalKill)
+            {
+                status = "HARD STOP — operator review required";
+                return;
+            }
+            DateTime now=clock();
+            if (!EntryWindow(now))
+            {
+                if (feed.Running) feed.Stop();
+                if (sim.Armed) sim.SuspendNew("outside Eastern entry window");
+                status = "SCHEDULED — automatic restart next eligible session";
+                return;
+            }
+            if (sim.ActiveSessions > 0)
+            {
+                status = "MONITORING — existing bracket / position still active";
+                return;
+            }
+            if (now < nextAttemptUtc) return;
+            nextAttemptUtc=now.AddSeconds(45);
+            try
+            {
+                if (!sim.Armed)
+                {
+                    // Only a protected, tagged, prior-day routine flatten
+                    // may be marked recovered-flat; never credit its P&L.
+                    sim.TryRecoverRoutinePriorDay();
+                    sim.Arm();
+                }
+                if (!feed.Running)
+                    feed.Start(PropRotationManagedSignalHost.FourModelId);
+                else
+                {
+                    if (feed.Ready && feed.LastFeedUtc != DateTime.MinValue &&
+                        (now-feed.LastFeedUtc).TotalMinutes > 5)
+                    {
+                        feed.Stop();
+                        feed.Start(PropRotationManagedSignalHost.FourModelId);
+                        status = "RECOVERING — restarting stale MNQ data feed";
+                        nextAttemptUtc=now.AddMinutes(2);
+                        return;
+                    }
+                    feed.RestartIfRollover();
+                }
+                status = "MONITORING — " + (feed.Ready
+                    ? "MNQ feed active" : "loading MNQ history") +
+                    " / LOCAL SIM armed";
+            }
+            catch (Exception ex)
+            {
+                // No global kill reset here. Do not turn uncertain executions
+                // into unattended re-entry attempts.
+                status = "WAITING FOR SAFE RECOVERY — " + ex.Message;
+                nextAttemptUtc=now.AddMinutes(2);
+            }
         }
     }
 
@@ -1067,7 +1186,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                     "Manager signal source or SIM executor unavailable.");
             if (managedStrategyChoice.SelectedIndex != 0)
                 throw new InvalidOperationException("Choose a supported strategy.");
-            if (managedSignals.Running) return;
+            if (managedSignals.Running && simExecutor.Armed)
+            {
+                if (PropRotationManagerAddOn.SharedWatchdog != null)
+                    PropRotationManagerAddOn.SharedWatchdog.Enable();
+                Refresh();
+                return;
+            }
 
             int previous=simExecutor.OldUncertainReservationCount;
             if(previous>0)
@@ -1095,12 +1220,15 @@ namespace NinjaTrader.NinjaScript.AddOns
                     simExecutor.ResetStop();
                 if (!simExecutor.Armed)
                     simExecutor.Arm();
-                managedSignals.Start(PropRotationManagedSignalHost.FourModelId);
+                if (!managedSignals.Running)
+                    managedSignals.Start(PropRotationManagedSignalHost.FourModelId);
+                if (PropRotationManagerAddOn.SharedWatchdog != null)
+                    PropRotationManagerAddOn.SharedWatchdog.Enable();
             }
             catch
             {
                 if (managedSignals != null) managedSignals.Stop();
-                if (simExecutor != null) simExecutor.StopNew();
+                if (simExecutor != null) simExecutor.SuspendNew("manual Start failed");
                 throw;
             }
             Refresh();
@@ -1108,6 +1236,8 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void StopManagedOperation()
         {
+            if (PropRotationManagerAddOn.SharedWatchdog != null)
+                PropRotationManagerAddOn.SharedWatchdog.Disable();
             if (managedSignals != null) managedSignals.Stop();
             if (simExecutor != null) simExecutor.StopNew();
             Refresh();
@@ -1620,6 +1750,8 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void StopSim()
         {
+            if (PropRotationManagerAddOn.SharedWatchdog != null)
+                PropRotationManagerAddOn.SharedWatchdog.Disable();
             if (managedSignals != null) managedSignals.Stop();
             if (simExecutor != null) simExecutor.StopNew();
             else engine.SetGlobalKill(true);
@@ -1634,6 +1766,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 + " SIM positions? This is not a real-account flatten.",
                 "Flatten LOCAL SIM", MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            if (PropRotationManagerAddOn.SharedWatchdog != null)
+                PropRotationManagerAddOn.SharedWatchdog.Disable();
             if (managedSignals != null) managedSignals.Stop();
             simExecutor.StopAndFlattenSim();
             Refresh();
@@ -1887,7 +2021,12 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             string source = managedSignals == null
                 ? "Signal engine unavailable" : managedSignals.Status;
-            managedSourceStatus.Text = "Feed  /  " + source;
+            managedSourceStatus.Text = "Feed  /  " + source +
+                "\nWatchdog  /  " +
+                (PropRotationManagerAddOn.SharedWatchdog == null
+                ? "Unavailable" : PropRotationManagerAddOn.SharedWatchdog.Status) +
+                (simExecutor == null ? "" :
+                    "\nBroker  /  " + simExecutor.LastMessage);
             if (managedSignals != null)
             {
                 try
