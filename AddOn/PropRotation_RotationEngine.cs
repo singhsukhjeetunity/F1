@@ -659,6 +659,7 @@ namespace PropRotation.Core
                 if (state.Mode != ExecutionMode.Simulation) return false;
                 AccountRecord existing = state.Accounts.FirstOrDefault(record => record.Id == accountId);
                 if (existing == null || !existing.LocalSimApproved ||
+                    existing.LastBrokerUpdateUtc == default(DateTime) ||
                     existing.OpenPositions != 0 || existing.WorkingOrders != 0 ||
                     existing.ReservedWorstCaseLoss != 0 ||
                     state.Reservations.Any(z => z.AccountId == accountId &&
