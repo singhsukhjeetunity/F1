@@ -467,6 +467,7 @@ namespace PropRotation.Core
                     a.FrozenScalingMicroContracts = baseMicro;
                 a.BrokerPermittedMicroContracts =
                     a.FrozenScalingMicroContracts;
+                a.WatchdogIsolated = false;
                 a.BrokerConnected = true;
                 a.BrokerDataAuthoritative = true;
                 a.BrokerReconciled = true;
@@ -631,12 +632,66 @@ namespace PropRotation.Core
             }
         }
 
+        public void SetAutoRunRequested(bool requested)
+        {
+            lock (sync)
+            {
+                if (state.AutoRunRequested == requested) return;
+                var draft = StateCodec.Copy(state);
+                draft.AutoRunRequested = requested;
+                Commit(draft);
+            }
+        }
+
+        // Isolate only a previously flat LOCAL SIM with zero manager exposure.
+        // Never suppress unknown live positions, working orders, or reservations.
+        public bool IsolateFlatLocalSim(string accountId)
+        {
+            lock (sync)
+            {
+                if (state.Mode != ExecutionMode.Simulation) return false;
+                AccountRecord existing = state.Accounts.FirstOrDefault(a => a.Id == accountId);
+                if (existing == null || !existing.LocalSimApproved ||
+                    existing.OpenPositions != 0 || existing.WorkingOrders != 0 ||
+                    existing.ReservedWorstCaseLoss != 0 ||
+                    state.Reservations.Any(z => z.AccountId == accountId &&
+                        z.State != ReservationState.Completed &&
+                        z.State != ReservationState.Cancelled &&
+                        z.State != ReservationState.RecoveredFlat)) return false;
+                if (existing.WatchdogIsolated && !existing.BrokerReconciled) return true;
+                var draft = StateCodec.Copy(state);
+                AccountRecord a = Find(draft, accountId);
+                a.WatchdogIsolated = true;
+                a.BrokerConnected = false;
+                a.BrokerReconciled = false;
+                a.BrokerDataAuthoritative = false;
+                Commit(draft);
+                return true;
+            }
+        }
+
+        public void MarkRoutineSessionClose(string reservationId)
+        {
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                Reservation reservation = draft.Reservations.FirstOrDefault(r => r.Id == reservationId);
+                if (reservation == null || reservation.State == ReservationState.Completed ||
+                    reservation.State == ReservationState.Cancelled ||
+                    reservation.State == ReservationState.RecoveredFlat)
+                    throw new InvalidOperationException("No active SIM reservation for routine closure");
+                reservation.RoutineSessionClose = true;
+                Commit(draft);
+            }
+        }
+
         public void SetGlobalKill(bool engaged)
         {
             lock (sync)
             {
                 var draft = StateCodec.Copy(state);
                 draft.GlobalKill = engaged;
+                if (engaged) draft.AutoRunRequested = false; // hard stop must not self-reset
                 Commit(draft);
                 if (engaged) runtimeArmed = false;
             }
