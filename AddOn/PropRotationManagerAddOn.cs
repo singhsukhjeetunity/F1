@@ -44,7 +44,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             if (State == State.SetDefaults)
             {
-                Name = "F1 Prop";
+                Name = "F1 Manager";
                 Description = "Integrated prop-account manager, risk preview and simulator. Live execution disabled.";
             }
             else if (State == State.Active)
@@ -192,7 +192,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (controlCenterNewMenu == null) return;
             managerMenu = new NTMenuItem
             {
-                Header = "F1 Prop",
+                Header = "F1 Manager",
                 Style = Application.Current.TryFindResource("MainMenuItem") as Style
             };
             controlCenterNewMenu.Items.Add(managerMenu);
@@ -220,7 +220,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     MessageBox.Show("The manager is DISABLED (fail closed):\n"
                         + startupError
                         + "\n\nInspect the account-state file and other NinjaTrader instances.",
-                        "F1 Prop", MessageBoxButton.OK,
+                        "F1 Manager", MessageBoxButton.OK,
                         MessageBoxImage.Error);
                     return;
                 }
@@ -368,7 +368,7 @@ namespace NinjaTrader.NinjaScript.AddOns
     {
         private readonly string tabTitle;
 
-        public PropRotationTabPage() { tabTitle = "F1 Prop"; }
+        public PropRotationTabPage() { tabTitle = "F1 Manager"; }
 
         public PropRotationTabPage(string title, UIElement body)
         {
@@ -506,7 +506,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             engine = instance;
             simExecutor = sim;
             managedSignals = source;
-            Caption = "F1 Prop";
+            Caption = "F1 Manager";
             Width = 1280;
             Height = 800;
             MinWidth = 950;
@@ -530,7 +530,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             DockPanel.SetDock(header, Dock.Top);
             header.Children.Add(new TextBlock
             {
-                Text = "F1 Prop",
+                Text = "F1 Manager",
                 FontSize = 23,
                 Foreground = Palette("#F8FAFC"),
                 FontWeight = FontWeights.SemiBold,
@@ -816,7 +816,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 try { action(); }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(ex.Message, "F1 Prop: action refused",
+                    MessageBox.Show(ex.Message, "F1 Manager: action refused",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
             };
