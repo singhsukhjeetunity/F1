@@ -360,6 +360,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (gate)
             {
                 armed = false;
+                engine.SuspendSimulation();
                 LastMessage = "WATCHDOG PAUSED: " + reason;
             }
         }
@@ -716,6 +717,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 session.Brackets.Count > 0 &&
                 session.Brackets.All(b => OrderReady(b.Stop) && OrderReady(b.Target));
             armed = false;
+            engine.SuspendSimulation();
             LastMessage = (safeRoutine ? "SESSION CLOSE: " : "HARD STOP / FLATTEN SIM: ") +
                 reason;
             if (!safeRoutine)
@@ -741,7 +743,13 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             catch (Exception ex)
             {
-                LastMessage += " / MANUAL FLATTEN REQUIRED: " + ex.Message;
+                // Failure of a scheduled flatten is never a recoverable
+                // routine close. Clear its permission and latch hard STOP.
+                try { engine.RevokeRoutineSessionClose(session.Reservation.Id); }
+                catch { }
+                try { engine.SetGlobalKill(true); }
+                catch { }
+                LastMessage += " / HARD STOP, MANUAL FLATTEN REQUIRED: " + ex.Message;
             }
         }
 
@@ -842,6 +850,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 catch (Exception ex)
                 {
                     armed = false;
+                    engine.SuspendSimulation();
                     LastMessage = "WATCHDOG blocked on reconciliation: " + ex.Message;
                 }
             }
