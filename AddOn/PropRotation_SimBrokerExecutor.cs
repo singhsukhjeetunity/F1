@@ -716,6 +716,24 @@ namespace NinjaTrader.NinjaScript.AddOns
         private void RequestSimFlatten(TradeSession session, string reason,
             bool routineClose = false)
         {
+            if (session.FlattenRequested)
+            {
+                // Flatten() cancels protective OCO orders as part of a
+                // normal Close. Do not mistake those expected Cancelled
+                // callbacks for another, permanent emergency stop.
+                if (reason == "Unexpected order state: Cancelled") return;
+                // Other errors during an in-flight routine flatten are
+                // genuinely uncertain and must revoke recovery permission.
+                if (!routineClose)
+                {
+                    try { engine.RevokeRoutineSessionClose(session.Reservation.Id); }
+                    catch { }
+                    try { engine.SetGlobalKill(true); }
+                    catch { }
+                    LastMessage = "HARD STOP DURING SIM FLATTEN: " + reason;
+                }
+                return;
+            }
             // Routine close has a confirmed entry and protective brackets.
             // Any unprotected/uncertain position remains a HARD global stop.
             bool safeRoutine = routineClose && session.Protection.Protected &&
@@ -731,8 +749,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 try { engine.SetGlobalKill(true); }
                 catch { }
             }
-            if (session.FlattenRequested) return; // at-most-once request
-            session.FlattenRequested = true;
+            session.FlattenRequested = true; // at-most-once request
             try
             {
                 if (!IsLocalSim(session.Account))
