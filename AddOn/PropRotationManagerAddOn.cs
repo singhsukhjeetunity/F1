@@ -1237,10 +1237,14 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void StopManagedOperation()
         {
-            if (PropRotationManagerAddOn.SharedWatchdog != null)
-                PropRotationManagerAddOn.SharedWatchdog.Disable();
-            if (managedSignals != null) managedSignals.Stop();
-            if (simExecutor != null) simExecutor.StopNew();
+            // Stop routing FIRST, even if persisting watchdog UI state fails.
+            try { if (simExecutor != null) simExecutor.StopNew(); }
+            finally
+            {
+                if (managedSignals != null) managedSignals.Stop();
+                if (PropRotationManagerAddOn.SharedWatchdog != null)
+                    PropRotationManagerAddOn.SharedWatchdog.Disable();
+            }
             Refresh();
         }
 
@@ -1751,11 +1755,17 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void StopSim()
         {
-            if (PropRotationManagerAddOn.SharedWatchdog != null)
-                PropRotationManagerAddOn.SharedWatchdog.Disable();
-            if (managedSignals != null) managedSignals.Stop();
-            if (simExecutor != null) simExecutor.StopNew();
-            else engine.SetGlobalKill(true);
+            try
+            {
+                if (simExecutor != null) simExecutor.StopNew();
+                else engine.SetGlobalKill(true);
+            }
+            finally
+            {
+                if (managedSignals != null) managedSignals.Stop();
+                if (PropRotationManagerAddOn.SharedWatchdog != null)
+                    PropRotationManagerAddOn.SharedWatchdog.Disable();
+            }
             Refresh();
         }
 
@@ -1767,10 +1777,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                 + " SIM positions? This is not a real-account flatten.",
                 "Flatten LOCAL SIM", MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-            if (PropRotationManagerAddOn.SharedWatchdog != null)
-                PropRotationManagerAddOn.SharedWatchdog.Disable();
-            if (managedSignals != null) managedSignals.Stop();
-            simExecutor.StopAndFlattenSim();
+            try { simExecutor.StopAndFlattenSim(); }
+            finally
+            {
+                if (managedSignals != null) managedSignals.Stop();
+                if (PropRotationManagerAddOn.SharedWatchdog != null)
+                    PropRotationManagerAddOn.SharedWatchdog.Disable();
+            }
             Refresh();
         }
 
