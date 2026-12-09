@@ -2115,12 +2115,17 @@ namespace NinjaTrader.NinjaScript.AddOns
                 ? "●  TRADING  •  " + readyCount + " ready / " +
                     warningCount + " managing / " + blockedCount +
                     " unavailable  •  LOCAL SIM ONLY"
-                : running
-                    ? "●  NOT ROUTING  •  No account currently available for a new trade"
-                    : stale>0
-                        ? "●  STOPPED  •  " + stale +
-                            " old SIM trades require recovery"
-                        : "●  STOPPED  •  Press Start Trading to enable LOCAL SIM";
+                : s.AutoRunRequested
+                    ? "●  WATCHDOG RECOVERY  •  " +
+                        (PropRotationManagerAddOn.SharedWatchdog == null
+                            ? "Waiting for account/feed reconciliation"
+                            : PropRotationManagerAddOn.SharedWatchdog.Status)
+                    : running
+                        ? "●  NOT ROUTING  •  No account currently available for a new trade"
+                        : stale>0
+                            ? "●  STOPPED  •  " + stale +
+                                " old SIM trades require recovery"
+                            : "●  STOPPED  •  Press Start Trading to enable LOCAL SIM";
             accountsGrid.ItemsSource = rows;
             AccountRow previous = rows.FirstOrDefault(x => x.AccountId == selected);
             if (previous != null) accountsGrid.SelectedItem = previous;
