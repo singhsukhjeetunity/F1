@@ -173,6 +173,8 @@ namespace PropRotation.Core
         public bool ManuallyEnabled { get; set; }
         // Additional opt-in for LOCAL NinjaTrader simulator routing, never live.
         public bool LocalSimApproved { get; set; }
+        // An approved LOCAL SIM temporarily excluded after a proven-flat feed loss.
+        public bool WatchdogIsolated { get; set; }
         // Opt-in to TEST reference rules on local Sim### accounts only.
         // NOT verified prop eligibility, automation permission, or payout.
         public bool LocalSimAssumptionsAccepted { get; set; }
@@ -275,6 +277,8 @@ namespace PropRotation.Core
         // A recovered-flat historical trade has UNKNOWN trade-level P&L.
         // Never count it as a verified completed trade or a payout.
         public string ReconciliationNote { get; set; }
+        // Only a verified protected 15:58 ET routine exit may auto-recover next day.
+        public bool RoutineSessionClose { get; set; }
         public Reservation()
         {
             Id = ""; SignalId = ""; AccountId = "";
@@ -288,6 +292,8 @@ namespace PropRotation.Core
         public int SchemaVersion { get; set; }
         public ExecutionMode Mode { get; set; }
         public bool GlobalKill { get; set; }
+        // User requested unattended LOCAL SIM operation. Default is OFF.
+        public bool AutoRunRequested { get; set; }
         public long Sequence { get; set; }
         public DateTime LastSavedUtc { get; set; }
         public EngineSettings Settings { get; set; }
