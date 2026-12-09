@@ -177,19 +177,43 @@ namespace NinjaTrader.NinjaScript.AddOns
                     }
                     if (!IsLocalSim(acc))
                     {
-                        armed = false;
-                        LastMessage = "BROKER DISCONNECTED/NOT SIM: " + a.BrokerAccountId;
-                        throw new InvalidOperationException(LastMessage);
+                        // A previously flat and reservation-free LOCAL SIM can
+                        // be isolated; its siblings must keep receiving signals.
+                        // A session/unknown exposure is a GLOBAL hard stop.
+                        if (sessions.ContainsKey(a.Id) ||
+                            !engine.IsolateFlatLocalSim(a.Id))
+                        {
+                            armed = false;
+                            engine.SetGlobalKill(true);
+                            LastMessage = "HARD STOP: unresolved SIM exposure / connection: " +
+                                a.BrokerAccountId;
+                            throw new InvalidOperationException(LastMessage);
+                        }
+                        LastMessage = "WATCHDOG isolated disconnected " + a.BrokerAccountId;
+                        continue;
                     }
                     try
                     {
-                        engine.ReconcileLocalSim(SnapshotFor(acc));
+                        LocalSimulationSnapshot snapshot = SnapshotFor(acc);
+                        engine.ReconcileLocalSim(snapshot);
                     }
                     catch (Exception ex)
                     {
-                        armed = false;
-                        LastMessage = "SIM reconciliation stopped: " + ex.Message;
-                        throw;
+                        ObservedAccount observed = ReadOnlyAccountTelemetry.Snapshot(a.BrokerAccountId);
+                        bool knownFlat = observed.SnapshotRead &&
+                            observed.UnknownOrders == 0 && observed.Positions == 0 &&
+                            observed.WorkingOrders == 0;
+                        if (!knownFlat || sessions.ContainsKey(a.Id) ||
+                            !engine.IsolateFlatLocalSim(a.Id))
+                        {
+                            armed = false;
+                            engine.SetGlobalKill(true);
+                            LastMessage = "HARD STOP: uncertain SIM orders/exposure: " +
+                                a.BrokerAccountId + " / " + ex.Message;
+                            throw new InvalidOperationException(LastMessage);
+                        }
+                        LastMessage = "WATCHDOG isolated " + a.BrokerAccountId +
+                            ": " + ex.Message;
                     }
                 }
                 foreach (TradeSession session in sessions.Values.ToArray())
@@ -310,15 +334,71 @@ namespace NinjaTrader.NinjaScript.AddOns
                     && a.Status == PropRotation.Core.AccountStatus.Active).ToArray();
                 if (accounts.Length == 0)
                     throw new InvalidOperationException("Approve at least one local SIM account");
+                int online = 0;
                 foreach (AccountRecord a in accounts)
+                {
+                    if (a.WatchdogIsolated) continue;
                     if (!IsLocalSim(FindAccount(a.BrokerAccountId)) ||
                         !a.BrokerReconciled)
-                        throw new InvalidOperationException("No verified local SIM connection");
+                        throw new InvalidOperationException("Active SIM account not reconciled");
+                    online++;
+                }
+                if (online == 0)
+                    throw new InvalidOperationException("All enabled SIM accounts are offline");
                 if (engine.Snapshot().GlobalKill)
                     throw new InvalidOperationException("Manager STOP is engaged");
                 engine.ArmSimulation();
                 armed = true;
                 LastMessage = "ARMED FOR LOCAL SIM ACCOUNTS ONLY";
+            }
+        }
+
+        // Transient feed/session pause: preserve persisted operator intent.
+        // Never modifies a hard GlobalKill or fabricates broker safety.
+        public void SuspendNew(string reason)
+        {
+            lock (gate)
+            {
+                armed = false;
+                LastMessage = "WATCHDOG PAUSED: " + reason;
+            }
+        }
+
+        public void ShutdownForProcessExit()
+        {
+            lock (gate)
+            {
+                if (sessions.Count > 0)
+                {
+                    engine.SetGlobalKill(true);
+                    foreach (TradeSession session in sessions.Values.ToArray())
+                        RequestSimFlatten(session, "Process shutdown with open SIM trade");
+                }
+                armed = false;
+            }
+        }
+
+        // Only routine, explicitly tagged 15:58 closures qualify for
+        // conservative *next-day* recovery after fresh flat snapshots.
+        public int TryRecoverRoutinePriorDay()
+        {
+            lock (gate)
+            {
+                if (disposed || armed || sessions.Count != 0 ||
+                    engine.Snapshot().GlobalKill) return 0;
+                EngineState state = engine.Snapshot();
+                var outstanding = state.Reservations.Where(r =>
+                    r.State != ReservationState.Completed &&
+                    r.State != ReservationState.Cancelled &&
+                    r.State != ReservationState.RecoveredFlat).ToArray();
+                if (outstanding.Length == 0) return 0;
+                string today = EasternDay();
+                if (outstanding.Any(r => !r.RoutineSessionClose ||
+                    r.State != ReservationState.Uncertain ||
+                    String.CompareOrdinal(r.TradingDay, today) >= 0))
+                    throw new InvalidOperationException(
+                        "Non-routine or same-day unresolved SIM order requires manual review");
+                return RecoverPriorDayFlatSim();
             }
         }
 
@@ -328,7 +408,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 armed = false;
                 engine.SetGlobalKill(true);
-                LastMessage = "STOPPED new SIM routing. Existing brackets remain managed.";
+                LastMessage = "STOPPED by operator / hard stop. Brackets remain managed.";
             }
         }
 
@@ -626,12 +706,23 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
-        private void RequestSimFlatten(TradeSession session, string reason)
+        private void RequestSimFlatten(TradeSession session, string reason,
+            bool routineClose = false)
         {
+            // Routine close has a confirmed entry and protective brackets.
+            // Any unprotected/uncertain position remains a HARD global stop.
+            bool safeRoutine = routineClose && session.Protection.Protected &&
+                session.Protection.FilledContracts > 0 &&
+                session.Brackets.Count > 0 &&
+                session.Brackets.All(b => OrderReady(b.Stop) && OrderReady(b.Target));
             armed = false;
-            LastMessage = "STOPPED / FLATTEN SIM: " + reason;
-            try { engine.SetGlobalKill(true); }
-            catch { }
+            LastMessage = (safeRoutine ? "SESSION CLOSE: " : "HARD STOP / FLATTEN SIM: ") +
+                reason;
+            if (!safeRoutine)
+            {
+                try { engine.SetGlobalKill(true); }
+                catch { }
+            }
             if (session.FlattenRequested) return; // at-most-once request
             session.FlattenRequested = true;
             try
@@ -639,6 +730,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (!IsLocalSim(session.Account))
                     throw new InvalidOperationException(
                         "SIM identity no longer verified; manual intervention required");
+                if (safeRoutine)
+                    engine.MarkRoutineSessionClose(session.Reservation.Id);
                 ExecutionSafety.RejectOrUnknown(session.Protection,
                     false, DateTime.UtcNow);
                 engine.PersistProtection(session.Protection);
@@ -661,7 +754,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             if (!session.FlattenRequested && EasternClock() >= 155800)
             {
-                RequestSimFlatten(session, "15:58 ET scheduled SIM flatten");
+                RequestSimFlatten(session, "15:58 ET scheduled SIM flatten", true);
                 return;
             }
             if (session.Protection.FilledContracts == 0 &&
@@ -749,7 +842,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 catch (Exception ex)
                 {
                     armed = false;
-                    LastMessage = "HALTED: " + ex.Message;
+                    LastMessage = "WATCHDOG blocked on reconciliation: " + ex.Message;
                 }
             }
         }
