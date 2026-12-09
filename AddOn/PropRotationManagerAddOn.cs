@@ -134,7 +134,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (engine == null || e == null || e.Signal == null) return;
             // A legacy chart publisher cannot create duplicate signal
             // routing while the manager owns the strategy.
-            if (managedSignals != null && managedSignals.Running)
+            if (managedSignals != null &&
+                (managedSignals.Running || engine.Snapshot().AutoRunRequested))
             {
                 engine.ObserveSignal(e.Signal,
                     "BLOCKED: chart publisher; manager owns strategy");
