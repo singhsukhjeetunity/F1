@@ -712,6 +712,165 @@ namespace PropRotation.CompileCheck
             }
         }
 
+
+        private static DateTime RecoveryTestUtc()
+        {
+            var tz=TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+            DateTime date=TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,tz).Date;
+            return TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(date.AddHours(10), DateTimeKind.Unspecified),tz);
+        }
+
+        private static void TestOpenSessionCrashAdoption()
+        {
+            // Abrupt NT8 crash is represented by disposal WITHOUT the normal
+            // ShutdownForProcessExit handler (which intentionally flattens).
+            Account.All.Clear();
+            Account broker=CreateSim("Sim101");
+            Account.All.Add(broker);
+            var backing=new MemoryStore(DefaultProfiles.CreateSimulationDefaults());
+            DateTime now=RecoveryTestUtc();
+            string id;
+            int initialOrderCount;
+            using(var first=new RotationEngine(backing))
+            using(var executor=new PropRotationSimExecutor(first,()=>now))
+            {
+                var record=Register(first,broker); id=record.Id;
+                executor.RefreshBrokerStates();
+                executor.Approve(id);
+                executor.Arm();
+                executor.ReceiveSignal(Signal("crash-open-1",
+                    TimeZoneInfo.ConvertTimeFromUtc(now,
+                        TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"))
+                        .ToString("yyyy-MM-dd")));
+                FullStubFill(broker);
+                var entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
+                broker.Positions.Add(new Position {
+                    Instrument=entry.Instrument,Quantity=entry.Quantity,
+                    MarketPosition=MarketPosition.Long
+                });
+                executor.Tick();
+                var protectedEntry=first.Snapshot().ExecutionProtection.Single();
+                Verify(protectedEntry.Protected && protectedEntry.StartingCash==25000m &&
+                    protectedEntry.StopOrderId==broker.Orders.Single(o=>o.Name=="PR-STOP").OrderId &&
+                    protectedEntry.TargetOrderId==broker.Orders.Single(o=>o.Name=="PR-TARGET").OrderId,
+                    "entry cash and actual OCO order identifiers are durable");
+                initialOrderCount=broker.Orders.Count;
+            }
+            // A fresh engine invalidates old broker approval on startup.
+            using(var restart=new RotationEngine(backing))
+            using(var restored=new PropRotationSimExecutor(restart,()=>now))
+            {
+                Verify(!restart.Snapshot().Accounts.Single().BrokerReconciled,
+                    "startup never trusts persisted broker confirmation");
+                restored.Tick();
+                Verify(restored.ActiveSessions==1 &&
+                    !restart.Snapshot().GlobalKill &&
+                    !restored.Armed && broker.Orders.Count==initialOrderCount,
+                    "crashed manager adopts exact protected SIM broker orders without re-submitting");
+                restored.Tick();
+                Verify(restored.ActiveSessions==1 &&
+                    broker.Orders.Count==initialOrderCount,
+                    "repeated recovery ticks are idempotent");
+                CloseStubTrade(broker,restored,restart,true,1);
+                Verify(restored.ActiveSessions==0 &&
+                    restart.Snapshot().Reservations.Single().State==ReservationState.Completed &&
+                    restart.Snapshot().CompletedTrades==1,
+                    "restored OCO exits and settles the original reservation exactly once");
+            }
+        }
+
+        private static void TestRestartWaitingAndMismatchFailClosed()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim101");
+            Account.All.Add(broker);
+            var backing=new MemoryStore(DefaultProfiles.CreateSimulationDefaults());
+            DateTime now=RecoveryTestUtc();
+            using(var first=new RotationEngine(backing))
+            using(var executor=new PropRotationSimExecutor(first,()=>now))
+            {
+                var record=Register(first,broker);
+                executor.RefreshBrokerStates();
+                executor.Approve(record.Id);
+                executor.Arm();
+                executor.ReceiveSignal(Signal("crash-open-2",
+                    TimeZoneInfo.ConvertTimeFromUtc(now,
+                        TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"))
+                        .ToString("yyyy-MM-dd")));
+                FullStubFill(broker);
+                var entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
+                broker.Positions.Add(new Position {
+                    Instrument=entry.Instrument,Quantity=entry.Quantity,
+                    MarketPosition=MarketPosition.Long
+                });
+                executor.Tick();
+            }
+            using(var restart=new RotationEngine(backing))
+            using(var restored=new PropRotationSimExecutor(restart,()=>now))
+            {
+                broker.Connection.Status=ConnectionStatus.Disconnected;
+                restored.Tick();
+                Verify(!restart.Snapshot().GlobalKill && restored.ActiveSessions==0 &&
+                    !restored.Armed, "restart waits for disconnected SIM without submitting");
+                broker.Connection.Status=ConnectionStatus.Connected;
+                restored.Tick();
+                Verify(restored.ActiveSessions==1 && !restart.Snapshot().GlobalKill,
+                    "reconnect restores intact OCO after a fresh account snapshot");
+
+                // Tamper with the protected stop; a stale stop ID must never
+                // cause a second stop order or a guessed replacement.
+                var stop=broker.Orders.Single(o=>o.Name=="PR-STOP");
+                stop.OrderId="UNEXPECTED-BROKER-ID";
+                int count=broker.Orders.Count;
+                restored.Tick();
+                Verify(restart.Snapshot().GlobalKill &&
+                    !restart.Snapshot().AutoRunRequested &&
+                    broker.Orders.Count>=count,
+                    "tampered restored broker OCO hard-stops rather than re-entering");
+            }
+        }
+
+        private static void TestRestartForeignExposureRejected()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim101"); Account.All.Add(broker);
+            var backing=new MemoryStore(DefaultProfiles.CreateSimulationDefaults());
+            DateTime now=RecoveryTestUtc();
+            using(var first=new RotationEngine(backing))
+            using(var executor=new PropRotationSimExecutor(first,()=>now))
+            {
+                var rec=Register(first,broker);
+                executor.RefreshBrokerStates();executor.Approve(rec.Id);executor.Arm();
+                executor.ReceiveSignal(Signal("crash-open-3",
+                    TimeZoneInfo.ConvertTimeFromUtc(now,
+                        TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"))
+                        .ToString("yyyy-MM-dd")));
+                FullStubFill(broker);
+                var entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
+                broker.Positions.Add(new Position{
+                    Instrument=entry.Instrument,Quantity=entry.Quantity,
+                    MarketPosition=MarketPosition.Long
+                });
+                executor.Tick();
+            }
+            var extra=new Order{
+                OrderState=OrderState.Working,
+                Name="FOREIGN-ORDER",Quantity=1,
+                Instrument=broker.Orders[0].Instrument,OrderType=OrderType.Limit
+            };
+            broker.Orders.Add(extra);
+            int orders=broker.Orders.Count;
+            using(var restart=new RotationEngine(backing))
+            using(var restored=new PropRotationSimExecutor(restart,()=>now))
+            {
+                restored.Tick();
+                Verify(restart.Snapshot().GlobalKill && !restored.Armed &&
+                    restored.ActiveSessions==0 && broker.Orders.Count==orders,
+                    "foreign open order prevents session adoption and no orders are sent");
+            }
+        }
+
         private static void TestWatchdogAutoRecovery()
         {
             TimeZoneInfo zone=TimeZoneInfo.FindSystemTimeZoneById(
@@ -815,6 +974,9 @@ namespace PropRotation.CompileCheck
                 TestHistoricalFlatRecovery();
                 TestScheduledFlattenRollover();
                 TestWatchdogAutoRecovery();
+                TestOpenSessionCrashAdoption();
+                TestRestartWaitingAndMismatchFailClosed();
+                TestRestartForeignExposureRejected();
                 var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
                 var et = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
                 // The engine only receives signals before 15:56 Eastern.
