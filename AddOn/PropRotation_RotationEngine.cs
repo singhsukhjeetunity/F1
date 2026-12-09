@@ -657,7 +657,7 @@ namespace PropRotation.Core
             lock (sync)
             {
                 if (state.Mode != ExecutionMode.Simulation) return false;
-                AccountRecord existing = state.Accounts.FirstOrDefault(a => a.Id == accountId);
+                AccountRecord existing = state.Accounts.FirstOrDefault(record => record.Id == accountId);
                 if (existing == null || !existing.LocalSimApproved ||
                     existing.OpenPositions != 0 || existing.WorkingOrders != 0 ||
                     existing.ReservedWorstCaseLoss != 0 ||
