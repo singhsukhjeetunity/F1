@@ -22,6 +22,9 @@ namespace PropRotation.Core
         public string BrokerEntryId { get; set; }
         public string StopOrderId { get; set; }
         public string TargetOrderId { get; set; }
+        // Durable cash before entry submission. Required for verified settlement
+        // after an AddOn/process restart; older records lack this evidence.
+        public decimal StartingCash { get; set; }
         public int RequestedContracts { get; set; }
         public int FilledContracts { get; set; }
         public int StopCoveredContracts { get; set; }
