@@ -712,6 +712,67 @@ namespace PropRotation.CompileCheck
             }
         }
 
+        private static void TestWatchdogAutoRecovery()
+        {
+            TimeZoneInfo zone=TimeZoneInfo.FindSystemTimeZoneById(
+                "Eastern Standard Time");
+            DateTime et=TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,zone)
+                .Date.AddHours(10);
+            DateTime now=TimeZoneInfo.ConvertTimeToUtc(
+                DateTime.SpecifyKind(et,DateTimeKind.Unspecified),zone);
+            Account.All.Clear();
+            Account a=CreateSim("Sim101"), b=CreateSim("Sim102");
+            Account.All.Add(a);Account.All.Add(b);
+            var backing=new MemoryStore(DefaultProfiles.CreateSimulationDefaults());
+            using (var engine=new RotationEngine(backing))
+            using (var sim=new PropRotationSimExecutor(engine,()=>now))
+            using (var feed=new PropRotationManagedSignalHost(()=>now))
+            {
+                var one=Register(engine,a);
+                var two=Register(engine,b);
+                sim.RefreshBrokerStates();
+                sim.Approve(one.Id);
+                sim.Approve(two.Id);
+                var watchdog=new PropRotationWatchdog(engine,sim,feed,()=>now);
+                Verify(!engine.Snapshot().AutoRunRequested,
+                    "watchdog is off by default for existing installations");
+                watchdog.Enable();
+                watchdog.Tick();
+                Verify(engine.Snapshot().AutoRunRequested &&
+                    sim.Armed && feed.Running && feed.Ready,
+                    "operator Start persists intent and starts safe chartless feed");
+                sim.SuspendNew("controlled test outage");
+                feed.Stop();
+                now=now.AddMinutes(3);
+                watchdog.Tick();
+                Verify(sim.Armed && feed.Running,
+                    "watchdog re-arms and reloads after recoverable feed halt");
+                // An isolated, previously-flat SIM must not stop a healthy one.
+                b.Connection.Status=ConnectionStatus.Disconnected;
+                sim.Tick();
+                Verify(sim.Armed &&
+                    engine.Snapshot().Accounts.Single(x=>x.Id==two.Id)
+                        .WatchdogIsolated,
+                    "one disconnected flat SIM is isolated without global stop");
+                b.Connection.Status=ConnectionStatus.Connected;
+                sim.Tick();
+                Verify(!engine.Snapshot().Accounts.Single(x=>x.Id==two.Id)
+                        .WatchdogIsolated,
+                    "reconnected SIM is admitted only after fresh reconciliation");
+                watchdog.Disable();
+                sim.StopNew();
+                now=now.AddMinutes(4);
+                watchdog.Tick();
+                Verify(!engine.Snapshot().AutoRunRequested && !sim.Armed &&
+                    engine.Snapshot().GlobalKill,
+                    "manual STOP persists and prevents watchdog self-restart");
+            }
+            // The persisted on/off intent is a setting, NOT broker approval:
+            // startup still requires new broker snapshots and rearming.
+            Verify(!backing.Load().AutoRunRequested,
+                "disabled watchdog intent persists to the state store");
+        }
+
         private static void CheckButtonContrast()
         {
             // Regresses the reported NT8 problem: white-on-light buttons.
@@ -753,6 +814,7 @@ namespace PropRotation.CompileCheck
                 TestReferenceSim103AndTemplateEdit();
                 TestHistoricalFlatRecovery();
                 TestScheduledFlattenRollover();
+                TestWatchdogAutoRecovery();
                 var tz = TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
                 var et = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, tz);
                 // The engine only receives signals before 15:56 Eastern.
