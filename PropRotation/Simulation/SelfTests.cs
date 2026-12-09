@@ -581,7 +581,7 @@ namespace PropRotation.Simulation
                 .Select(g => g.First()).ToList();
             Assert(profiles.Select(p => p.Id).Distinct(StringComparer.Ordinal).Count()
                 == profiles.Count, "all built-in template IDs are unique");
-            foreach (string firm in new[] { "Lucid", "Apex", "Topstep",
+            foreach (string firm in new[] { "Lucid", "Topstep",
                 "Tradeify", "MyFundedFutures", "TradeDay" })
             {
                 Assert(profiles.Any(p => p.Firm == firm),
@@ -589,9 +589,8 @@ namespace PropRotation.Simulation
             }
             Assert(profiles.Count >= 60,
                 "firm/size/checkout program variants are already saved");
-            Assert(profiles.Any(p => p.Firm == "Apex"
-                && p.Drawdown == DrawdownKind.IntradayTrailing),
-                "intraday-trailing Apex kept separate from EOD");
+            Assert(!FirmTemplateCatalog.BuiltIn().Any(p => p.Firm == "Apex"),
+                "retired Apex templates are excluded from new registrations");
             Assert(profiles.Any(p => p.Firm == "Tradeify"
                 && p.TemplateLabel.Contains("Select")
                 && p.TemplateLabel.Contains("Daily")),
