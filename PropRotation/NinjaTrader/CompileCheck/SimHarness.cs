@@ -190,6 +190,8 @@ namespace PropRotation.CompileCheck
 
                 EngineState closed = engine.Snapshot();
                 Verify(!sim.Armed, "scheduled cutoff disarms new SIM routing");
+                Verify(!closed.GlobalKill,
+                    "protected routine 15:58 flatten does not latch permanent stop");
                 Verify(sim.ActiveSessions == 0,
                     "both scheduled flatten sessions reconciled and removed");
                 Verify(closed.Reservations.Count == 2 &&
