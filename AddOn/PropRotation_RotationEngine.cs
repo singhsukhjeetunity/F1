@@ -105,6 +105,13 @@ namespace PropRotation.Core
             return a;
         }
 
+        public void SuspendSimulation()
+        {
+            // Transient outage/session boundary: stop allocations without
+            // changing the persisted operator intent or the emergency latch.
+            lock (sync) runtimeArmed = false;
+        }
+
         public void ArmSimulation()
         {
             lock (sync)
@@ -681,6 +688,18 @@ namespace PropRotation.Core
                     reservation.State == ReservationState.RecoveredFlat)
                     throw new InvalidOperationException("No active SIM reservation for routine closure");
                 reservation.RoutineSessionClose = true;
+                Commit(draft);
+            }
+        }
+
+        public void RevokeRoutineSessionClose(string reservationId)
+        {
+            lock (sync)
+            {
+                var draft = StateCodec.Copy(state);
+                Reservation r = draft.Reservations.FirstOrDefault(x => x.Id == reservationId);
+                if (r == null || !r.RoutineSessionClose) return;
+                r.RoutineSessionClose = false;
                 Commit(draft);
             }
         }
