@@ -199,6 +199,11 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         public bool Running { get { lock(gate) return running; } }
         public bool Ready { get { lock(gate) return ready; } }
+        // Read-only heartbeat for the AddOn watchdog. Stale data never
+        // generates synthetic candles or orders.
+        public DateTime LastFeedUtc { get { lock(gate)
+            return lastTickUtc == DateTime.MinValue ? feedReadyUtc : lastTickUtc; } }
+
         public string Status
         {
             get
