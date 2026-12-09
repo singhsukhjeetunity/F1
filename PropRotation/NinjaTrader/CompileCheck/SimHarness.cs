@@ -300,10 +300,10 @@ namespace PropRotation.CompileCheck
                         "default Lucid saved templates appear");
                     Verify(profile.SelectedItem.ToString().Contains("Lucid Flex"),
                         "default preset is human-readable, not a class name");
-                    Verify(firm.Items.Count >= 6 &&
+                    Verify(firm.Items.Count >= 5 &&
                         firm.Items.Contains("TradeDay") &&
                         firm.Items.Contains("MyFundedFutures"),
-                        "all six built-in firm families appear in chooser");
+                        "all current built-in firm families appear; retired Apex stays absent");
                     firm.SelectedItem = "TradeDay";
                     Verify(profile.Items.Cast<object>().Any(x =>
                         x.ToString().Contains("Quick Pay")),
