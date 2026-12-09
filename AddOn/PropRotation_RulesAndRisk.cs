@@ -144,6 +144,7 @@ namespace PropRotation.Core
                 || !a.DailyLossLimitSettingConfirmed || !a.TradingHoursConfirmed
                 || !a.NewsPermissionConfirmed)
                 return "Account rules unconfirmed";
+            if (a.WatchdogIsolated) return "SIM temporarily isolated";
             if (!a.BrokerConnected || !a.BrokerReconciled
                 || !a.BrokerDataAuthoritative)
                 return "Unreconciled broker/account state";
@@ -195,6 +196,17 @@ namespace PropRotation.Core
                 // simulator accounts. Their exposure is not broker-reconciled
                 // by this SIM-only adapter; never treat them as executable.
                 if (localSimOnly && !a.LocalSimApproved)
+                    continue;
+                // Only the executor can isolate a previously flat LOCAL SIM.
+                // It cannot receive orders, and an outstanding reservation
+                // always blocks this exception to the global unknown check.
+                if (localSimOnly && a.WatchdogIsolated &&
+                    a.OpenPositions == 0 && a.WorkingOrders == 0 &&
+                    a.ReservedWorstCaseLoss == 0 &&
+                    !state.Reservations.Any(z => z.AccountId == a.Id &&
+                        z.State != ReservationState.Completed &&
+                        z.State != ReservationState.Cancelled &&
+                        z.State != ReservationState.RecoveredFlat))
                     continue;
                 // Prevent hedging while any registered account's exposure
                 // is UNKNOWN, even if its stale local count says zero.
