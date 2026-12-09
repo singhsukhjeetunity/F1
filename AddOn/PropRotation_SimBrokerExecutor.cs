@@ -50,6 +50,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             public decimal StartingCash;
             public DateTime LastProgressUtc;
             public bool FlattenRequested;
+            // Adopts existing broker order objects; recovery NEVER submits replacements.
+            public bool RecoveredFromRestart;
         }
 
         public PropRotationSimExecutor(RotationEngine manager)
@@ -448,6 +450,248 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+
+        // Rehydrate only a COMPLETE, independently verified, SAME-DAY local
+        // SIM bracket after an abrupt process exit. A pending/partial entry,
+        // lost stop, foreign order, unknown fill, or legacy record without
+        // a durable cash basis MUST NOT be guessed or re-submitted.
+        private bool RestorePersistedSessions()
+        {
+            EngineState state = engine.Snapshot();
+            if (state.Mode != ExecutionMode.Simulation)
+                throw new InvalidOperationException("SIM-only restart recovery");
+            Reservation[] outstanding = state.Reservations.Where(r =>
+                r.State != ReservationState.Completed &&
+                r.State != ReservationState.Cancelled &&
+                r.State != ReservationState.RecoveredFlat).ToArray();
+            if (outstanding.Length == 0) return true;
+
+            string today = EasternDay();
+            foreach (Reservation r in outstanding)
+            {
+                if (sessions.ContainsKey(r.AccountId)) continue;
+
+                // Preserve existing deliberate next-day flat recovery. Unknown
+                // historical fills never count as an earned trade or payout.
+                if (r.TradingDay != today)
+                {
+                    armed = false;
+                    engine.SuspendSimulation();
+                    LastMessage = "REVIEW REQUIRED: prior-day reservation " + r.Id +
+                        " cannot be adopted as an active position";
+                    return false;
+                }
+
+                AccountRecord record = state.Accounts.FirstOrDefault(a =>
+                    a.Id == r.AccountId && a.LocalSimApproved &&
+                    a.Status != PropRotation.Core.AccountStatus.Closed);
+                if (record == null)
+                {
+                    FailRestartRecovery("Missing approved local SIM mapping for " + r.Id);
+                    return false;
+                }
+                Account account = FindAccount(record.BrokerAccountId);
+                if (!IsLocalSim(account))
+                {
+                    // NT8 may enumerate the account before the data/broker
+                    // connection comes up. Do not arm, submit, or silently
+                    // clear reservations while waiting for real evidence.
+                    armed = false;
+                    engine.SuspendSimulation();
+                    LastMessage = "WAITING FOR SIM CONNECTION / BROKER SNAPSHOT: " +
+                        record.BrokerAccountId;
+                    return false;
+                }
+                try
+                {
+                    TradeSession session = AdoptProtectedOpenTrade(state, r, account);
+                    Subscribe(account);
+                    // Re-check the inventory after subscribing so an execution
+                    // delivered during startup cannot be silently overlooked.
+                    VerifyAdoptedInventory(session);
+                    sessions.Add(r.AccountId, session);
+                    armed = false; // no fresh entry until all exposure settles
+                    engine.SuspendSimulation();
+                    LastMessage = "RECOVERED: monitoring existing protected SIM trade " +
+                        r.Id + "; no orders submitted";
+                }
+                catch (Exception ex)
+                {
+                    FailRestartRecovery(r.Id + ": " + ex.Message);
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private void FailRestartRecovery(string reason)
+        {
+            armed = false;
+            engine.SetGlobalKill(true); // disables auto-run until human review
+            LastMessage = "HARD STOP / RESTART RECONCILIATION: " + reason;
+        }
+
+        private static bool WorkingProtection(Order order)
+        {
+            return order != null &&
+                (order.OrderState == OrderState.Working ||
+                 order.OrderState == OrderState.Accepted);
+        }
+
+        private static bool SameInstrument(Order order, string fullName)
+        {
+            return order != null && order.Instrument != null &&
+                String.Equals(order.Instrument.FullName, fullName,
+                    StringComparison.Ordinal);
+        }
+
+        private static bool SameInstrument(Position position, string fullName)
+        {
+            return position != null && position.Instrument != null &&
+                String.Equals(position.Instrument.FullName, fullName,
+                    StringComparison.Ordinal);
+        }
+
+        private static void VerifyAdoptedInventory(TradeSession session)
+        {
+            ObservedAccount snap = ReadOnlyAccountTelemetry.Snapshot(
+                ReadOnlyAccountTelemetry.Key(session.Account));
+            if (!snap.CandidateLocalSim || !snap.SnapshotRead ||
+                snap.Positions != 1 || snap.WorkingOrders != 2 ||
+                snap.UnknownOrders != 0 || !snap.OrderFeedConnected ||
+                !snap.PriceFeedConnected)
+                throw new InvalidOperationException(
+                    "Broker inventory is not exactly one position and two known working orders");
+            Position[] positions;
+            Order[] orders;
+            lock(session.Account.Positions)
+                positions = session.Account.Positions.Where(p =>
+                    p.MarketPosition != MarketPosition.Flat && p.Quantity != 0)
+                    .ToArray();
+            lock(session.Account.Orders)
+                orders = session.Account.Orders.Where(o =>
+                    !OrderTerminal(o)).ToArray();
+            if (positions.Length != 1 ||
+                positions[0].Quantity != session.Reservation.Contracts ||
+                positions[0].MarketPosition !=
+                    (session.Signal.Direction == TradeSide.Long
+                        ? MarketPosition.Long : MarketPosition.Short) ||
+                !SameInstrument(positions[0], session.Instrument.FullName) ||
+                orders.Length != 2 ||
+                !orders.Contains(session.Brackets[0].Stop) ||
+                !orders.Contains(session.Brackets[0].Target) ||
+                !WorkingProtection(session.Brackets[0].Stop) ||
+                !WorkingProtection(session.Brackets[0].Target))
+                throw new InvalidOperationException(
+                    "Open position or broker OCO changed during restart");
+        }
+
+        private TradeSession AdoptProtectedOpenTrade(EngineState state,
+            Reservation r, Account account)
+        {
+            AccountRecord record = state.Accounts.Single(a => a.Id == r.AccountId);
+            EntryProtectionRecord p = state.ExecutionProtection.SingleOrDefault(x =>
+                x.ReservationId == r.Id && x.AccountId == r.AccountId);
+            if (p == null || p.StartingCash <= 0m ||
+                !p.Protected || p.FilledContracts != r.Contracts ||
+                p.RequestedContracts != r.Contracts || r.Contracts < 1 ||
+                r.State != ReservationState.Filled ||
+                r.RoutineSessionClose || p.Lifecycle != EntryLifecycle.Filled ||
+                String.IsNullOrWhiteSpace(p.Instrument) ||
+                String.IsNullOrWhiteSpace(p.BrokerEntryId) ||
+                String.IsNullOrWhiteSpace(r.BrokerOrderId) ||
+                String.IsNullOrWhiteSpace(p.StopOrderId) ||
+                String.IsNullOrWhiteSpace(p.TargetOrderId) ||
+                !String.Equals(p.BrokerEntryId,r.BrokerOrderId,
+                    StringComparison.Ordinal) ||
+                (r.Direction != TradeSide.Long && r.Direction != TradeSide.Short))
+                throw new InvalidOperationException(
+                    "Incomplete/legacy protection or cash ledger; manual review required");
+
+            ObservedAccount snap = ReadOnlyAccountTelemetry.Snapshot(
+                record.BrokerAccountId);
+            if (!snap.CandidateLocalSim || !snap.SnapshotRead ||
+                snap.UnknownOrders != 0 || snap.Positions != 1 ||
+                snap.WorkingOrders != 2)
+                throw new InvalidOperationException(
+                    "Broker is not verified as one open SIM position with one OCO pair");
+            Order[] orders;
+            Position[] positions;
+            lock(account.Orders) orders = account.Orders.ToArray();
+            lock(account.Positions) positions = account.Positions.Where(x =>
+                x.MarketPosition != MarketPosition.Flat && x.Quantity != 0)
+                .ToArray();
+            if (positions.Length != 1 || positions[0].Quantity != r.Contracts ||
+                !SameInstrument(positions[0],p.Instrument) ||
+                positions[0].MarketPosition != (r.Direction==TradeSide.Long
+                    ? MarketPosition.Long : MarketPosition.Short))
+                throw new InvalidOperationException("Position identity/quantity mismatch");
+
+            Order[] entries = orders.Where(o =>
+                o.Name == "PR-ENTRY-" + r.Id).ToArray();
+            Order[] stops = orders.Where(o =>
+                o.OrderId == p.StopOrderId).ToArray();
+            Order[] targets = orders.Where(o =>
+                o.OrderId == p.TargetOrderId).ToArray();
+            if (entries.Length != 1 || stops.Length != 1 ||
+                targets.Length != 1)
+                throw new InvalidOperationException(
+                    "One persisted entry and both exact broker order IDs required");
+            Order entry = entries[0], stop = stops[0], target = targets[0];
+            OrderAction entrySide=r.Direction==TradeSide.Long
+                ? OrderAction.Buy : OrderAction.SellShort;
+            OrderAction exitSide=r.Direction==TradeSide.Long
+                ? OrderAction.Sell : OrderAction.BuyToCover;
+            if (entry.OrderState != OrderState.Filled ||
+                entry.OrderId != p.BrokerEntryId ||
+                entry.OrderAction != entrySide ||
+                entry.OrderType != OrderType.Market ||
+                entry.Quantity != r.Contracts ||
+                !SameInstrument(entry,p.Instrument) ||
+                !WorkingProtection(stop) || !WorkingProtection(target) ||
+                stop.Name != "PR-STOP" || target.Name != "PR-TARGET" ||
+                stop.OrderType != OrderType.StopMarket ||
+                target.OrderType != OrderType.Limit ||
+                stop.OrderAction != exitSide || target.OrderAction != exitSide ||
+                stop.Quantity != r.Contracts || target.Quantity != r.Contracts ||
+                !SameInstrument(stop,p.Instrument) ||
+                !SameInstrument(target,p.Instrument) ||
+                String.IsNullOrWhiteSpace(stop.Oco) || stop.Oco != target.Oco)
+                throw new InvalidOperationException(
+                    "Broker entry / stop / target signatures do not match reservation");
+
+            // Exact original strategy stop/target separation, not a guessed
+            // entry price. No position repricing or protective orders created.
+            double gap = Math.Abs(target.LimitPrice - stop.StopPrice);
+            double expected = (double)(r.StopPoints+r.TargetPoints);
+            double tick = positions[0].Instrument.MasterInstrument.TickSize;
+            bool sidesCorrect = r.Direction == TradeSide.Long
+                ? stop.StopPrice < target.LimitPrice
+                : stop.StopPrice > target.LimitPrice;
+            if (stop.StopPrice <= 0 || target.LimitPrice <= 0 ||
+                expected <= 0 || tick <= 0 || !sidesCorrect ||
+                Math.Abs(gap-expected) > 2*tick)
+                throw new InvalidOperationException(
+                    "Protective stop/target prices differ from original strategy distances");
+
+            return new TradeSession {
+                LocalAccountId=r.AccountId, Account=account,
+                Instrument=positions[0].Instrument,
+                Reservation=r, Entry=entry, Protection=p,
+                StartingCash=p.StartingCash, LastProgressUtc=DateTime.UtcNow,
+                RecoveredFromRestart=true,
+                Signal=new TradeSignal {
+                    Id=r.SignalId, Instrument=p.Instrument, ExposureGroup=r.ExposureGroup,
+                    TradingDay=r.TradingDay, Direction=r.Direction,
+                    StopPoints=r.StopPoints, TargetPoints=r.TargetPoints,
+                    CreatedUtc=DateTime.UtcNow
+                },
+                Brackets=new List<Bracket> {
+                    new Bracket{ Stop=stop,Target=target,Quantity=r.Contracts }
+                }
+            };
+        }
+
         // Call from completed REALTIME strategy candle. No accounts may be
         // selected or risk computed from the strategy's own chart account.
         public void ReceiveSignal(TradeSignal source)
@@ -788,6 +1032,17 @@ namespace NinjaTrader.NinjaScript.AddOns
                 RequestSimFlatten(session, "SIM connection dropped");
                 return;
             }
+            if (session.RecoveredFromRestart && !session.FlattenRequested &&
+                session.ExitedContracts == 0)
+            {
+                try { VerifyAdoptedInventory(session); }
+                catch (Exception ex)
+                {
+                    RequestSimFlatten(session,
+                        "Restored bracket/position no longer matches: " + ex.Message);
+                    return;
+                }
+            }
             if (!session.FlattenRequested && EasternClock() >= 155800)
             {
                 RequestSimFlatten(session, "15:58 ET scheduled SIM flatten", true);
@@ -876,6 +1131,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (disposed) return;
                 try
                 {
+                    if (!RestorePersistedSessions()) return;
                     RefreshBrokerStates();
                     if (engine.Snapshot().GlobalKill) armed = false;
                 }
