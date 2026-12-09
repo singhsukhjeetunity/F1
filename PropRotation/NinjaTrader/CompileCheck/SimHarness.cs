@@ -283,8 +283,8 @@ namespace PropRotation.CompileCheck
                             scroll.VerticalScrollBarVisibility ==
                                 ScrollBarVisibility.Auto &&
                             scroll.HorizontalScrollBarVisibility ==
-                                ScrollBarVisibility.Auto,
-                            "each tab supports vertical and horizontal scrolling");
+                                ScrollBarVisibility.Disabled,
+                            "each tab scrolls vertically without horizontal overflow");
                     }
                     var windowType = typeof(PropRotationManagerWindow);
                     var flags = BindingFlags.NonPublic | BindingFlags.Instance;
