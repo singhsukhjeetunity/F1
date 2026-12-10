@@ -130,6 +130,12 @@ namespace PropRotation.CompileCheck
                 "no unprotected working order remains after OCO exit");
             Verify(winner ? account.Cash > 25000.0 : account.Cash < 25000.0,
                 "realized SIM cash is used, not guessed payoff");
+            Reservation settled=engine.Snapshot().Reservations.Single(r =>
+                r.AccountId=="REG-"+account.Name);
+            Verify(settled.VerifiedLocalSimPnl &&
+                (winner ? settled.VerifiedLocalSimNetPnl>0m :
+                    settled.VerifiedLocalSimNetPnl<0m),
+                "SIM losing fills are recorded as verified losses, never mistaken for passes");
         }
 
         private static void TestScheduledFlattenRollover()
