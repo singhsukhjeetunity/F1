@@ -1029,6 +1029,82 @@ namespace NinjaTrader.NinjaScript.AddOns
                 Palette("#EF4444");
         }
 
+        // Lifecycle is separate from broker routing readiness.
+        // Passing the cash target alone is NOT passing the evaluation.
+        private static void Lifecycle(EngineState state, AccountRecord a,
+            FirmProfile p, out string label, out string reason, out Brush color)
+        {
+            if (a.Status == AccountStatus.Failed)
+            {
+                label = "●  FAILED";
+                reason = "Local SIM drawdown / loss threshold breached. No further trades.";
+                color = Palette("#EF4444");
+                return;
+            }
+            if (a.Status == AccountStatus.PassedReview)
+            {
+                label = "●  PASSED";
+                reason = "SIM target, minimum days and consistency verified. "
+                    + "Trading paused; real prop-firm approval not implied.";
+                color = Palette("#22C55E");
+                return;
+            }
+            if (a.Status == AccountStatus.PayoutReview)
+            {
+                label = "●  PAYOUT READY";
+                reason = "SIM payout review milestone reached; actual payout not confirmed.";
+                color = Palette("#22C55E");
+                return;
+            }
+            label = "●  IN PROGRESS";
+            color = Palette("#B8C2CC");
+            if (p == null)
+            {
+                reason = "No active firm template.";
+                return;
+            }
+            if (a.Stage == AccountStage.Funded)
+            {
+                reason = "Funded SIM cycle: " +
+                    a.PayoutCycleQualifyingDays + "/" + p.ProfitableDaysForPayout +
+                    " qualified days; profit " +
+                    a.PayoutCycleProfit.ToString("C0") +
+                    ". Payout readiness checked at day close.";
+                return;
+            }
+            decimal profit = AccountRules.EvalProfit(a);
+            decimal ratio = AccountRules.ConsistencyRatio(a, true);
+            int days = AccountRules.EvaluationDayCount(a, true);
+            reason = "SIM profit " + profit.ToString("C0") + "/" +
+                p.EvaluationProfitTarget.ToString("C0") +
+                " · Days " + days + "/" + p.MinimumTradingDays +
+                " · Largest-day share " +
+                (ratio == Decimal.MaxValue ? "N/A" : ratio.ToString("P0")) +
+                " (max " + p.ConsistencyLimit.ToString("P0") + "). "
+                + "Balance over target alone does not count as a pass.";
+        }
+
+        private static void AddLifecycleColumn(DataGrid table)
+        {
+            var cell = new DataTemplate();
+            var text = new FrameworkElementFactory(typeof(TextBlock));
+            text.SetBinding(TextBlock.TextProperty, new Binding("LifecycleLabel"));
+            text.SetBinding(TextBlock.ForegroundProperty,
+                new Binding("LifecycleBrush"));
+            text.SetBinding(FrameworkElement.ToolTipProperty,
+                new Binding("LifecycleReason"));
+            text.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+            text.SetValue(TextBlock.FontSizeProperty, 12.0);
+            text.SetValue(TextBlock.VerticalAlignmentProperty,
+                VerticalAlignment.Center);
+            cell.VisualTree = text;
+            table.Columns.Add(new DataGridTemplateColumn {
+                Header="Progress", CellTemplate=cell,
+                Width=new DataGridLength(125),
+                MinWidth=105
+            });
+        }
+
         private static void AddAccountColumn(DataGrid table, string title,
             string binding, double width)
         {
@@ -1047,7 +1123,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             var panel = Page();
             panel.Children.Add(Note("Select an account and template. "
                 +"Green: trading ready  •  Orange: trading with an alert  •  "
-                +"Red: not trading. Hover over the dot for details."));
+                +"Grey: daily limit  •  Blue: milestone  •  Red: problem. "
+                +"Progress has separate pass/fail colors."));
             var tools = new WrapPanel { Margin = new Thickness(4) };
             firmChoice.Width = 160;
             firmChoice.Margin = new Thickness(4);
@@ -1100,6 +1177,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             AddAccountColumn(accountsGrid, "Template", "Template", 185);
             AddAccountColumn(accountsGrid, "Stage", "Stage", 92);
             AddAccountColumn(accountsGrid, "Status", "Status", 90);
+            AddLifecycleColumn(accountsGrid);
             AddAccountColumn(accountsGrid, "Balance", "Balance", 135);
             AddAccountColumn(accountsGrid, "Trades today", "DailyTrades", 95);
             AddAccountColumn(accountsGrid, "Positions", "OpenPositions", 86);
@@ -1159,6 +1237,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             AddAccountColumn(reservationsGrid, "Side", "Side", 75);
             AddAccountColumn(reservationsGrid, "Qty", "Contracts", 60);
             AddAccountColumn(reservationsGrid, "Risk $", "CashRisk", 90);
+            AddAccountColumn(reservationsGrid, "P&L", "NetPnl", 90);
             AddAccountColumn(reservationsGrid, "Status", "State", 125);
             AddAccountColumn(reservationsGrid, "Note", "Note", 350);
             reservationsGrid.MinHeight = 215;
@@ -2187,6 +2266,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string HealthLabel { get; set; }
             public string HealthReason { get; set; }
             public Brush HealthBrush { get; set; }
+            public string LifecycleLabel { get; set; }
+            public string LifecycleReason { get; set; }
+            public Brush LifecycleBrush { get; set; }
             public string BrokerAccount { get; set; }
             public string Template { get; set; }
             public string Firm { get; set; }
@@ -2216,6 +2298,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string Side { get; set; }
             public int Contracts { get; set; }
             public decimal CashRisk { get; set; }
+            public string NetPnl { get; set; }
             public string State { get; set; }
             public string Note { get; set; }
         }
