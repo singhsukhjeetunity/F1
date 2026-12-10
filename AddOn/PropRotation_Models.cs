@@ -200,6 +200,9 @@ namespace PropRotation.Core
         public bool DailyLossLimitSettingConfirmed { get; set; }
         public decimal DailyPnl { get; set; }
         public int TodayTradeCount { get; set; }
+        // Unlike submitted trade slots, this counts only fully settled
+        // executions. A cancelled entry cannot earn a qualifying day.
+        public int TodayCompletedTrades { get; set; }
         public string TradingDay { get; set; }
         public decimal DayNetProfit { get; set; }
         public int TradingDays { get; set; }
