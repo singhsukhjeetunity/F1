@@ -289,9 +289,17 @@ namespace PropRotation.Simulation
                     EngineState after=engine.Snapshot();
                     AccountRecord updated=after.Accounts.Single();
                     if(caseId==0)
+                    {
                         Assert(updated.Status==AccountStatus.PassedReview &&
                             !updated.ManuallyEnabled,
                             "SIM evaluation pauses on third eligible verified flat close");
+                        bool resumed=false;
+                        try { engine.ApproveLocalSimAccount(a.Id, true); resumed=true; }
+                        catch (InvalidOperationException) { }
+                        Assert(!resumed &&
+                            engine.Snapshot().Accounts.Single().Status==AccountStatus.PassedReview,
+                            "Resume Selected cannot reactivate a passed evaluation");
+                    }
                     else if(caseId==1)
                         Assert(updated.Status==AccountStatus.Active,
                             "target cannot pass SIM before 3 qualified trading days");
