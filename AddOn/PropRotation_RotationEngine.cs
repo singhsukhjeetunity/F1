@@ -554,9 +554,14 @@ namespace PropRotation.Core
                 AccountRecord a = Find(draft, accountId);
                 if (approved && (!a.BrokerReconciled || !a.BrokerDataAuthoritative
                     || a.OpenPositions != 0 || a.WorkingOrders != 0
-                    || a.Status == AccountStatus.Closed || a.Status == AccountStatus.Failed))
+                    || a.Status == AccountStatus.Closed || a.Status == AccountStatus.Failed
+                    || a.Status == AccountStatus.PassedReview
+                    || a.Status == AccountStatus.PayoutReview
+                    || (a.Stage == AccountStage.Evaluation &&
+                        AccountRules.CanPassEvaluation(a,
+                            AccountRules.ProfileFor(draft, a), true))))
                     throw new InvalidOperationException(
-                        "First reconcile a clean, connected LOCAL SIM account");
+                        "Cannot resume failed/passed/payout-ready SIM; milestone review required");
                 a.LocalSimApproved = approved;
                 a.Status = approved ? AccountStatus.Active : AccountStatus.Paused;
                 a.ManuallyEnabled = approved;
