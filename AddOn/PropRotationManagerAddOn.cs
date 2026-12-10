@@ -1089,6 +1089,30 @@ namespace NinjaTrader.NinjaScript.AddOns
                 + "Balance over target alone does not count as a pass.";
         }
 
+        private static string AccountDetail(AccountRecord a, FirmProfile p,
+            string readiness)
+        {
+            if (a.Status == AccountStatus.PassedReview)
+                return "SIM passed · review";
+            if (a.Status == AccountStatus.PayoutReview)
+                return "Payout review";
+            if (a.Status == AccountStatus.Failed)
+                return "Failed · drawdown";
+            if (a.Stage == AccountStage.Evaluation && p != null &&
+                AccountRules.EvalProfit(a) >= p.EvaluationProfitTarget)
+            {
+                int days=AccountRules.EvaluationDayCount(a, true);
+                decimal consistency=AccountRules.ConsistencyRatio(a, true);
+                if (days < p.MinimumTradingDays)
+                    return "Target met · days " + days + "/" + p.MinimumTradingDays;
+                if (consistency > p.ConsistencyLimit)
+                    return "Target met · consistency " + consistency.ToString("P0") +
+                        " > " + p.ConsistencyLimit.ToString("P0");
+                return "Target met · review";
+            }
+            return readiness;
+        }
+
         private static void AddLifecycleColumn(DataGrid table)
         {
             var cell = new DataTemplate();
@@ -1187,7 +1211,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             AddAccountColumn(accountsGrid, "Trades today", "DailyTrades", 95);
             AddAccountColumn(accountsGrid, "Positions", "OpenPositions", 86);
             AddAccountColumn(accountsGrid, "Orders", "WorkingOrders", 76);
-            AddAccountColumn(accountsGrid,"Details","HealthReason",145);
+            AddAccountColumn(accountsGrid,"Details","Detail",165);
             panel.Children.Add(accountsGrid);
 
             firmChoice.SelectionChanged += (sender, args) =>
@@ -2169,6 +2193,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     AccountId = a.Id,
                     HealthLabel = level,
                     HealthReason = reason,
+                    Detail = AccountDetail(a,p,reason),
                     HealthBrush = dot,
                     LifecycleLabel = lifecycleLabel,
                     LifecycleReason = lifecycleReason,
@@ -2308,6 +2333,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string AccountId { get; set; }
             public string HealthLabel { get; set; }
             public string HealthReason { get; set; }
+            public string Detail { get; set; }
             public Brush HealthBrush { get; set; }
             public string LifecycleLabel { get; set; }
             public string LifecycleReason { get; set; }
