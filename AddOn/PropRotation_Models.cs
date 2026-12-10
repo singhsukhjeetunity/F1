@@ -274,6 +274,10 @@ namespace PropRotation.Core
         public decimal TargetPoints { get; set; }
         public decimal FilledQuantity { get; set; }
         public string BrokerOrderId { get; set; }
+        // Populated ONLY after verified broker-flat + terminal protective OCO
+        // settlement. Old XML records remain explicitly P&L unverified.
+        public bool VerifiedLocalSimPnl { get; set; }
+        public decimal VerifiedLocalSimNetPnl { get; set; }
         // A recovered-flat historical trade has UNKNOWN trade-level P&L.
         // Never count it as a verified completed trade or a payout.
         public string ReconciliationNote { get; set; }
