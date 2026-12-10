@@ -320,6 +320,10 @@ namespace PropRotation.Simulation
             account.LargestProfitDay=550m;
             account.LastBrokerUpdateUtc=Day1;
             saved.Accounts.Add(account);
+            saved.Reservations.Add(new Reservation {
+                Id="already-completed",AccountId=account.Id,
+                TradingDay=account.TradingDay,State=ReservationState.Completed
+            });
             using (var engine=new RotationEngine(new MemoryStore(saved)))
             {
                 engine.ReconcileLocalSim(new LocalSimulationSnapshot {
@@ -333,6 +337,36 @@ namespace PropRotation.Simulation
                     AccountStatus.PassedReview &&
                     !engine.Snapshot().Accounts.Single().ManuallyEnabled,
                     "previously eligible local SIM paused after verified flat refresh");
+            }
+            // A reserved/cancelled entry is NOT a completed trading day.
+            var empty=DefaultProfiles.CreateSimulationDefaults();
+            var cancelled=Account("CANCELLED-SLOT",balance:26500m);
+            cancelled.Status=AccountStatus.Active;
+            cancelled.ManuallyEnabled=true;
+            cancelled.LocalSimApproved=true;
+            cancelled.TradingDay="2026-06-03";
+            cancelled.TradingDays=2;
+            cancelled.TodayTradeCount=1;
+            cancelled.DayNetProfit=0m;
+            cancelled.LargestProfitDay=550m;
+            cancelled.LastBrokerUpdateUtc=Day1;
+            empty.Accounts.Add(cancelled);
+            empty.Reservations.Add(new Reservation {
+                Id="cancelled-unfilled",AccountId=cancelled.Id,
+                TradingDay=cancelled.TradingDay,State=ReservationState.Cancelled
+            });
+            using (var engine=new RotationEngine(new MemoryStore(empty)))
+            {
+                engine.ReconcileLocalSim(new LocalSimulationSnapshot {
+                    AccountId=cancelled.BrokerAccountId,
+                    AsOfUtc=DateTime.UtcNow,
+                    Connected=true,Complete=true,LocalSimulatorVerified=true,
+                    Cash=26500m,Equity=26500m,Positions=0,WorkingOrders=0,
+                    UnknownOrders=0,PositionSide=TradeSide.Flat
+                });
+                Assert(engine.Snapshot().Accounts.Single().Status ==
+                    AccountStatus.Active,
+                    "cancelled order does not count as the third evaluation trading day");
             }
         }
 
