@@ -490,6 +490,17 @@ namespace PropRotation.Core
                     a.ManuallyEnabled = false;
                     runtimeArmed = false;
                 }
+                else if (snap.Positions == 0 && snap.WorkingOrders == 0 &&
+                    !draft.Reservations.Any(r => r.AccountId == a.Id &&
+                        r.State != ReservationState.Completed &&
+                        r.State != ReservationState.Cancelled &&
+                        r.State != ReservationState.RecoveredFlat))
+                {
+                    // Backfill accounts already eligible under their saved
+                    // firm template. Do not treat unsettled SIM cash as
+                    // evidence of a passed evaluation.
+                    PauseVerifiedLocalSimMilestones(a, profile);
+                }
                 Commit(draft);
             }
         }
@@ -596,7 +607,14 @@ namespace PropRotation.Core
                     runtimeArmed = false;
                 }
                 r.State = ReservationState.Completed;
+                r.VerifiedLocalSimPnl = true;
+                r.VerifiedLocalSimNetPnl = netCashPnl;
                 draft.CompletedTrades++;
+                // Broker cash + flat position + terminal OCO were already
+                // verified. Do not wait until tomorrow to pause a SIM that
+                // now satisfies target, trading days AND consistency.
+                if (profile != null)
+                    PauseVerifiedLocalSimMilestones(a, profile);
                 Commit(draft);
             }
         }
@@ -875,6 +893,28 @@ namespace PropRotation.Core
                 }
                 Commit(draft);
             }
+        }
+
+        // SIM milestones are not real prop-firm confirmations. They exclude
+        // these accounts from further rotation immediately after a VERIFIED
+        // flat settlement, while leaving other accounts and feed active.
+        private static void PauseVerifiedLocalSimMilestones(
+            AccountRecord a, FirmProfile profile)
+        {
+            if (a == null || profile == null ||
+                a.Status == AccountStatus.Failed ||
+                a.Status == AccountStatus.Closed ||
+                a.Status == AccountStatus.PassedReview ||
+                a.Status == AccountStatus.PayoutReview)
+                return;
+            if (a.Stage == AccountStage.Evaluation &&
+                AccountRules.CanPassEvaluation(a, profile, true))
+            {
+                a.Status = AccountStatus.PassedReview;
+                a.ManuallyEnabled = false;
+            }
+            // Funded payout prerequisites are still checked at firm-day
+            // finalization, never guessed from an intraday snapshot.
         }
 
         private static void FinalizePreviousDay(AccountRecord a, FirmProfile p)
