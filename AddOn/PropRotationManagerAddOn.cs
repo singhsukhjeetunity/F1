@@ -989,6 +989,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 a.Status==AccountStatus.Closed ||
                 (p!=null && a.Equity>0 && a.Equity<=a.DrawdownFloor))
             { condition="Blocked";detail="Loss limit or closed account"; }
+            else if(a.Status==AccountStatus.PassedReview ||
+                a.Status==AccountStatus.PayoutReview)
+            { condition="Milestone";detail="SIM milestone reached; review required, no new trades"; }
             else if(broker==null || !broker.SnapshotRead)
             { condition="Blocked";detail="Broker snapshot unavailable / disconnected"; }
             else if(broker.UnknownOrders!=0)
@@ -1016,7 +1019,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             else if(a.DailyLossLimit>0 && a.DailyPnl<=-a.DailyLossLimit)
             { condition="Blocked";detail="Daily loss limit reached"; }
             else if(a.TodayTradeCount>=state.Settings.TradesPerAccountPerDay)
-            { condition="Blocked";detail="Daily trade cap reached"; }
+            { condition="DailyDone";detail="Daily trade cap reached (normal); resets next session"; }
             else if(a.FrozenScalingMicroContracts<=0 ||
                 a.BrokerPermittedMicroContracts<=0)
             { condition="Blocked";detail="No available contract allocation"; }
@@ -1026,6 +1029,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             reason=detail;
             brush=condition=="Ready" ? Palette("#22C55E") :
                 condition=="Warning" ? Palette("#F59E0B") :
+                condition=="DailyDone" ? Palette("#94A3B8") :
+                condition=="Milestone" ? Palette("#60A5FA") :
                 Palette("#EF4444");
         }
 
@@ -2154,14 +2159,20 @@ namespace NinjaTrader.NinjaScript.AddOns
                 bool verified = a.BrokerConnected && a.BrokerReconciled
                     && a.BrokerDataAuthoritative;
                 string level,reason;
-                Brush dot;
+                Brush dot, lifecycleBrush;
+                string lifecycleLabel, lifecycleReason;
                 Health(s,a,p,observed,running,out level,out reason,out dot);
+                Lifecycle(s,a,p,out lifecycleLabel,out lifecycleReason,
+                    out lifecycleBrush);
                 rows.Add(new AccountRow
                 {
                     AccountId = a.Id,
                     HealthLabel = level,
                     HealthReason = reason,
                     HealthBrush = dot,
+                    LifecycleLabel = lifecycleLabel,
+                    LifecycleReason = lifecycleReason,
+                    LifecycleBrush = lifecycleBrush,
                     BrokerAccount = a.BrokerAccountId.Split(':').Last().Trim(),
                     Template = FirmTemplateCatalog.Display(p),
                     Firm = p == null ? "UNKNOWN" : p.Firm,
@@ -2222,14 +2233,27 @@ namespace NinjaTrader.NinjaScript.AddOns
             AccountRow previous = rows.FirstOrDefault(x => x.AccountId == selected);
             if (previous != null) accountsGrid.SelectedItem = previous;
             accountsSummary.Text = rows.Count + " accounts  •  " +
-                s.Accounts.Count(a => a.LocalSimApproved &&
-                    a.Status == AccountStatus.Active) + " SIM ready";
-            rotationSummary.Text = "Trades tracked  " + s.Reservations.Count
-                + "     •     Signals  " +
-                (s.SignalAudit == null ? 0 : s.SignalAudit.Count)
-                + "     •     Recovered / P&L unverified  " +
+                s.Accounts.Count(a => a.Status == AccountStatus.PassedReview) +
+                " passed  •  " +
+                s.Accounts.Count(a => a.Status == AccountStatus.Failed) +
+                " failed  •  " +
+                rows.Count(x => x.LifecycleLabel.Contains("IN PROGRESS")) +
+                " in progress";
+            rotationSummary.Text = "Trades tracked  " + s.Reservations.Count +
+                "     •     Verified wins  " +
                 s.Reservations.Count(r =>
-                    r.State == ReservationState.RecoveredFlat);
+                    r.VerifiedLocalSimPnl && r.VerifiedLocalSimNetPnl>0m) +
+                "     •     Verified losses  " +
+                s.Reservations.Count(r =>
+                    r.VerifiedLocalSimPnl && r.VerifiedLocalSimNetPnl<0m) +
+                "     •     Flat  " +
+                s.Reservations.Count(r =>
+                    r.VerifiedLocalSimPnl && r.VerifiedLocalSimNetPnl==0m) +
+                "     •     Unverified  " +
+                s.Reservations.Count(r =>
+                    r.State == ReservationState.RecoveredFlat ||
+                    (r.State == ReservationState.Completed &&
+                    !r.VerifiedLocalSimPnl));
             reservationsGrid.ItemsSource = s.Reservations
                 .OrderByDescending(x => x.ReservedUtc).Take(100)
                 .Select(x => new ReservationRow
@@ -2242,6 +2266,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                     Side = x.Direction.ToString(),
                     Contracts = x.Contracts,
                     CashRisk = x.CashRisk,
+                    NetPnl = x.VerifiedLocalSimPnl
+                        ? x.VerifiedLocalSimNetPnl.ToString("+0.00;-0.00;0.00")
+                        : "—",
                     State = x.State.ToString(),
                     Note = x.ReconciliationNote
                 }).ToList();
