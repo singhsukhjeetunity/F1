@@ -58,7 +58,7 @@ namespace PropRotation.Core
             bool includeCurrentCompletedDay)
         {
             return a.TradingDays +
-                (includeCurrentCompletedDay && a.TodayTradeCount > 0 ? 1 : 0);
+                (includeCurrentCompletedDay && a.TodayCompletedTrades > 0 ? 1 : 0);
         }
 
         public static decimal ConsistencyRatio(AccountRecord a,
@@ -67,7 +67,7 @@ namespace PropRotation.Core
             decimal profit = EvalProfit(a);
             if (profit <= 0) return Decimal.MaxValue;
             decimal largest = Math.Max(0m, a.LargestProfitDay);
-            if (includeCurrentCompletedDay && a.TodayTradeCount > 0)
+            if (includeCurrentCompletedDay && a.TodayCompletedTrades > 0)
                 largest = Math.Max(largest, a.DayNetProfit);
             return largest / profit;
         }
