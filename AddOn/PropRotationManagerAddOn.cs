@@ -2209,26 +2209,37 @@ namespace NinjaTrader.NinjaScript.AddOns
             int readyCount=rows.Count(x=>x.HealthLabel=="Ready");
             int warningCount=rows.Count(x=>x.HealthLabel=="Warning");
             int blockedCount=rows.Count(x=>x.HealthLabel=="Blocked");
+            int doneCount=rows.Count(x=>x.HealthLabel=="DailyDone");
+            int milestoneCount=rows.Count(x=>x.HealthLabel=="Milestone");
             bool tradingReady=running && (readyCount>0 || warningCount>0);
+            bool dayComplete=running && rows.Count>0 &&
+                readyCount==0 && warningCount==0 && blockedCount==0 &&
+                (doneCount+milestoneCount)==rows.Count;
             bool hasAlert=stale>0 || warningCount>0 || blockedCount>0;
             status.Foreground = tradingReady
                 ? (hasAlert ? Palette("#F59E0B") : Palette("#22C55E"))
-                : Palette("#EF4444");
+                : dayComplete ? Palette("#A8B4C1") :
+                    (s.AutoRunRequested && !running ? Palette("#F59E0B")
+                        : Palette("#EF4444"));
             status.Text = tradingReady
                 ? "●  TRADING  •  " + readyCount + " ready / " +
                     warningCount + " managing / " + blockedCount +
                     " unavailable  •  LOCAL SIM ONLY"
-                : s.AutoRunRequested
-                    ? "●  WATCHDOG RECOVERY  •  " +
-                        (PropRotationManagerAddOn.SharedWatchdog == null
-                            ? "Waiting for account/feed reconciliation"
-                            : PropRotationManagerAddOn.SharedWatchdog.Status)
-                    : running
-                        ? "●  NOT ROUTING  •  No account currently available for a new trade"
-                        : stale>0
-                            ? "●  STOPPED  •  " + stale +
-                                " old SIM trades require recovery"
-                            : "●  STOPPED  •  Press Start Trading to enable LOCAL SIM";
+                : dayComplete
+                    ? "●  DAILY ROUTING COMPLETE  •  " + doneCount +
+                        " daily caps / " + milestoneCount +
+                        " milestones  •  watchdog monitoring (normal)"
+                    : s.AutoRunRequested
+                        ? "●  WATCHDOG ON  •  " +
+                            (PropRotationManagerAddOn.SharedWatchdog == null
+                                ? "Waiting for account/feed reconciliation"
+                                : PropRotationManagerAddOn.SharedWatchdog.Status)
+                        : running
+                            ? "●  NO ELIGIBLE SIM ACCOUNTS  •  Check Progress and Details"
+                            : stale>0
+                                ? "●  STOPPED  •  " + stale +
+                                    " old SIM trades require recovery"
+                                : "●  STOPPED  •  Press Start Trading to enable LOCAL SIM";
             accountsGrid.ItemsSource = rows;
             AccountRow previous = rows.FirstOrDefault(x => x.AccountId == selected);
             if (previous != null) accountsGrid.SelectedItem = previous;
