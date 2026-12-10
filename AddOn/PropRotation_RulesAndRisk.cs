@@ -51,19 +51,36 @@ namespace PropRotation.Core
                 : Math.Max(0m, EvalProfit(a) / p.EvaluationProfitTarget);
         }
 
-        public static decimal ConsistencyRatio(AccountRecord a)
+        // A completed, verified, flat local SIM trade can be the last trade
+        // of a qualifying day. Count its day exactly once while the calendar
+        // rollover has not yet finalized it. Never count an open position.
+        public static int EvaluationDayCount(AccountRecord a,
+            bool includeCurrentCompletedDay)
+        {
+            return a.TradingDays +
+                (includeCurrentCompletedDay && a.TodayTradeCount > 0 ? 1 : 0);
+        }
+
+        public static decimal ConsistencyRatio(AccountRecord a,
+            bool includeCurrentCompletedDay = false)
         {
             decimal profit = EvalProfit(a);
             if (profit <= 0) return Decimal.MaxValue;
-            return Math.Max(0m, a.LargestProfitDay) / profit;
+            decimal largest = Math.Max(0m, a.LargestProfitDay);
+            if (includeCurrentCompletedDay && a.TodayTradeCount > 0)
+                largest = Math.Max(largest, a.DayNetProfit);
+            return largest / profit;
         }
 
-        public static bool CanPassEvaluation(AccountRecord a, FirmProfile p)
+        public static bool CanPassEvaluation(AccountRecord a, FirmProfile p,
+            bool includeCurrentCompletedDay = false)
         {
-            return a.Stage == AccountStage.Evaluation
+            return p != null && a.Stage == AccountStage.Evaluation
                 && EvalProfit(a) >= p.EvaluationProfitTarget
-                && a.TradingDays >= p.MinimumTradingDays
-                && ConsistencyRatio(a) <= p.ConsistencyLimit
+                && EvaluationDayCount(a, includeCurrentCompletedDay)
+                    >= p.MinimumTradingDays
+                && ConsistencyRatio(a, includeCurrentCompletedDay)
+                    <= p.ConsistencyLimit
                 && a.OpenPositions == 0 && a.WorkingOrders == 0;
         }
 
