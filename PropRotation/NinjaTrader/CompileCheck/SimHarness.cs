@@ -481,9 +481,9 @@ namespace PropRotation.CompileCheck
                 "green dot only when SIM verified and fully ready");
             account.TodayTradeCount=state.Settings.TradesPerAccountPerDay;
             health.Invoke(null,args);
-            Verify((string)args[5]=="Blocked" &&
+            Verify((string)args[5]=="DailyDone" &&
                 ((string)args[6]).Contains("Daily trade"),
-                "red dot shows exhausted per-account daily trade cap");
+                "neutral dot shows normal per-account daily trade cap");
             snapshot.UnknownOrders=1;
             health.Invoke(null,args);
             Verify((string)args[5]=="Blocked" &&
@@ -495,6 +495,38 @@ namespace PropRotation.CompileCheck
             Verify((string)args[5]=="Blocked" &&
                 ((string)args[6]).Contains("LOCAL SIM"),
                 "external broker never gets false green status");
+        }
+
+        private static void TestIndependentLifecycleBadges()
+        {
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            var p=state.Firms.First(x=>x.AccountSize==25000 && x.Reviewed);
+            var a=new AccountRecord{
+                Id="test-lifecycle",ProfileId=p.Id,
+                Stage=AccountStage.Evaluation,
+                Status=PropRotation.Core.AccountStatus.Active,
+                InitialBalance=25000m,Balance=26500m,Equity=26500m,
+                DrawdownFloor=24000m,TradingDays=2,
+                TodayTradeCount=1,DayNetProfit=400m,
+                LargestProfitDay=550m
+            };
+            var method=typeof(PropRotationManagerWindow).GetMethod(
+                "Lifecycle",BindingFlags.NonPublic|BindingFlags.Static);
+            Verify(method!=null,"separate colored lifecycle status classifier exists");
+            object[] args={state,a,p,null,null,null};
+            method.Invoke(null,args);
+            Verify(((string)args[3]).Contains("IN PROGRESS") &&
+                ((string)args[4]).Contains("Largest-day share"),
+                "profit over target alone cannot masquerade as a SIM pass");
+            a.Status=PropRotation.Core.AccountStatus.PassedReview;
+            method.Invoke(null,args);
+            Verify(((string)args[3]).Contains("PASSED") &&
+                ((string)args[4]).Contains("paused"),
+                "verified SIM pass has a distinct green milestone");
+            a.Status=PropRotation.Core.AccountStatus.Failed;
+            method.Invoke(null,args);
+            Verify(((string)args[3]).Contains("FAILED"),
+                "failed SIM has distinct red lifecycle status");
         }
 
         private static void TestManagerOwnedChartlessSource()
@@ -970,6 +1002,7 @@ namespace PropRotation.CompileCheck
                 CheckTemplatePicker();
                 TestManagerOwnedChartlessSource();
                 TestAccountHealthDots();
+                TestIndependentLifecycleBadges();
                 TestReferenceSim103AndTemplateEdit();
                 TestHistoricalFlatRecovery();
                 TestScheduledFlattenRollover();
