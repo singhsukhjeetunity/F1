@@ -2228,9 +2228,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 : dayComplete
                     ? "●  DAILY ROUTING COMPLETE  •  " + doneCount +
                         " daily caps / " + milestoneCount +
-                        " milestones  •  watchdog monitoring (normal)"
+                        " milestones  •  auto-recovery on"
                     : s.AutoRunRequested
-                        ? "●  WATCHDOG ON  •  " +
+                        ? "●  AUTO-RECOVERY ON  •  " +
                             (PropRotationManagerAddOn.SharedWatchdog == null
                                 ? "Waiting for account/feed reconciliation"
                                 : PropRotationManagerAddOn.SharedWatchdog.Status)
@@ -2260,11 +2260,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                 "     •     Flat  " +
                 s.Reservations.Count(r =>
                     r.VerifiedLocalSimPnl && r.VerifiedLocalSimNetPnl==0m) +
-                "     •     Unverified  " +
+                "     •     Historical P&L not stored  " +
                 s.Reservations.Count(r =>
-                    r.State == ReservationState.RecoveredFlat ||
-                    (r.State == ReservationState.Completed &&
-                    !r.VerifiedLocalSimPnl));
+                    r.State == ReservationState.Completed &&
+                    !r.VerifiedLocalSimPnl) +
+                "     •     Recovery P&L unknown  " +
+                s.Reservations.Count(r =>
+                    r.State == ReservationState.RecoveredFlat);
             reservationsGrid.ItemsSource = s.Reservations
                 .OrderByDescending(x => x.ReservedUtc).Take(100)
                 .Select(x => new ReservationRow
@@ -2281,7 +2283,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                         ? x.VerifiedLocalSimNetPnl.ToString("+0.00;-0.00;0.00")
                         : "—",
                     State = x.State.ToString(),
-                    Note = x.ReconciliationNote
+                    Note = x.State == ReservationState.Completed &&
+                        !x.VerifiedLocalSimPnl
+                        ? "Old completed trade — cash P&L not separately stored"
+                        : x.ReconciliationNote
                 }).ToList();
             signalAuditGrid.ItemsSource = (s.SignalAudit ?? new List<SignalAuditEntry>())
                 .OrderByDescending(x => x.SignalUtc).Take(150)
