@@ -250,6 +250,92 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestVerifiedLocalSimPassTimingAndPnl()
+        {
+            // The third qualifying trade should pause the evaluation
+            // immediately once its flat broker cash and OCO are verified.
+            foreach (int caseId in new[] { 0, 1, 2 })
+            {
+                var initial=DefaultProfiles.CreateSimulationDefaults();
+                var a=Account("BROKER-PASS-" + caseId, balance:26100m);
+                a.Status=AccountStatus.Active;
+                a.ManuallyEnabled=true;
+                a.LocalSimApproved=true;
+                a.TradingDay="2026-06-03";
+                a.TradingDays=caseId==1 ? 1 : 2;
+                a.TodayTradeCount=1;
+                a.DayNetProfit=0m;
+                a.LargestProfitDay=caseId==2 ? 900m : 550m;
+                a.LocalSimDayOpeningCash=26100m;
+                a.OpenPositions=1;
+                a.WorkingOrders=2;
+                a.ReservedWorstCaseLoss=70m;
+                initial.Accounts.Add(a);
+                var r=new Reservation{
+                    Id="verified-"+caseId,AccountId=a.Id,
+                    TradingDay=a.TradingDay,State=ReservationState.Filled,
+                    CashRisk=70m,Contracts=1
+                };
+                initial.Reservations.Add(r);
+                initial.ExecutionProtection.Add(new EntryProtectionRecord {
+                    AccountId=a.Id,ReservationId=r.Id,
+                    Lifecycle=EntryLifecycle.ClosedVerified,
+                    PositionFlatVerified=true,
+                    BrokerOrdersTerminalVerified=true
+                });
+                using (var engine=new RotationEngine(new MemoryStore(initial)))
+                {
+                    engine.CompleteVerifiedLocalSimTrade(r.Id,400m,26500m,Day1);
+                    EngineState after=engine.Snapshot();
+                    AccountRecord updated=after.Accounts.Single();
+                    if(caseId==0)
+                        Assert(updated.Status==AccountStatus.PassedReview &&
+                            !updated.ManuallyEnabled,
+                            "SIM evaluation pauses on third eligible verified flat close");
+                    else if(caseId==1)
+                        Assert(updated.Status==AccountStatus.Active,
+                            "target cannot pass SIM before 3 qualified trading days");
+                    else
+                        Assert(updated.Status==AccountStatus.Active,
+                            "target cannot pass SIM when largest day violates consistency");
+                    Assert(after.Reservations.Single().VerifiedLocalSimPnl &&
+                        after.Reservations.Single().VerifiedLocalSimNetPnl==400m,
+                        "verified SIM win/loss cash PnL persisted once for audit");
+                    Assert(after.CompletedTrades==1,
+                        "verified local SIM settlement creates exactly one completed trade");
+                }
+            }
+
+            // Existing installations may have passed yesterday but still
+            // show Active. Backfill only after a FRESH flat broker snapshot.
+            var saved=DefaultProfiles.CreateSimulationDefaults();
+            var account=Account("EXISTING-ELIGIBLE",balance:26500m);
+            account.Status=AccountStatus.Active;
+            account.ManuallyEnabled=true;
+            account.LocalSimApproved=true;
+            account.TradingDay="2026-06-03";
+            account.TradingDays=2;
+            account.TodayTradeCount=1;
+            account.DayNetProfit=400m;
+            account.LargestProfitDay=550m;
+            account.LastBrokerUpdateUtc=Day1;
+            saved.Accounts.Add(account);
+            using (var engine=new RotationEngine(new MemoryStore(saved)))
+            {
+                engine.ReconcileLocalSim(new LocalSimulationSnapshot {
+                    AccountId=account.BrokerAccountId,
+                    AsOfUtc=DateTime.UtcNow,
+                    Connected=true,Complete=true,LocalSimulatorVerified=true,
+                    Cash=26500m,Equity=26500m,Positions=0,WorkingOrders=0,
+                    UnknownOrders=0,PositionSide=TradeSide.Flat
+                });
+                Assert(engine.Snapshot().Accounts.Single().Status ==
+                    AccountStatus.PassedReview &&
+                    !engine.Snapshot().Accounts.Single().ManuallyEnabled,
+                    "previously eligible local SIM paused after verified flat refresh");
+            }
+        }
+
         private static void TestFundedPayout()
         {
             var state = DefaultProfiles.CreateSimulationDefaults();
@@ -783,6 +869,7 @@ namespace PropRotation.Simulation
             TestSafetyAndManualPause();
             TestRestartPersistence();
             TestEvaluationLifecycle();
+            TestVerifiedLocalSimPassTimingAndPnl();
             TestFundedPayout();
             TestSimulationAndLimits();
             TestHistoricalCsvReplay();
@@ -797,7 +884,7 @@ namespace PropRotation.Simulation
             TestTrackingOnlyAndLocalSimIsolation();
             TestManualRuleReviewAndMultiTierScaling();
             Console.WriteLine("SELF-TEST PASS: " + count
-                + " assertions across 19 deterministic suites.");
+                + " assertions across 20 deterministic suites.");
         }
     }
 }
