@@ -270,11 +270,19 @@ namespace PropRotation.Core
                                 a.ManuallyEnabled=false;
                             }
                         }
-                        else FinalizePreviousDay(a, AccountRules.ProfileFor(draft, a));
+                        else
+                        {
+                            a.TodayCompletedTrades = Math.Max(a.TodayCompletedTrades,
+                                draft.Reservations.Count(r => r.AccountId == a.Id &&
+                                    r.TradingDay == a.TradingDay &&
+                                    r.State == ReservationState.Completed));
+                            FinalizePreviousDay(a, AccountRules.ProfileFor(draft, a));
+                        }
                     }
                     a.TradingDay = day;
                     a.LocalSimDayOpeningCash = a.Balance;
                     a.TodayTradeCount = 0;
+                    a.TodayCompletedTrades = 0;
                     a.DayNetProfit = 0m;
                     a.DailyPnl = 0m;
                     a.BrokerReconciled = false;
@@ -496,9 +504,11 @@ namespace PropRotation.Core
                         r.State != ReservationState.Cancelled &&
                         r.State != ReservationState.RecoveredFlat))
                 {
-                    // Backfill accounts already eligible under their saved
-                    // firm template. Do not treat unsettled SIM cash as
-                    // evidence of a passed evaluation.
+                    a.TodayCompletedTrades = Math.Max(a.TodayCompletedTrades,
+                        draft.Reservations.Count(r =>
+                            r.AccountId == a.Id &&
+                            r.TradingDay == a.TradingDay &&
+                            r.State == ReservationState.Completed));
                     PauseVerifiedLocalSimMilestones(a, profile);
                 }
                 Commit(draft);
@@ -591,6 +601,7 @@ namespace PropRotation.Core
                 a.UnrealizedPnl = 0m;
                 a.DailyPnl = verifiedCash-a.LocalSimDayOpeningCash;
                 a.DayNetProfit += netCashPnl;
+                a.TodayCompletedTrades++;
                 FirmProfile profile=AccountRules.ProfileFor(draft,a);
                 if (a.Stage == AccountStage.Funded &&
                     profile!=null)
@@ -881,6 +892,7 @@ namespace PropRotation.Core
 
                     a.TradingDay = day;
                     a.TodayTradeCount = 0;
+                    a.TodayCompletedTrades = 0;
                     a.DayNetProfit = 0m;
                     a.DailyPnl = 0m;
                     a.LastBrokerUpdateUtc = nowUtc;
@@ -920,7 +932,7 @@ namespace PropRotation.Core
         private static void FinalizePreviousDay(AccountRecord a, FirmProfile p)
         {
             if (p == null) return;
-            if (a.TodayTradeCount > 0)
+            if (a.TodayCompletedTrades > 0)
             {
                 a.TradingDays++;
                 if (a.DayNetProfit > a.LargestProfitDay)
@@ -1178,6 +1190,7 @@ namespace PropRotation.Core
                 a.RealizedPnl += netPnl;
                 a.DailyPnl += netPnl;
                 a.DayNetProfit += netPnl;
+                a.TodayCompletedTrades++;
                 if (a.Stage == AccountStage.Funded)
                 {
                     a.PayoutCycleProfit += netPnl;
@@ -1235,6 +1248,7 @@ namespace PropRotation.Core
                 a.PayoutCycleProfit = 0m;
                 a.WithdrawableProfit = 0m;
                 a.TodayTradeCount = 0;
+                a.TodayCompletedTrades = 0;
                 a.DayNetProfit = 0;
                 a.DailyPnl = 0;
                 a.BrokerReconciled = false; // new funded account identity
