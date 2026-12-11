@@ -1063,6 +1063,12 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             label = "●  IN PROGRESS";
             color = Palette("#B8C2CC");
+            if (a.RecoveryPnlUnverified)
+            {
+                reason = "An operator-verified FLAT recovery lost execution-level "
+                    + "P&L. Pass/payout eligibility stays blocked; review is required.";
+                return;
+            }
             if (p == null)
             {
                 reason = "No active firm template.";
@@ -1098,6 +1104,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return "Payout review";
             if (a.Status == AccountStatus.Failed)
                 return "Failed · drawdown";
+            if (a.RecoveryPnlUnverified)
+                return "Flat recovered · P&L unverified";
             if (a.Stage == AccountStage.Evaluation && p != null &&
                 AccountRules.EvalProfit(a) >= p.EvaluationProfitTarget)
             {
