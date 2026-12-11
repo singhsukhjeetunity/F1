@@ -186,9 +186,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                             !engine.IsolateFlatLocalSim(a.Id))
                         {
                             armed = false;
-                            engine.SetGlobalKill(true);
                             LastMessage = "HARD STOP: unresolved SIM exposure / connection: " +
                                 a.BrokerAccountId;
+                            engine.SetGlobalKill(true, LastMessage);
                             throw new InvalidOperationException(LastMessage);
                         }
                         LastMessage = "WATCHDOG isolated disconnected " + a.BrokerAccountId;
@@ -209,9 +209,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                             !engine.IsolateFlatLocalSim(a.Id))
                         {
                             armed = false;
-                            engine.SetGlobalKill(true);
                             LastMessage = "HARD STOP: uncertain SIM orders/exposure: " +
                                 a.BrokerAccountId + " / " + ex.Message;
+                            engine.SetGlobalKill(true, LastMessage);
                             throw new InvalidOperationException(LastMessage);
                         }
                         LastMessage = "WATCHDOG isolated " + a.BrokerAccountId +
@@ -405,7 +405,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 if (sessions.Count > 0)
                 {
-                    engine.SetGlobalKill(true);
+                    engine.SetGlobalKill(true, "NinjaTrader shutdown with " +
+                        sessions.Count + " open managed SIM session(s)");
                     foreach (TradeSession session in sessions.Values.ToArray())
                         RequestSimFlatten(session, "Process shutdown with open SIM trade");
                 }
@@ -442,7 +443,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             lock (gate)
             {
                 armed = false;
-                engine.SetGlobalKill(true);
+                engine.SetGlobalKill(true,
+                    "Operator pressed Stop Trading (existing brackets remain monitored)");
                 LastMessage = "STOPPED by operator / hard stop. Brackets remain managed.";
             }
         }
@@ -558,8 +560,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         private void FailRestartRecovery(string reason)
         {
             armed = false;
-            engine.SetGlobalKill(true); // disables auto-run until human review
             LastMessage = "HARD STOP / RESTART RECONCILIATION: " + reason;
+            engine.SetGlobalKill(true, LastMessage); // requires human review
         }
 
         private static bool WorkingProtection(Order order)
@@ -817,8 +819,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 catch (Exception ex)
                 {
                     armed = false;
-                    engine.SetGlobalKill(true);
                     LastMessage = "SIM FAIL-CLOSED: " + ex.Message;
+                    engine.SetGlobalKill(true, LastMessage);
                     try { engine.ObserveSignal(source, "BLOCKED: " + ex.Message); }
                     catch { }
                     foreach (TradeSession s in sessions.Values.ToArray())
@@ -1012,9 +1014,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 {
                     try { engine.RevokeRoutineSessionClose(session.Reservation.Id); }
                     catch { }
-                    try { engine.SetGlobalKill(true); }
-                    catch { }
                     LastMessage = "HARD STOP DURING SIM FLATTEN: " + reason;
+                    try { engine.SetGlobalKill(true, LastMessage); }
+                    catch { }
                 }
                 return;
             }
@@ -1030,7 +1032,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 reason;
             if (!safeRoutine)
             {
-                try { engine.SetGlobalKill(true); }
+                try { engine.SetGlobalKill(true, LastMessage); }
                 catch { }
             }
             session.FlattenRequested = true; // at-most-once request
@@ -1054,9 +1056,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 // routine close. Clear its permission and latch hard STOP.
                 try { engine.RevokeRoutineSessionClose(session.Reservation.Id); }
                 catch { }
-                try { engine.SetGlobalKill(true); }
-                catch { }
                 LastMessage += " / HARD STOP, MANUAL FLATTEN REQUIRED: " + ex.Message;
+                try { engine.SetGlobalKill(true, LastMessage); }
+                catch { }
             }
         }
 
