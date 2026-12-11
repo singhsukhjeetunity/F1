@@ -234,6 +234,14 @@ In F1 Manager → Strategy, Feed shows bars checked and qualified signal counts.
 - Activity now displays **verified SIM winning and losing cash P&L** for **newly settled trades**, along with zero-P&L trades. Earlier completed reservations did not persist per-trade cash deltas and are labeled **Historical P&L not stored**. Recovered-flat trades remain **P&L unknown**. Never infer a win rate or profitability from account balances alone.
 - Before relying on the new display, compile with F5 and check a known winning and known losing **LOCAL SIM** exit. The existing 10-account VPS rotation must still be acceptance-tested in native NT8. No strategy entry/stop/target model was changed.
 
+### Diagnosing an unexpected STOP while a SIM position is still open
+
+- **HARD STOP** is different from routine **watchdog waiting** or a normal daily trade cap. The Accounts-tab banner now shows the **FIRST broker/order/connection cause** of a latched global stop, with its UTC time on hover. The first cause is saved to account-state XML and survives NT8 restart; later order callbacks cannot overwrite it.
+- If NinjaTrader is still open and the Accounts grid reports **one position and two working orders**, this is a real active SIM trade being supervised, **not evidence of a prior restart**. The Start button intentionally refuses to arm another position while stopped with active exposure; its warning now displays the actual saved stop reason instead of suggesting the restart happened.
+- Never interpret STOPPED as confirmation that a position is flat or the OCO bracket has been cancelled. Inspect **NinjaTrader Control Center → Positions / Orders** first. Leave genuine protective orders intact; if the broker shows unknown exposure or lost protection, keep the manager stopped and resolve it before rearming.
+- The old build's generic **STOPPED — Press Start Trading** banner never saved the original reason, so it cannot retrospectively prove the reason for an earlier stop. On the updated build, inspect the new banner and **Strategy → Feed / Watchdog / Broker**, and keep its timestamp/reason for incident analysis.
+- No entry, stop price, target price, trade rotation, or emergency flatten policy has been relaxed to suppress genuine safety stops.
+
 ### When normal NinjaTrader shutdown leaves an old SIM reservation
 
 Normal NinjaTrader **Close** requests an account Flatten and latches hard STOP when a managed SIM position is still open. If NT8 exits before the order/execution callbacks settle, **Start Trading** reports an old unresolved reservation. This is **not** proof that the position is flat and must never be bypassed by deleting account-state XML.
