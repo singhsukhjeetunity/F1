@@ -234,6 +234,17 @@ In F1 Manager → Strategy, Feed shows bars checked and qualified signal counts.
 - Activity now displays **verified SIM winning and losing cash P&L** for **newly settled trades**, along with zero-P&L trades. Earlier completed reservations did not persist per-trade cash deltas and are labeled **Historical P&L not stored**. Recovered-flat trades remain **P&L unknown**. Never infer a win rate or profitability from account balances alone.
 - Before relying on the new display, compile with F5 and check a known winning and known losing **LOCAL SIM** exit. The existing 10-account VPS rotation must still be acceptance-tested in native NT8. No strategy entry/stop/target model was changed.
 
+### When normal NinjaTrader shutdown leaves an old SIM reservation
+
+Normal NinjaTrader **Close** requests an account Flatten and latches hard STOP when a managed SIM position is still open. If NT8 exits before the order/execution callbacks settle, **Start Trading** reports an old unresolved reservation. This is **not** proof that the position is flat and must never be bypassed by deleting account-state XML.
+
+**Safe manual recovery (including the same trading day):**
+
+1. Check NinjaTrader **Positions** and **Orders** for EVERY affected LOCAL SIM account. If there is a position or any working/unknown order, **do not approve recovery**; resolve actual broker exposure first.
+2. When all affected LOCAL SIM accounts are connected, verified flat, and have zero working/unknown orders, click **Start Trading** and approve the **F1 Manager — broker-flat recovery review** dialog. The engine repeats the broker snapshot checks for every account and rejects unsafe/incomplete evidence.
+3. A recovered same-day account stays **Paused**, keeps its consumed one-trade-per-day slot, and is labeled **Flat recovered · P&L unverified**. Historical trade P&L, passes, payouts, and completed days are **not fabricated**. Other healthy active SIM accounts may resume once the operator clears STOP through Start.
+4. The watchdog NEVER invokes this same-day review. Existing unverified P&L blocks automatic pass/payout eligibility until the account's financial history is separately reconciled or the SIM test account is replaced. Never use manual recovery to infer a closed broker order.
+
 ### Install and verify
 
 1. Close NinjaTrader 8; back up the existing `Documents\\NinjaTrader 8\\bin\\Custom\\AddOns` F1 files and the manager account-state XML under the NinjaTrader LocalAppData FuturesPropManager folder.
