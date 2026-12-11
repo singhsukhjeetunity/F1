@@ -1018,13 +1018,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             { condition="Blocked";detail="Broker snapshot stale"; }
             else if(a.DailyLossLimit>0 && a.DailyPnl<=-a.DailyLossLimit)
             { condition="Blocked";detail="Daily loss limit reached"; }
+            else if(a.OpenPositions!=0 || a.WorkingOrders!=0 ||
+                broker.Positions!=0 || broker.WorkingOrders!=0)
+            { condition="Warning";detail="Existing position/orders being managed; new entries blocked"; }
             else if(a.TodayTradeCount>=state.Settings.TradesPerAccountPerDay)
             { condition="DailyDone";detail="Daily trade cap reached (normal); resets next session"; }
             else if(a.FrozenScalingMicroContracts<=0 ||
                 a.BrokerPermittedMicroContracts<=0)
             { condition="Blocked";detail="No available contract allocation"; }
-            else if(a.OpenPositions!=0 || a.WorkingOrders!=0)
-            { condition="Warning";detail="Trading is active; current orders or position being managed"; }
             level=condition;
             reason=detail;
             brush=condition=="Ready" ? Palette("#22C55E") :
