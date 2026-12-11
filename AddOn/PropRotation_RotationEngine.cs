@@ -769,11 +769,20 @@ namespace PropRotation.Core
             }
         }
 
-        public void SetGlobalKill(bool engaged)
+        public void SetGlobalKill(bool engaged, string reason = null)
         {
             lock (sync)
             {
                 var draft = StateCodec.Copy(state);
+                // Retain the ORIGINAL cause of a hard stop rather than a
+                // follow-up flatten/order callback masking the real issue.
+                if (engaged && !draft.GlobalKill)
+                {
+                    draft.LastStopReason = String.IsNullOrWhiteSpace(reason)
+                        ? "Unspecified hard stop — inspect Strategy / Broker"
+                        : reason.Trim();
+                    draft.LastStopUtc = DateTime.UtcNow;
+                }
                 draft.GlobalKill = engaged;
                 if (engaged) draft.AutoRunRequested = false; // hard stop must not self-reset
                 Commit(draft);
