@@ -1352,12 +1352,23 @@ namespace NinjaTrader.NinjaScript.AddOns
 
             if (simExecutor.ActiveSessions > 0)
             {
+                EngineState paused = engine.Snapshot();
+                string cause = paused.GlobalKill
+                    ? (String.IsNullOrWhiteSpace(paused.LastStopReason)
+                        ? "A broker/order safety stop was engaged."
+                        : paused.LastStopReason)
+                    : "Entry routing is paused while this trade is monitored.";
                 MessageBox.Show(
-                    "An existing SIM position is being monitored after restart. "
-                    + "F1 will not arm new trades until it closes and its broker "
-                    + "orders are reconciled. Check Accounts and Activity.",
-                    "F1 Manager — position recovery", MessageBoxButton.OK,
-                    MessageBoxImage.Information);
+                    "F1 is monitoring " + simExecutor.ActiveSessions +
+                    " open SIM session(s), whether or not NT8 was restarted. "
+                    + "No additional entries can be armed until all exposure "
+                    + "and broker orders are reconciled.\n\n"
+                    + "Stop reason: " + cause +
+                    "\n\nCheck Strategy > Feed / Watchdog / Broker. "
+                    + "Do not remove protective orders or clear the stop "
+                    + "while positions are open.",
+                    "F1 Manager — active SIM position", MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
                 Refresh();
                 return;
             }
@@ -2310,15 +2321,36 @@ namespace NinjaTrader.NinjaScript.AddOns
                 readyCount==0 && warningCount==0 && blockedCount==0 &&
                 (doneCount+milestoneCount)==rows.Count;
             bool hasAlert=stale>0 || warningCount>0 || blockedCount>0;
-            status.Foreground = tradingReady
-                ? (hasAlert ? Palette("#F59E0B") : Palette("#22C55E"))
-                : dayComplete ? Palette("#A8B4C1") :
-                    (s.AutoRunRequested && !running ? Palette("#F59E0B")
-                        : Palette("#EF4444"));
-            status.Text = tradingReady
-                ? "●  TRADING  •  " + readyCount + " ready / " +
-                    warningCount + " managing / " + blockedCount +
-                    " unavailable  •  LOCAL SIM ONLY"
+            bool hardStopped=s.GlobalKill;
+            bool monitoringWhilePaused=!running && simExecutor != null &&
+                simExecutor.ActiveSessions > 0;
+            string stopCause = String.IsNullOrWhiteSpace(s.LastStopReason)
+                ? "Broker/order safety lock engaged; inspect Strategy > Broker"
+                : s.LastStopReason;
+            status.Foreground = hardStopped ? Palette("#EF4444") :
+                tradingReady
+                    ? (hasAlert ? Palette("#F59E0B") : Palette("#22C55E"))
+                    : dayComplete ? Palette("#A8B4C1") :
+                        (s.AutoRunRequested ? Palette("#F59E0B")
+                            : Palette("#EF4444"));
+            status.ToolTip=hardStopped
+                ? "First stop: " + s.LastStopUtc.ToString("u") +
+                    "\n" + stopCause
+                : null;
+            status.Text = hardStopped
+                ? "●  HARD STOP  •  " + stopCause +
+                    (monitoringWhilePaused
+                        ? "  •  " + simExecutor.ActiveSessions +
+                            " SIM position(s) still monitored"
+                        : "")
+                : monitoringWhilePaused
+                    ? "●  ENTRIES PAUSED  •  " +
+                        simExecutor.ActiveSessions +
+                        " SIM position(s) monitored  •  see Strategy"
+                : tradingReady
+                    ? "●  TRADING  •  " + readyCount + " ready / " +
+                        warningCount + " managing / " + blockedCount +
+                        " unavailable  •  LOCAL SIM ONLY"
                 : dayComplete
                     ? "●  DAILY ROUTING COMPLETE  •  " + doneCount +
                         " daily caps / " + milestoneCount +
