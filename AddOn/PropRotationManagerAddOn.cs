@@ -1341,22 +1341,42 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return;
             }
 
-            int previous=simExecutor.OldUncertainReservationCount;
-            if(previous>0)
+            if (simExecutor.ActiveSessions > 0)
             {
-                // NT8 cannot retrieve prior-session executions through an
-                // AddOn. Never fabricate a completed trade or historical P&L.
-                string message = previous + " old SIM trades are unresolved. "
-                    + "The manager will verify every affected account is "
-                    + "a connected LOCAL SIM, FLAT, with zero working orders. "
-                    + "After confirmation it can restore trading, while "
-                    + "keeping the old trade-level P&L marked UNVERIFIED "
-                    + "in the audit history.\n\nContinue with safe recovery?";
-                if(MessageBox.Show(message,"Recover old SIM trades",
-                    MessageBoxButton.YesNo, MessageBoxImage.Warning)
+                MessageBox.Show(
+                    "An existing SIM position is being monitored after restart. "
+                    + "F1 will not arm new trades until it closes and its broker "
+                    + "orders are reconciled. Check Accounts and Activity.",
+                    "F1 Manager — position recovery", MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                Refresh();
+                return;
+            }
+            int unresolved=simExecutor.UnresolvedReservationCount;
+            if(unresolved>0)
+            {
+                // A NORMAL NT8 shutdown requests Flatten(), but callbacks may
+                // be lost as NinjaTrader exits. The user must explicitly
+                // authorize any same-day broker-flat recovery. No silent
+                // resetting of open positions or protective orders.
+                string message = unresolved + " saved SIM trade(s) remain "
+                    + "unresolved after restart. Recovery will ONLY succeed "
+                    + "if every affected LOCAL SIM is connected and the fresh "
+                    + "NinjaTrader snapshot shows ZERO positions and ZERO "
+                    + "working or unknown orders.\n\n"
+                    + "No trade P&L, pass, payout or completed day will be "
+                    + "invented. Same-day recovered accounts stay paused "
+                    + "and keep their daily trade slots used.\n\n"
+                    + "Inspect Accounts / Positions / Orders first. "
+                    + "Approve verified-FLAT recovery now?";
+                if (MessageBox.Show(message,
+                    "F1 Manager — broker-flat recovery review",
+                    MessageBoxButton.YesNo,MessageBoxImage.Warning)
                     != MessageBoxResult.Yes)
                     return;
-                simExecutor.RecoverPriorDayFlatSim();
+                // The executor and engine repeat EVERY check atomically;
+                // a stale/unsafe account leaves reservations and STOP intact.
+                simExecutor.RecoverReviewedFlatSim();
             }
             try
             {
