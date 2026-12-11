@@ -300,6 +300,20 @@ namespace PropRotation.Core
         public int RecoverPriorDayFlatSim(IEnumerable<LocalSimulationSnapshot> evidence,
             string currentDay, DateTime nowUtc)
         {
+            return RecoverVerifiedFlatSim(evidence,currentDay,nowUtc,false);
+        }
+
+        // Explicit operator-reviewed recovery for a same-day shutdown whose
+        // flatten confirmations were lost. NEVER invoked by the watchdog.
+        public int RecoverReviewedFlatSim(IEnumerable<LocalSimulationSnapshot> evidence,
+            string currentDay, DateTime nowUtc)
+        {
+            return RecoverVerifiedFlatSim(evidence,currentDay,nowUtc,true);
+        }
+
+        private int RecoverVerifiedFlatSim(IEnumerable<LocalSimulationSnapshot> evidence,
+            string currentDay, DateTime nowUtc, bool allowSameDay)
+        {
             if (evidence == null || String.IsNullOrWhiteSpace(currentDay)
                 || nowUtc.Kind != DateTimeKind.Utc)
                 throw new ArgumentException("Verified local SIM evidence required");
@@ -315,7 +329,9 @@ namespace PropRotation.Core
                 if (outstanding.Length == 0) return 0;
                 if (outstanding.Any(r => r.State != ReservationState.Uncertain
                     || String.IsNullOrWhiteSpace(r.TradingDay)
-                    || String.CompareOrdinal(r.TradingDay,currentDay) >= 0))
+                    || String.CompareOrdinal(r.TradingDay,currentDay) > 0
+                    || (!allowSameDay &&
+                        String.CompareOrdinal(r.TradingDay,currentDay) == 0)))
                     throw new InvalidOperationException(
                         "An active or current-day trade needs broker reconciliation; "
                         + "historical recovery is not allowed");
@@ -362,8 +378,22 @@ namespace PropRotation.Core
                     // This is recovery of a confirmed FLAT account, NOT
                     // verification of how a historical trade was closed.
                     r.State = ReservationState.RecoveredFlat;
-                    r.ReconciliationNote = "Broker flat after day boundary. "
-                        + "Historical trade-level P&L and OCO fills NOT verified.";
+                    bool sameDay = r.TradingDay == currentDay;
+                    r.ReconciliationNote = (sameDay
+                        ? "Operator-reviewed same-day SIM FLAT: "
+                        : "Broker flat after day boundary: ")
+                        + "trade-level P&L and OCO fills NOT verified.";
+                    // Any unverified historical exit prevents simulated
+                    // evaluation/payout milestones from counting unknown cash.
+                    a.RecoveryPnlUnverified = true;
+                    if (sameDay)
+                    {
+                        // An acknowledged flat position still consumes its
+                        // original one-trade-per-day slot. Require an explicit
+                        // subsequent account review before new routing.
+                        a.Status = AccountStatus.Paused;
+                        a.ManuallyEnabled = false;
+                    }
                     a.ReservedWorstCaseLoss = Math.Max(0m,
                         a.ReservedWorstCaseLoss-r.CashRisk);
                     a.OpenPositions = 0;
