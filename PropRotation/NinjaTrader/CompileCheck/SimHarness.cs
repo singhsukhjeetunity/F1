@@ -296,6 +296,11 @@ namespace PropRotation.CompileCheck
                     }
                     var windowType = typeof(PropRotationManagerWindow);
                     var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+                    var grid=(DataGrid)windowType.GetField("accountsGrid",flags)
+                        .GetValue(window);
+                    Verify(grid.Columns.Any(c=>Convert.ToString(c.Header)=="DD left")
+                        && grid.Columns.Any(c=>Convert.ToString(c.Header)=="Win days left"),
+                        "Accounts grid displays both new compact columns");
                     var profileField = windowType.GetField("profileId", flags);
                     var firmField = windowType.GetField("firmChoice", flags);
                     Verify(profileField != null && firmField != null,
@@ -533,6 +538,63 @@ namespace PropRotation.CompileCheck
             method.Invoke(null,args);
             Verify(((string)args[3]).Contains("FAILED"),
                 "failed SIM has distinct red lifecycle status");
+        }
+
+        private static void TestDrawdownAndFundedDaysColumns()
+        {
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            FirmProfile profile=state.Firms.First(x =>
+                x.AccountSize==25000 && x.Reviewed);
+            var account=new AccountRecord {
+                Id="column-check", Stage=AccountStage.Evaluation,
+                LocalSimApproved=true, BrokerConnected=true,
+                BrokerReconciled=true, BrokerDataAuthoritative=true,
+                LastBrokerUpdateUtc=DateTime.UtcNow,
+                DrawdownFloor=24000m
+            };
+            var snapshot=new ObservedAccount {
+                CandidateLocalSim=true, SnapshotRead=true,
+                OrderFeedConnected=true, PriceFeedConnected=true,
+                Cash=25000m, NetLiquidation=24950m,
+                UnknownOrders=0
+            };
+            var type=typeof(PropRotationManagerWindow);
+            var flags=BindingFlags.NonPublic|BindingFlags.Static;
+            var dd=type.GetMethod("DrawdownLeft",flags);
+            var wins=type.GetMethod("FundedWinningDaysLeft",flags);
+            Verify(dd!=null && wins!=null,
+                "read-only drawdown and funded payout-day calculations exist");
+            Func<string> left=() => (string)dd.Invoke(null,new object[] {
+                state,account,snapshot
+            });
+            Func<string> days=() => (string)wins.Invoke(null,new object[] {
+                account,profile
+            });
+            Verify(left().Contains("950"),
+                "drawdown left uses lower broker cash/equity versus SIM floor");
+            Verify(days()=="—","evaluations never show funded winning days");
+            account.Stage=AccountStage.Funded;
+            account.PayoutCycleQualifyingDays=2;
+            Verify(days()==Math.Max(0,profile.ProfitableDaysForPayout-2).ToString(),
+                "funded winning days count only completed qualifying days");
+            account.PayoutCycleQualifyingDays=profile.ProfitableDaysForPayout+3;
+            Verify(days()=="0",
+                "funded winning days remaining never becomes negative");
+            account.DrawdownFloor=26000m;
+            Verify(left().Contains("0"),
+                "drawdown remaining clamps to zero when the floor is breached");
+            account.DrawdownFloor=24000m;
+            account.LastBrokerUpdateUtc=DateTime.UtcNow.AddMinutes(-10);
+            Verify(left()=="—","stale broker state hides unreliable drawdown left");
+            account.LastBrokerUpdateUtc=DateTime.UtcNow;
+            account.BrokerReconciled=false;
+            Verify(left()=="—","unreconciled SIM never shows a firm-like safety cushion");
+            account.BrokerReconciled=true;
+            snapshot.UnknownOrders=1;
+            Verify(left()=="—","unknown broker orders suppress drawdown-left figure");
+            snapshot.UnknownOrders=0;
+            snapshot.PriceFeedConnected=false;
+            Verify(left()=="—","disconnected price feed suppresses drawdown-left figure");
         }
 
         private static void TestManagerOwnedChartlessSource()
@@ -1009,6 +1071,7 @@ namespace PropRotation.CompileCheck
                 TestManagerOwnedChartlessSource();
                 TestAccountHealthDots();
                 TestIndependentLifecycleBadges();
+                TestDrawdownAndFundedDaysColumns();
                 TestReferenceSim103AndTemplateEdit();
                 TestHistoricalFlatRecovery();
                 TestScheduledFlattenRollover();
