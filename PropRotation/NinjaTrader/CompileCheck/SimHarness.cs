@@ -495,6 +495,16 @@ namespace PropRotation.CompileCheck
             Verify((string)args[5]=="DailyDone" &&
                 ((string)args[6]).Contains("Daily trade"),
                 "neutral dot shows normal per-account daily trade cap");
+            account.OpenPositions=1;
+            snapshot.Positions=1;
+            snapshot.WorkingOrders=4;
+            health.Invoke(null,args);
+            Verify((string)args[5]=="Warning" &&
+                ((string)args[6]).Contains("being managed"),
+                "open protected SIM position must show managing even after daily cap");
+            account.OpenPositions=0;
+            snapshot.Positions=0;
+            snapshot.WorkingOrders=0;
             snapshot.UnknownOrders=1;
             health.Invoke(null,args);
             Verify((string)args[5]=="Blocked" &&
