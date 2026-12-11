@@ -1113,6 +1113,42 @@ namespace NinjaTrader.NinjaScript.AddOns
             return readiness;
         }
 
+        // Broker cash/equity are fresh observations, but the drawdown floor
+        // is the LOCAL SIM template's modeled floor, not firm-confirmed risk.
+        // Do not display a reassuring number for disconnected/stale accounts.
+        private static string DrawdownLeft(EngineState state, AccountRecord a,
+            ObservedAccount broker)
+        {
+            if (state == null || a == null || broker == null ||
+                !a.LocalSimApproved || !a.BrokerConnected ||
+                !a.BrokerReconciled || !a.BrokerDataAuthoritative ||
+                a.WatchdogIsolated || !broker.SnapshotRead ||
+                !broker.CandidateLocalSim || broker.UnknownOrders != 0 ||
+                !broker.OrderFeedConnected || !broker.PriceFeedConnected ||
+                a.DrawdownFloor <= 0m || broker.Cash <= 0m ||
+                broker.NetLiquidation <= 0m ||
+                a.LastBrokerUpdateUtc.Kind != DateTimeKind.Utc ||
+                a.LastBrokerUpdateUtc > DateTime.UtcNow.AddSeconds(3) ||
+                (DateTime.UtcNow-a.LastBrokerUpdateUtc).TotalSeconds >
+                    state.Settings.StaleAfterSeconds)
+                return "—";
+            return Math.Max(0m, Math.Min(broker.Cash,
+                broker.NetLiquidation)-a.DrawdownFloor).ToString("C0");
+        }
+
+        // Funded payout qualifying days are finalized at session rollover;
+        // the current unfinished day never counts prematurely.
+        private static string FundedWinningDaysLeft(AccountRecord a,
+            FirmProfile profile)
+        {
+            if (a == null || a.Stage != AccountStage.Funded)
+                return "—";
+            if (profile == null || profile.ProfitableDaysForPayout < 1)
+                return "—";
+            return Math.Max(0, profile.ProfitableDaysForPayout -
+                a.PayoutCycleQualifyingDays).ToString();
+        }
+
         private static void AddLifecycleColumn(DataGrid table)
         {
             var cell = new DataTemplate();
@@ -1208,6 +1244,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             AddAccountColumn(accountsGrid, "Status", "Status", 90);
             AddLifecycleColumn(accountsGrid);
             AddAccountColumn(accountsGrid, "Balance", "Balance", 135);
+            AddAccountColumn(accountsGrid, "DD left", "DrawdownLeft", 96);
+            AddAccountColumn(accountsGrid, "Win days left", "WinningDaysLeft", 108);
             AddAccountColumn(accountsGrid, "Trades today", "DailyTrades", 95);
             AddAccountColumn(accountsGrid, "Positions", "OpenPositions", 86);
             AddAccountColumn(accountsGrid, "Orders", "WorkingOrders", 76);
@@ -2207,6 +2245,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     Balance = observed.SnapshotRead
                         ? observed.Cash.ToString("C2") + " (NT8)" : "UNAVAILABLE",
                     Drawdown = "FIRM UNVERIFIED",
+                    DrawdownLeft = DrawdownLeft(s,a,observed),
+                    WinningDaysLeft = FundedWinningDaysLeft(a,p),
                     BrokerEquity = observed.SnapshotRead
                         ? observed.NetLiquidation.ToString("C2") : "UNAVAILABLE",
                     RealizedPnl = observed.SnapshotRead
@@ -2351,6 +2391,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string OpenPositions { get; set; }
             public string WorkingOrders { get; set; }
             public string Drawdown { get; set; }
+            public string DrawdownLeft { get; set; }
+            public string WinningDaysLeft { get; set; }
             public string CashRisk { get; set; }
             public string Queue { get; set; }
             public string Priority { get; set; }
