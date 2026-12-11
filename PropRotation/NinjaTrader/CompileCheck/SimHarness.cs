@@ -813,6 +813,69 @@ namespace PropRotation.CompileCheck
         }
 
 
+        private static void TestSameDayReviewedFlatAfterShutdown()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim104");
+            broker.Cash=26240;
+            Account.All.Add(broker);
+            var tz=TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+            string day=TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,tz)
+                .ToString("yyyy-MM-dd");
+            var initial=DefaultProfiles.CreateSimulationDefaults();
+            initial.Accounts.Add(new AccountRecord {
+                Id="REG-Sim104",
+                BrokerAccountId=ReadOnlyAccountTelemetry.Key(broker),
+                ProfileId=DefaultProfiles.LucidFlex25K().Id,
+                InitialBalance=25000m,Balance=25000m,Equity=25000m,
+                TradingDay=day,TodayTradeCount=1,OpenPositions=1,
+                WorkingOrders=2,LocalSimApproved=true,ManuallyEnabled=true,
+                Stage=AccountStage.Evaluation,
+                Status=PropRotation.Core.AccountStatus.Active,
+                ReservedWorstCaseLoss=120m
+            });
+            initial.Reservations.Add(new Reservation {
+                Id="shutdown-uncertain",AccountId="REG-Sim104",
+                TradingDay=day,State=ReservationState.Uncertain,
+                FilledQuantity=1m,Contracts=1,CashRisk=120m
+            });
+            initial.ExecutionProtection.Add(new EntryProtectionRecord {
+                ReservationId="shutdown-uncertain",AccountId="REG-Sim104",
+                FilledContracts=1,RequestedContracts=1,
+                Lifecycle=EntryLifecycle.BrokerUnknown
+            });
+            using(var engine=new RotationEngine(new MemoryStore(initial)))
+            using(var sim=new PropRotationSimExecutor(engine))
+            {
+                sim.Tick(); // first restart discovers a stale saved reservation
+                Verify(engine.Snapshot().GlobalKill,
+                    "restart fails closed on uncertain shutdown reservation");
+                bool refused=false;
+                broker.Positions.Add(new Position {
+                    MarketPosition=MarketPosition.Long,Quantity=1,
+                    Instrument=Instrument.GetInstrument("MNQ 03-27")
+                });
+                try { sim.RecoverReviewedFlatSim(); }
+                catch(InvalidOperationException) { refused=true; }
+                Verify(refused &&
+                    engine.Snapshot().Reservations.Single().State ==
+                        ReservationState.Uncertain,
+                    "same-day operator recovery refuses a still-open position");
+                broker.Positions.Clear();
+                int recovered=sim.RecoverReviewedFlatSim();
+                var state=engine.Snapshot();
+                Verify(recovered==1 &&
+                    state.Reservations.Single().State==ReservationState.RecoveredFlat &&
+                    state.Accounts.Single().TodayTradeCount==1 &&
+                    state.Accounts.Single().RecoveryPnlUnverified &&
+                    !state.Accounts.Single().ManuallyEnabled &&
+                    state.CompletedTrades==0 && state.GlobalKill,
+                    "verified-flat same-day recovery keeps daily cap and STOP latch, without fabricated PnL");
+                Verify(sim.UnresolvedReservationCount==0,
+                    "reviewed flat exit no longer blocks unrelated healthy SIM allocations");
+            }
+        }
+
         private static DateTime RecoveryTestUtc()
         {
             var tz=TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
@@ -1074,6 +1137,7 @@ namespace PropRotation.CompileCheck
                 TestDrawdownAndFundedDaysColumns();
                 TestReferenceSim103AndTemplateEdit();
                 TestHistoricalFlatRecovery();
+                TestSameDayReviewedFlatAfterShutdown();
                 TestScheduledFlattenRollover();
                 TestWatchdogAutoRecovery();
                 TestOpenSessionCrashAdoption();
