@@ -175,6 +175,9 @@ namespace PropRotation.Core
         public bool LocalSimApproved { get; set; }
         // An approved LOCAL SIM temporarily excluded after a proven-flat feed loss.
         public bool WatchdogIsolated { get; set; }
+        // A verified-flat recovery cannot prove historical execution P&L.
+        // Never count that balance difference towards automatic pass/payout.
+        public bool RecoveryPnlUnverified { get; set; }
         // Opt-in to TEST reference rules on local Sim### accounts only.
         // NOT verified prop eligibility, automation permission, or payout.
         public bool LocalSimAssumptionsAccepted { get; set; }
