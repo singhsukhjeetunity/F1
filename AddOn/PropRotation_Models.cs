@@ -302,6 +302,10 @@ namespace PropRotation.Core
         public int SchemaVersion { get; set; }
         public ExecutionMode Mode { get; set; }
         public bool GlobalKill { get; set; }
+        // The FIRST hard-stop cause survives subsequent watchdog ticks and
+        // process restarts, so an operator can diagnose a stopped VPS.
+        public string LastStopReason { get; set; }
+        public DateTime LastStopUtc { get; set; }
         // User requested unattended LOCAL SIM operation. Default is OFF.
         public bool AutoRunRequested { get; set; }
         public long Sequence { get; set; }
@@ -327,6 +331,7 @@ namespace PropRotation.Core
         {
             SchemaVersion = 1;
             Mode = ExecutionMode.Simulation;
+            LastStopReason = "";
             Settings = new EngineSettings();
             Firms = new List<FirmProfile>();
             Bands = new List<RiskBands>();
