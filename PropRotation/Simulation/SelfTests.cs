@@ -975,6 +975,41 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestFirstHardStopReasonPersistence()
+        {
+            var store=new MemoryStore(DefaultProfiles.CreateSimulationDefaults());
+            using(var engine=new RotationEngine(store))
+            {
+                Assert(!engine.Snapshot().GlobalKill,
+                    "fresh SIM begins without an emergency stop");
+                engine.SetGlobalKill(true,
+                    "HARD STOP: broker exposure Sim102 / unexpected order state");
+                EngineState first=engine.Snapshot();
+                Assert(first.GlobalKill && !first.AutoRunRequested &&
+                    first.LastStopReason.Contains("Sim102") &&
+                    first.LastStopUtc.Kind==DateTimeKind.Utc,
+                    "first emergency stop records its cause and UTC time");
+                engine.SetGlobalKill(true,
+                    "Later callback must never overwrite the first cause");
+                Assert(engine.Snapshot().LastStopReason==first.LastStopReason &&
+                    engine.Snapshot().LastStopUtc==first.LastStopUtc,
+                    "subsequent broker callbacks cannot mask original stop trigger");
+                engine.SetGlobalKill(false);
+                Assert(!engine.Snapshot().GlobalKill &&
+                    engine.Snapshot().LastStopReason==first.LastStopReason,
+                    "operator reset preserves original stop diagnostic history");
+            }
+            using(var reopened=new RotationEngine(store))
+            {
+                Assert(reopened.Snapshot().LastStopReason.Contains("Sim102"),
+                    "latched stop cause survives process restart");
+                reopened.SetGlobalKill(true,
+                    "Fresh failure after reset");
+                Assert(reopened.Snapshot().LastStopReason=="Fresh failure after reset",
+                    "next distinct stop records its new actual cause");
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -982,6 +1017,7 @@ namespace PropRotation.Simulation
             TestRiskAndContractCap();
             TestHedgingAndStaleness();
             TestSafetyAndManualPause();
+            TestFirstHardStopReasonPersistence();
             TestRestartPersistence();
             TestEvaluationLifecycle();
             TestExplicitSameDayFlatRecovery();
