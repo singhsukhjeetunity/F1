@@ -243,10 +243,33 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
-        // Called only after one explicit recovery review in the manager.
-        // Uses fresh account/provider snapshots; no synthetic executions,
-        // P&L, payouts, or broker order changes.
+        public int UnresolvedReservationCount
+        {
+            get
+            {
+                lock (gate)
+                    return engine.Snapshot().Reservations.Count(r =>
+                        r.State != ReservationState.Completed &&
+                        r.State != ReservationState.Cancelled &&
+                        r.State != ReservationState.RecoveredFlat);
+            }
+        }
+
+        // Current-day recovery is exclusively operator approved; it is never
+        // attempted by the auto-run watchdog.
+        public int RecoverReviewedFlatSim()
+        {
+            return RecoverFlatSim(true);
+        }
+
         public int RecoverPriorDayFlatSim()
+        {
+            return RecoverFlatSim(false);
+        }
+
+        // Fresh broker/provider snapshots must prove that every affected
+        // LOCAL SIM is FLAT with zero working and unknown orders.
+        private int RecoverFlatSim(bool operatorReviewed)
         {
             lock(gate)
             {
@@ -274,10 +297,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                             "Local SIM brokerage provider unavailable");
                     evidence.Add(SnapshotFor(broker));
                 }
-                int count=engine.RecoverPriorDayFlatSim(evidence,
-                    EasternDay(),DateTime.UtcNow);
-                LastMessage=count+" historical SIM trades recovered as "
-                    +"FLAT / P&L UNVERIFIED. No historical payouts credited.";
+                int count=operatorReviewed
+                    ? engine.RecoverReviewedFlatSim(evidence,
+                        EasternDay(),DateTime.UtcNow)
+                    : engine.RecoverPriorDayFlatSim(evidence,
+                        EasternDay(),DateTime.UtcNow);
+                LastMessage=count+" operator-verified FLAT SIM reservations, "
+                    +"P&L UNVERIFIED. No completed trades or payouts credited.";
                 return count;
             }
         }
