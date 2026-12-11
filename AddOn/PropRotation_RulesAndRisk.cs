@@ -76,6 +76,7 @@ namespace PropRotation.Core
             bool includeCurrentCompletedDay = false)
         {
             return p != null && a.Stage == AccountStage.Evaluation
+                && !a.RecoveryPnlUnverified
                 && EvalProfit(a) >= p.EvaluationProfitTarget
                 && EvaluationDayCount(a, includeCurrentCompletedDay)
                     >= p.MinimumTradingDays
@@ -97,6 +98,7 @@ namespace PropRotation.Core
         public static bool CanRequestPayout(AccountRecord a, FirmProfile p)
         {
             return a.Stage == AccountStage.Funded
+                && !a.RecoveryPnlUnverified
                 && a.PayoutCycleQualifyingDays >= p.ProfitableDaysForPayout
                 && a.PayoutCycleProfit > 0
                 && AvailablePayout(a, p) >= p.MinimumPayout
