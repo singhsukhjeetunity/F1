@@ -378,6 +378,79 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestExplicitSameDayFlatRecovery()
+        {
+            var initial=DefaultProfiles.CreateSimulationDefaults();
+            var a=Account("shutdown-flat", balance:26500m);
+            a.Status=AccountStatus.Active;
+            a.ManuallyEnabled=true;
+            a.LocalSimApproved=true;
+            a.TradingDay="2026-06-01";
+            a.TradingDays=3;
+            a.TodayTradeCount=1;
+            a.TodayCompletedTrades=0;
+            a.LargestProfitDay=450m;
+            a.DayNetProfit=0m;
+            a.OpenPositions=1;
+            a.WorkingOrders=2;
+            a.ReservedWorstCaseLoss=100m;
+            initial.Accounts.Add(a);
+            initial.Reservations.Add(new Reservation {
+                Id="shutdown-uncertain",AccountId=a.Id,
+                TradingDay=a.TradingDay,State=ReservationState.Uncertain,
+                FilledQuantity=1m,Contracts=1,CashRisk=100m
+            });
+            initial.ExecutionProtection.Add(new EntryProtectionRecord {
+                ReservationId="shutdown-uncertain",AccountId=a.Id,
+                FilledContracts=1,RequestedContracts=1,
+                Lifecycle=EntryLifecycle.BrokerUnknown
+            });
+            var flat=new LocalSimulationSnapshot {
+                AccountId=a.BrokerAccountId,
+                LocalSimulatorVerified=true,Connected=true,Complete=true,
+                AsOfUtc=Day1,Cash=26600m,Equity=26600m,
+                Positions=0,WorkingOrders=0,UnknownOrders=0,
+                PositionSide=TradeSide.Flat
+            };
+            using (var engine=new RotationEngine(new MemoryStore(initial)))
+            {
+                bool blocked=false;
+                try { engine.RecoverPriorDayFlatSim(
+                    new[]{flat},"2026-06-01",Day1); }
+                catch (InvalidOperationException) { blocked=true; }
+                Assert(blocked,"watchdog cannot auto-recover an uncertain same-day exit");
+                flat.WorkingOrders=1;
+                blocked=false;
+                try { engine.RecoverReviewedFlatSim(
+                    new[]{flat},"2026-06-01",Day1); }
+                catch (InvalidOperationException) { blocked=true; }
+                Assert(blocked &&
+                    engine.Snapshot().Reservations.Single().State ==
+                        ReservationState.Uncertain,
+                    "same-day review rejects broker working orders atomically");
+                flat.WorkingOrders=0;
+                Assert(engine.RecoverReviewedFlatSim(
+                    new[]{flat},"2026-06-01",Day1)==1,
+                    "operator may reconcile a verified-flat same-day SIM exit");
+                var result=engine.Snapshot();
+                var recovered=result.Accounts.Single();
+                Assert(result.Reservations.Single().State ==
+                    ReservationState.RecoveredFlat &&
+                    result.Reservations.Single().ReconciliationNote.Contains("NOT verified"),
+                    "uncertain shutdown cannot fabricate execution-level PnL");
+                Assert(recovered.TodayTradeCount==1 && !recovered.ManuallyEnabled &&
+                    recovered.Status==AccountStatus.Paused &&
+                    recovered.RecoveryPnlUnverified,
+                    "same-day flat recovery parks account and preserves daily trade cap");
+                Assert(result.CompletedTrades==0 && recovered.DayNetProfit==0 &&
+                    result.TotalPayoutsNet==0m,
+                    "recovered SIM exit generates no verified trade, day profit or payout");
+                Assert(!AccountRules.CanPassEvaluation(recovered,
+                    DefaultProfiles.LucidFlex25K(),true),
+                    "unknown recovered PnL cannot manufacture evaluation pass");
+            }
+        }
+
         private static void TestFundedPayout()
         {
             var state = DefaultProfiles.CreateSimulationDefaults();
@@ -911,6 +984,7 @@ namespace PropRotation.Simulation
             TestSafetyAndManualPause();
             TestRestartPersistence();
             TestEvaluationLifecycle();
+            TestExplicitSameDayFlatRecovery();
             TestVerifiedLocalSimPassTimingAndPnl();
             TestFundedPayout();
             TestSimulationAndLimits();
