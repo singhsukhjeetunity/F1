@@ -2378,6 +2378,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void Refresh()
         {
+            EngineState s = engine.Snapshot();
             string source = managedSignals == null
                 ? "Signal engine unavailable" : managedSignals.Status;
             managedSourceStatus.Text = "Feed  /  " + source +
@@ -2385,7 +2386,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                 (PropRotationManagerAddOn.SharedWatchdog == null
                 ? "Unavailable" : PropRotationManagerAddOn.SharedWatchdog.Status) +
                 (simExecutor == null ? "" :
-                    "\nBroker  /  " + simExecutor.LastMessage);
+                    "\nBroker  /  " + simExecutor.LastMessage) +
+                (s.LastStopUtc == default(DateTime) ? "" :
+                    "\nFirst hard stop (UTC)  /  " +
+                        s.LastStopUtc.ToString("u") + "  •  " +
+                        s.LastStopReason +
+                        (s.GlobalKill ? " [ACTIVE]" : " [HISTORICAL]"));
             if (managedSignals != null)
             {
                 try
@@ -2399,7 +2405,6 @@ namespace NinjaTrader.NinjaScript.AddOns
                 }
             }
             RefreshAvailableAccounts();
-            EngineState s = engine.Snapshot();
             bool running = managedSignals != null &&
                 managedSignals.Running && simExecutor != null &&
                 simExecutor.Armed;
