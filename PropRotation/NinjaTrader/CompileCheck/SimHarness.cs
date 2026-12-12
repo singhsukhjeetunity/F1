@@ -305,6 +305,14 @@ namespace PropRotation.CompileCheck
                     Verify(grid.Columns.Any(c=>Convert.ToString(c.Header)=="DD left")
                         && grid.Columns.Any(c=>Convert.ToString(c.Header)=="Win days left"),
                         "Accounts grid displays both new compact columns");
+                    var optional=grid.Columns.FirstOrDefault(c=>
+                        Convert.ToString(c.Header)=="Unrealized P/L");
+                    Verify(optional!=null &&
+                        optional.Visibility==Visibility.Collapsed &&
+                        grid.Columns.Any(c=>
+                            Convert.ToString(c.Header)=="Connection" &&
+                            c.Visibility==Visibility.Collapsed),
+                        "extra equity, PnL and connection fields are available but hidden by default");
                     Verify(grid.CanUserReorderColumns && grid.CanUserResizeColumns,
                         "Accounts grid supports drag reorder and edge resize");
                     var contextSetter=grid.ColumnHeaderStyle.Setters
