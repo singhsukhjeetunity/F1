@@ -178,8 +178,10 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void OnManagedFault(string reason)
         {
-            // The watchdog retries feed failures on a bounded schedule.
-            // Existing SIM brackets remain continuously reconciled by Tick.
+            // A genuine source fault must stop NEW signals, not the broker
+            // stop/target pair. Safe rearming requires broker reconciliation.
+            if (simExecutor != null)
+                simExecutor.SuspendNew("MNQ data fault: " + reason);
             if (watchdog != null) watchdog.ReportFeedFault(reason);
         }
 
@@ -319,7 +321,37 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             if (sim.ActiveSessions > 0)
             {
-                status = "MONITORING — existing bracket / position still active";
+                // BUG FIX: never suppress FEED recovery just because a
+                // protected trade is open. Restart only the read-only bars
+                // request; the executor stays DISARMED during any interruption
+                // and continuously reconciles broker orders on its own tick.
+                if (now >= nextAttemptUtc)
+                {
+                    nextAttemptUtc=now.AddSeconds(45);
+                    try
+                    {
+                        if (!feed.Running)
+                            feed.Start(PropRotationManagedSignalHost.FourModelId);
+                        else if (feed.Ready &&
+                            feed.LastFeedUtc != DateTime.MinValue &&
+                            (now-feed.LastFeedUtc).TotalMinutes > 5)
+                        {
+                            sim.SuspendNew("stale MNQ feed while position open");
+                            feed.Stop();
+                            feed.Start(PropRotationManagedSignalHost.FourModelId);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        status="FEED RETRY WAIT: " + ex.Message;
+                        nextAttemptUtc=now.AddMinutes(2);
+                        return;
+                    }
+                }
+                status = sim.Armed
+                    ? "MONITORING — protected SIM position; feed checked"
+                    : "RECOVERING — protected position monitored; entries "
+                        + "paused until broker OCO settles and is reconciled";
                 return;
             }
             if (now < nextAttemptUtc) return;
