@@ -224,6 +224,16 @@ In F1 Manager → Strategy, Feed shows bars checked and qualified signal counts.
 - **Unexpected crash during an open trade:** on a same-day restart, the manager can **re-adopt existing LOCAL SIM orders without placing any new orders**, but ONLY if the original filled entry, exact persisted broker stop/target IDs, OCO group, stop/target prices, full position quantity, original pre-entry cash and fresh account snapshot all agree. It then keeps supervising the original brackets and settles verified flat cash P&L. A disconnected SIM waits for a fresh snapshot; mismatches or foreign orders hard-stop and require operator review. Previously opened trades without the new durable identifiers/cash record cannot be automatically adopted.
 - **Normal NinjaTrader shutdown with an active SIM trade** still requests flatten and engages the hard stop. Do not intentionally close NinjaTrader with an open position expecting an unattended restart. A crash with a partial entry, missing protection, active foreign orders or uncertain fills is never assumed safe and will not re-submit stops or exits blindly.
 
+### Customizable Accounts columns
+
+Right-click **any Accounts table column header → Columns…**. Check/uncheck columns to show or hide them. Drag column headers to change their order, and drag header edges to adjust widths. **Reset to Default** is available in the header menu and inside the Columns dialog. At least one column stays visible, and the existing graphite theme is unchanged.
+
+F1 Manager automatically saves these display preferences to
+`%LOCALAPPDATA%\\NinjaTrader 8\\FuturesPropManager\\accounts-grid-layout.xml`.
+The chosen order, visibility, and relative widths survive closing/reopening the manager and restarting NinjaTrader. The layout file is separate from `account-state.xml`, and editing it cannot change account balances, trading permissions, strategy, risk, or broker order state. Missing/corrupt layout files use built-in defaults without blocking trading. Newly added account columns default to visible.
+
+**Install/test:** replace updated AddOn sources from `main`, press F5 in NinjaScript Editor and reopen F1 Manager. Right-click a header, hide two columns, reorder and resize another, close/reopen and confirm persistence. Reset to Default and confirm all fields reappear. The Windows CI smoke tests use mock WPF/NT8 objects; native NinjaTrader UI validation is still required.
+
 ### Account Progress & simulator diagnostics
 
 - **Accounts grid calculations (LOCAL SIM only):** **DD left** = max($0, min(current NinjaTrader cash, net liquidation) minus the SIM template's current trailing drawdown floor). The field shows **—** when account telemetry is disconnected, stale, unreconciled or has unknown orders. This is **estimated remaining cushion under the saved SIM template**, NOT firm-confirmed available loss allowance; daily limits and any firm-specific restrictions can be tighter. **Win days left** is displayed only for funded SIM accounts: max(0, configured payout qualifying-day requirement minus completed payout-cycle qualifying days). The current trading day is not credited until session finalization. Both columns are read-only, update as the AddOn refreshes, and do not change execution or strategy rules.
