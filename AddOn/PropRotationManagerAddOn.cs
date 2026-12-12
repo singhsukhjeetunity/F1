@@ -1612,7 +1612,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
 
         private static void AddAccountColumn(DataGrid table, string title,
-            string binding, double width)
+            string binding, double width, bool initiallyVisible = true)
         {
             table.Columns.Add(new DataGridTextColumn
             {
@@ -1620,7 +1620,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 Binding = new Binding(binding),
                 Width = new DataGridLength(Math.Max(1,width),
                     DataGridLengthUnitType.Star),
-                MinWidth = 28
+                MinWidth = 28,
+                Visibility = initiallyVisible
+                    ? Visibility.Visible : Visibility.Collapsed
             });
         }
 
@@ -1692,6 +1694,15 @@ namespace NinjaTrader.NinjaScript.AddOns
             AddAccountColumn(accountsGrid, "Positions", "OpenPositions", 86);
             AddAccountColumn(accountsGrid, "Orders", "WorkingOrders", 76);
             AddAccountColumn(accountsGrid,"Details","Detail",165);
+            // Useful optional NT8/account metrics; hidden by default to
+            // preserve the compact Accounts table without horizontal scroll.
+            AddAccountColumn(accountsGrid,"Firm","Firm",100,false);
+            AddAccountColumn(accountsGrid,"Size","Size",70,false);
+            AddAccountColumn(accountsGrid,"Equity (NT8)","BrokerEquity",130,false);
+            AddAccountColumn(accountsGrid,"Realized P/L","RealizedPnl",120,false);
+            AddAccountColumn(accountsGrid,"Unrealized P/L","UnrealizedPnl",130,false);
+            AddAccountColumn(accountsGrid,"Eval progress","Progress",110,false);
+            AddAccountColumn(accountsGrid,"Connection","Connection",135,false);
             panel.Children.Add(accountsGrid);
 
             firmChoice.SelectionChanged += (sender, args) =>
