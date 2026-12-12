@@ -277,6 +277,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                     {
                         if (!IsLocalSim(session.Account))
                             continue; // no fresh broker evidence yet
+                        ObservedAccount fresh=ReadOnlyAccountTelemetry.Snapshot(
+                            ReadOnlyAccountTelemetry.Key(session.Account));
+                        if (!fresh.SnapshotRead || !fresh.OrderFeedConnected ||
+                            !fresh.PriceFeedConnected)
+                            continue; // NEVER classify missing feed as bad OCO
                         try
                         {
                             VerifyAdoptedInventory(session);
