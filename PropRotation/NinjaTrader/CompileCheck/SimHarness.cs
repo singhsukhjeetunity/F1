@@ -275,9 +275,9 @@ namespace PropRotation.CompileCheck
                         "manager uses a standard WPF root container");
                     var tabs = container.Children.OfType<TabControl>().Single();
                     string[] labels = { "Accounts", "Strategy", "Activity",
-                        "Risk", "Templates" };
+                        "ROI Tracker", "Risk", "Templates" };
                     Verify(tabs.Items.Count == labels.Length,
-                        "simple workflow has five clearly named tabs");
+                        "simple workflow has six clearly named tabs");
                     for (int i=0; i<labels.Length; i++)
                     {
                         var page = tabs.Items[i] as TabItem;
@@ -301,6 +301,16 @@ namespace PropRotation.CompileCheck
                     Verify(grid.Columns.Any(c=>Convert.ToString(c.Header)=="DD left")
                         && grid.Columns.Any(c=>Convert.ToString(c.Header)=="Win days left"),
                         "Accounts grid displays both new compact columns");
+                    var notice=windowType.GetField("actionNotice",flags)
+                        .GetValue(window) as TextBlock;
+                    Verify(notice!=null &&
+                        notice.Visibility==System.Windows.Visibility.Collapsed,
+                        "routine refused-action notices are inline and non-modal");
+                    var roi=windowType.GetField("roiValues",flags)
+                        .GetValue(window) as TextBlock[];
+                    Verify(roi!=null && roi.Length==8 &&
+                        roi.All(v=>v!=null),
+                        "ROI Tracker has eight live read-only KPIs");
                     var profileField = windowType.GetField("profileId", flags);
                     var firmField = windowType.GetField("firmChoice", flags);
                     Verify(profileField != null && firmField != null,
