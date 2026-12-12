@@ -563,6 +563,10 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly PropRotationManagedSignalHost managedSignals;
         private readonly DispatcherTimer timer;
         private readonly DataGrid accountsGrid = new DataGrid();
+        private List<AccountGridColumnLayout> defaultAccountColumns;
+        private string accountLayoutPath;
+        private string accountLayoutSignature;
+        private bool accountLayoutReady;
         private readonly DataGrid reservationsGrid = new DataGrid();
         private readonly DataGrid signalAuditGrid = new DataGrid();
         private readonly TextBlock status = new TextBlock();
@@ -799,6 +803,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             tabs.SelectedIndex = 0;
 
             StyleGrid(accountsGrid);
+            ConfigureAccountColumns();
             StyleGrid(reservationsGrid);
             StyleGrid(signalAuditGrid);
             StyleCombo(firmChoice);
@@ -811,10 +816,199 @@ namespace NinjaTrader.NinjaScript.AddOns
             ntAccountChoices.FontSize = 14;
             ntAccountChoices.Padding = new Thickness(6);
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-            timer.Tick += (sender, args) => Refresh();
+            timer.Tick += (sender, args) => {
+                Refresh();
+                SaveAccountsColumnsIfChanged();
+            };
             timer.Start();
-            Closed += (sender, args) => timer.Stop();
+            Closed += (sender, args) => {
+                SaveAccountsColumnsIfChanged(); // includes final resize/drag
+                timer.Stop();
+            };
             Refresh();
+        }
+
+        // These are display preferences ONLY. No routing, firm rules, or
+        // account-state XML is read or written by this feature.
+        private void ConfigureAccountColumns()
+        {
+            accountLayoutPath=Path.Combine(
+                Environment.GetFolderPath(
+                    Environment.SpecialFolder.LocalApplicationData),
+                "NinjaTrader 8","FuturesPropManager","accounts-grid-layout.xml");
+            accountsGrid.CanUserReorderColumns=true;
+            accountsGrid.CanUserResizeColumns=true;
+            defaultAccountColumns=AccountGridLayoutStore.Capture(accountsGrid);
+            AccountGridLayoutStore.Apply(accountsGrid,
+                AccountGridLayoutStore.Read(accountLayoutPath));
+            accountLayoutSignature=AccountGridLayoutStore.Signature(
+                AccountGridLayoutStore.Capture(accountsGrid));
+            accountLayoutReady=true;
+
+            var menu=new ContextMenu {
+                Background=Palette("#282C31"),
+                Foreground=Palette("#F8FAFC"),
+                BorderBrush=Palette("#646C75")
+            };
+            var show=new MenuItem { Header="Columns…" };
+            show.Click+=(sender,args)=>ShowAccountColumnsDialog();
+            menu.Items.Add(show);
+            var reset=new MenuItem { Header="Reset to Default" };
+            reset.Click+=(sender,args)=>ResetAccountColumns();
+            menu.Items.Add(reset);
+            var headerStyle=new Style(typeof(DataGridColumnHeader),
+                accountsGrid.ColumnHeaderStyle);
+            headerStyle.Setters.Add(new Setter(
+                FrameworkElement.ContextMenuProperty,menu));
+            accountsGrid.ColumnHeaderStyle=headerStyle;
+            accountsGrid.ToolTip="Right-click a column header to choose fields. "
+                +"Drag headers to reorder; drag edges to resize.";
+            // Capture interactive reorder and resize promptly. The 5-second
+            // UI timer also saves changes if NinjaTrader swallows mouse-up.
+            accountsGrid.ColumnReordered+=(sender,args)=>
+                SaveAccountsColumnsIfChanged();
+            accountsGrid.PreviewMouseLeftButtonUp+=(sender,args)=>
+                SaveAccountsColumnsIfChanged();
+        }
+
+        private void SaveAccountsColumnsIfChanged()
+        {
+            if (!accountLayoutReady) return;
+            try
+            {
+                var current=AccountGridLayoutStore.Capture(accountsGrid);
+                string signature=AccountGridLayoutStore.Signature(current);
+                if (signature==accountLayoutSignature) return;
+                AccountGridLayoutStore.Save(accountLayoutPath,current);
+                accountLayoutSignature=signature;
+            }
+            catch (Exception ex)
+            {
+                // Preference write failures are INDEPENDENT of trade safety.
+                actionNotice.Text="Accounts column layout not saved: " +
+                    ex.Message+". Check folder permissions, then retry.";
+                actionNotice.Visibility=Visibility.Visible;
+            }
+        }
+
+        private void ResetAccountColumns()
+        {
+            AccountGridLayoutStore.Apply(accountsGrid,defaultAccountColumns);
+            SaveAccountsColumnsIfChanged();
+        }
+
+        private void ShowAccountColumnsDialog()
+        {
+            var dialog=new Window {
+                Title="F1 Manager  /  Accounts Columns",
+                Owner=this,
+                Width=405,
+                Height=600,
+                MinWidth=355,
+                MinHeight=440,
+                WindowStartupLocation=WindowStartupLocation.CenterOwner,
+                ResizeMode=ResizeMode.CanResize,
+                ShowInTaskbar=false,
+                Background=Palette("#1C1E21"),
+                Foreground=Palette("#F8FAFC"),
+                FontFamily=new FontFamily("Segoe UI"),
+                FontSize=14
+            };
+            var root=new DockPanel {
+                Margin=new Thickness(18),
+                LastChildFill=true
+            };
+            dialog.Content=root;
+            var title=new TextBlock {
+                Text="Show columns",
+                FontSize=19,
+                FontWeight=FontWeights.SemiBold,
+                Foreground=Palette("#F8FAFC"),
+                Margin=new Thickness(0,0,0,8)
+            };
+            DockPanel.SetDock(title,Dock.Top);
+            root.Children.Add(title);
+            var hint=new TextBlock {
+                Text="Check the fields you want. Drag headers in the "
+                    +"Accounts table to reorder or resize them.",
+                TextWrapping=TextWrapping.Wrap,
+                Foreground=Palette("#B6C0CB"),
+                Margin=new Thickness(0,0,0,14)
+            };
+            DockPanel.SetDock(hint,Dock.Top);
+            root.Children.Add(hint);
+            var notice=new TextBlock {
+                Text="Changes save automatically.",
+                Foreground=Palette("#9EACB8"),
+                FontSize=12,
+                TextWrapping=TextWrapping.Wrap,
+                Margin=new Thickness(0,10,0,8)
+            };
+            DockPanel.SetDock(notice,Dock.Bottom);
+            root.Children.Add(notice);
+            var buttons=new WrapPanel {
+                HorizontalAlignment=HorizontalAlignment.Right,
+                Margin=new Thickness(0,5,0,4)
+            };
+            DockPanel.SetDock(buttons,Dock.Bottom);
+            root.Children.Add(buttons);
+
+            var list=new StackPanel();
+            var checkboxes=new Dictionary<DataGridColumn,CheckBox>();
+            foreach (DataGridColumn column in accountsGrid.Columns
+                .OrderBy(c=>c.DisplayIndex))
+            {
+                var check=new CheckBox {
+                    Content=Convert.ToString(column.Header),
+                    IsChecked=column.Visibility==Visibility.Visible,
+                    Foreground=Palette("#F3F6F9"),
+                    FontSize=14,
+                    Padding=new Thickness(5),
+                    Margin=new Thickness(2,3,0,3),
+                    VerticalAlignment=VerticalAlignment.Center
+                };
+                DataGridColumn selected=column;
+                check.Checked+=(sender,args)=> {
+                    selected.Visibility=Visibility.Visible;
+                    notice.Text="Saved column visibility.";
+                    SaveAccountsColumnsIfChanged();
+                };
+                check.Unchecked+=(sender,args)=> {
+                    if (accountsGrid.Columns.Count(c=>
+                        c.Visibility==Visibility.Visible)<=1)
+                    {
+                        notice.Text="Keep at least one Accounts column visible.";
+                        check.IsChecked=true;
+                        return;
+                    }
+                    selected.Visibility=Visibility.Collapsed;
+                    notice.Text="Saved column visibility.";
+                    SaveAccountsColumnsIfChanged();
+                };
+                list.Children.Add(check);
+                checkboxes.Add(column,check);
+            }
+
+            var reset=ActionButton("Reset to Default",() => {
+                ResetAccountColumns();
+                foreach (var entry in checkboxes)
+                    entry.Value.IsChecked=
+                        entry.Key.Visibility==Visibility.Visible;
+                notice.Text="Default layout restored and saved.";
+            },false);
+            var close=ActionButton("Done",()=>dialog.Close(),false);
+            buttons.Children.Add(reset);
+            buttons.Children.Add(close);
+            root.Children.Add(new ScrollViewer {
+                Content=list,
+                VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
+                Background=Palette("#282B30"),
+                Padding=new Thickness(12),
+                BorderBrush=Palette("#444B53"),
+                BorderThickness=new Thickness(1)
+            });
+            dialog.ShowDialog();
         }
 
         private static Brush Palette(string hex)
@@ -1485,6 +1679,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             accountsGrid.CanUserDeleteRows = false;
             accountsGrid.SelectionMode = DataGridSelectionMode.Single;
             accountsGrid.MinHeight = 245;
+            accountsGrid.CanUserReorderColumns = true;
             AddHealthAccountColumn(accountsGrid);
             AddAccountColumn(accountsGrid, "Template", "Template", 185);
             AddAccountColumn(accountsGrid, "Stage", "Stage", 92);
