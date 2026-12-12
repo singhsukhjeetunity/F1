@@ -234,6 +234,19 @@ In F1 Manager → Strategy, Feed shows bars checked and qualified signal counts.
 - Activity now displays **verified SIM winning and losing cash P&L** for **newly settled trades**, along with zero-P&L trades. Earlier completed reservations did not persist per-trade cash deltas and are labeled **Historical P&L not stored**. Recovered-flat trades remain **P&L unknown**. Never infer a win rate or profitability from account balances alone.
 - Before relying on the new display, compile with F5 and check a known winning and known losing **LOCAL SIM** exit. The existing 10-account VPS rotation must still be acceptance-tested in native NT8. No strategy entry/stop/target model was changed.
 
+### Transient protected-trade feed recovery (SIM ONLY)
+
+- Reproduced failure in the API-stub harness: **Sim102** with one completed entry and exactly two accepted OCO orders, followed by a NinjaTrader **price-feed outage**. The old broker snapshot path treated missing prices as unknown orders and latched GLOBAL STOP; the watchdog also skipped feed restart while any account held a position.
+- Updated policy: a **previously verified, fully filled and protected** local SIM trade with a temporary **order/data connection loss** stops **new entries**, leaves both original broker OCO orders unchanged, and retries the read-only MNQ market-data feed even while a trade remains open. It cannot claim successful recovery from a disconnected/stale snapshot.
+- On reconnection F1 requires a **fresh complete provider snapshot** and the **same position, quantity, instrument, stop/target IDs, working states and OCO group** before continuing monitoring. New entries do not rearm until all pending protected sessions have completed their verified flat broker settlement. No stop/target replacements are ever auto-submitted.
+- Missing protection, changed order IDs, foreign working orders, unrecognized position quantities, or incomplete exit fills remain **hard safety stops** requiring human review, with the first exact cause persisted in the F1 Manager banner. The system does not blindly cancel surviving orders or attempt a flatten into an unavailable broker connection.
+- Relevant deterministic tests: `TestSim102ProtectedFeedInterruption`, `TestSim102BrokenOcoAfterReconnect`, `TestOpenSessionCrashAdoption` and `TestScheduledFlattenRollover`. GitHub's NinjaTrader API stubs **cannot** substitute for actual VPS NinjaTrader SIM acceptance tests.
+- Action refusals now appear in a compact inline explanation with a **NEXT** resolution step. High-risk actions (flatten, recovery, archive) retain explicit confirmation. This removes repetitive modal popup friction without bypassing approval.
+
+### ROI Tracker (automatic SIM scenario, zero manual entry)
+
+The **ROI Tracker** tab recalculates from F1's saved account statuses, verified trade settlements and **reviewed SIM payout events**. It shows passed/failed/funded accounts, win/loss counts, verified trading P&L, payout-ready counts, hypothetical evaluation spend (one fee per tracked local SIM, configured in Settings), and simulated net ROI based ONLY on **recorded reviewed payout cash minus assumed fees**. A pass or account balance over target NEVER counts as paid cash. It excludes unknown prior exits from verified P&L and labels all values as **SIM model, NOT real financial results**. Actual fees and real prop-firm payouts cannot be verified without a separate firm/payment integration. The existing Google Sheets cash tracker remains independent.
+
 ### Diagnosing an unexpected STOP while a SIM position is still open
 
 - **HARD STOP** is different from routine **watchdog waiting** or a normal daily trade cap. The Accounts-tab banner now shows the **FIRST broker/order/connection cause** of a latched global stop, with its UTC time on hover. The first cause is saved to account-state XML and survives NT8 restart; later order callbacks cannot overwrite it.
