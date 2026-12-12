@@ -52,6 +52,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             public bool FlattenRequested;
             // Adopts existing broker order objects; recovery NEVER submits replacements.
             public bool RecoveredFromRestart;
+            // A temporary broker/price feed interruption must not cancel
+            // existing accepted OCO orders. New entries remain suspended
+            // until a fresh full order/position inventory is verified.
+            public bool FeedPaused;
         }
 
         public PropRotationSimExecutor(RotationEngine manager)
@@ -141,6 +145,45 @@ namespace NinjaTrader.NinjaScript.AddOns
             };
         }
 
+        // A known, fully filled LOCAL SIM trade with an accepted OCO can
+        // survive a temporary feed outage without cancelling its orders.
+        // Partial/unprotected/unknown trades are NOT eligible for this path.
+        private bool PauseProtectedFeedLoss(string accountId, Account account,
+            string reason)
+        {
+            TradeSession session;
+            if (!sessions.TryGetValue(accountId, out session) ||
+                account == null || account.Provider != Provider.Simulator ||
+                !Object.ReferenceEquals(account, session.Account) ||
+                session.FlattenRequested ||
+                !session.Protection.Protected ||
+                session.Protection.FilledContracts != session.Reservation.Contracts ||
+                session.Brackets.Count != 1 ||
+                !WorkingProtection(session.Brackets[0].Stop) ||
+                !WorkingProtection(session.Brackets[0].Target))
+                return false;
+            session.FeedPaused = true;
+            armed = false;
+            engine.SuspendSimulation();
+            LastMessage = "FEED INTERRUPTED: " + session.Account.Name +
+                " has a protected open OCO; new entries paused. " + reason +
+                ". Reconnect data/order feed and verify the same position " +
+                "and both original orders before any new entry.";
+            return true;
+        }
+
+        private void FailProtectedFeedRecheck(TradeSession session,
+            string reason)
+        {
+            armed = false;
+            engine.SuspendSimulation();
+            LastMessage = "HARD STOP: original protected SIM position/order " +
+                "cannot be verified after feed reconnect on " +
+                session.Account.Name + ": " + reason +
+                ". Review NinjaTrader Positions and Orders; no new orders sent.";
+            engine.SetGlobalKill(true, LastMessage);
+        }
+
         public void RefreshBrokerStates()
         {
             lock (gate)
@@ -182,6 +225,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                         // A previously flat and reservation-free LOCAL SIM can
                         // be isolated; its siblings must keep receiving signals.
                         // A session/unknown exposure is a GLOBAL hard stop.
+                        if (PauseProtectedFeedLoss(a.Id, acc,
+                            "Order connection unavailable"))
+                            continue;
                         if (sessions.ContainsKey(a.Id) ||
                             !engine.IsolateFlatLocalSim(a.Id))
                         {
@@ -205,6 +251,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                         bool knownFlat = observed.SnapshotRead &&
                             observed.UnknownOrders == 0 && observed.Positions == 0 &&
                             observed.WorkingOrders == 0;
+                        // Only a known, already-protected OCO with a
+                        // temporarily unavailable feed may recover without a
+                        // global kill. No position/order is submitted/cancelled.
+                        if (!observed.SnapshotRead &&
+                            PauseProtectedFeedLoss(a.Id, acc,
+                                observed.Error + " / " + ex.Message))
+                            continue;
                         if (!knownFlat || sessions.ContainsKey(a.Id) ||
                             !engine.IsolateFlatLocalSim(a.Id))
                         {
@@ -219,7 +272,28 @@ namespace NinjaTrader.NinjaScript.AddOns
                     }
                 }
                 foreach (TradeSession session in sessions.Values.ToArray())
+                {
+                    if (session.FeedPaused)
+                    {
+                        if (!IsLocalSim(session.Account))
+                            continue; // no fresh broker evidence yet
+                        try
+                        {
+                            VerifyAdoptedInventory(session);
+                            session.FeedPaused = false;
+                            LastMessage = "FEED RECOVERED: " +
+                                session.Account.Name +
+                                " original position and two OCO orders verified. " +
+                                "New entries remain paused until trade settlement.";
+                        }
+                        catch (Exception ex)
+                        {
+                            FailProtectedFeedRecheck(session, ex.Message);
+                            continue;
+                        }
+                    }
                     ReconcileTrade(session);
+                }
                 // A rejected snapshot may have suspended the core engine
                 // before the executor isolated that proven-flat account.
                 // Re-enable core routing only if the executor stayed armed
@@ -1064,9 +1138,16 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void ReconcileTrade(TradeSession session)
         {
+            if (session.FeedPaused) return; // preserve existing broker OCO
             if (!IsLocalSim(session.Account))
             {
-                RequestSimFlatten(session, "SIM connection dropped");
+                if (PauseProtectedFeedLoss(session.LocalAccountId,
+                    session.Account, "Order connection dropped during trade"))
+                    return;
+                // No reliable execution feed exists. Do not blindly send a
+                // flatten request that can cancel surviving protection.
+                FailProtectedFeedRecheck(session,
+                    "Unprotected or partially filled position lost order connection");
                 return;
             }
             if (session.RecoveredFromRestart && !session.FlattenRequested &&
