@@ -1144,6 +1144,62 @@ namespace PropRotation.CompileCheck
             }
         }
 
+        private static void TestSim102DisconnectThenCutoff()
+        {
+            // Full protected SIM path: live position, temporary data outage,
+            // broker reconnection and the existing 15:58 ET cutoff.
+            Account.All.Clear();
+            Account broker=CreateSim("Sim102");
+            broker.SimFlattenPrice=20014.0;
+            Account.All.Add(broker);
+            DateTime now=RecoveryTestUtc();
+            var zone=TimeZoneInfo.FindSystemTimeZoneById(
+                "Eastern Standard Time");
+            DateTime date=TimeZoneInfo.ConvertTimeFromUtc(now,zone).Date;
+            Func<DateTime,DateTime> toUtc=local =>
+                TimeZoneInfo.ConvertTimeToUtc(
+                    DateTime.SpecifyKind(local,DateTimeKind.Unspecified),zone);
+            using(var engine=new RotationEngine(
+                new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+            using(var sim=new PropRotationSimExecutor(engine,()=>now))
+            {
+                var rec=Register(engine,broker);
+                sim.RefreshBrokerStates();sim.Approve(rec.Id);sim.Arm();
+                sim.ReceiveSignal(Signal("sim102-outage-cutoff",EasternDay()));
+                FullStubFill(broker);
+                Order entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
+                broker.Positions.Add(new Position {
+                    Instrument=entry.Instrument,Quantity=entry.Quantity,
+                    MarketPosition=MarketPosition.Long
+                });
+                sim.Tick();
+                int before=broker.Orders.Count;
+                now=toUtc(date.AddHours(15).AddMinutes(57));
+                broker.Connection.PriceStatus=ConnectionStatus.Disconnected;
+                sim.Tick();
+                Verify(!sim.Armed && !engine.Snapshot().GlobalKill &&
+                    broker.Orders.Count==before,
+                    "Sim102 protected OCO retained before cutoff while feed disconnected");
+                broker.Connection.PriceStatus=ConnectionStatus.Connected;
+                now=toUtc(date.AddHours(15).AddMinutes(58));
+                sim.Tick();sim.Tick();
+                Verify(sim.ActiveSessions==0 &&
+                    !engine.Snapshot().GlobalKill &&
+                    engine.Snapshot().Reservations.Single().State==
+                        ReservationState.Completed,
+                    "after feed reconnection, scheduled 15:58 cutoff settles exact protected SIM trade");
+                Verify(broker.Positions.Count==0 &&
+                    broker.Orders.Count(o=>o.Name=="Close" &&
+                        o.OrderState==OrderState.Filled)==1 &&
+                    broker.Orders.Count(o=>o.Name=="PR-STOP") == 1 &&
+                    broker.Orders.Count(o=>o.Name=="PR-TARGET")==1 &&
+                    broker.Orders.Where(o=>o.Name=="PR-STOP" ||
+                        o.Name=="PR-TARGET").All(o=>
+                        o.OrderState==OrderState.Cancelled),
+                    "cutoff leaves no open positions, working orders or duplicated protection");
+            }
+        }
+
         private static void TestSim102BrokenOcoAfterReconnect()
         {
             Account.All.Clear();
@@ -1296,6 +1352,7 @@ namespace PropRotation.CompileCheck
                 TestWatchdogAutoRecovery();
                 TestSim102ProtectedFeedInterruption();
                 TestSim102BrokenOcoAfterReconnect();
+                TestSim102DisconnectThenCutoff();
                 TestOpenSessionCrashAdoption();
                 TestRestartWaitingAndMismatchFailClosed();
                 TestRestartForeignExposureRejected();
