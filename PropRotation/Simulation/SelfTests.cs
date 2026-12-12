@@ -975,6 +975,60 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestAutomaticSimRoiScenario()
+        {
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            state.Accounts.Add(new AccountRecord {
+                Id="roi-pass",LocalSimApproved=true,
+                Stage=AccountStage.Evaluation,
+                Status=AccountStatus.PassedReview
+            });
+            state.Accounts.Add(new AccountRecord {
+                Id="roi-fail",LocalSimApproved=true,
+                Stage=AccountStage.Evaluation,
+                Status=AccountStatus.Failed
+            });
+            state.Accounts.Add(new AccountRecord {
+                Id="roi-funded",LocalSimApproved=true,
+                Stage=AccountStage.Funded,
+                Status=AccountStatus.Active
+            });
+            state.Reservations.Add(new Reservation {
+                Id="roi-win",VerifiedLocalSimPnl=true,
+                VerifiedLocalSimNetPnl=85m,
+                State=ReservationState.Completed
+            });
+            state.Reservations.Add(new Reservation {
+                Id="roi-loss",VerifiedLocalSimPnl=true,
+                VerifiedLocalSimNetPnl=-35m,
+                State=ReservationState.Completed
+            });
+            state.Reservations.Add(new Reservation {
+                Id="roi-unknown",VerifiedLocalSimPnl=false,
+                State=ReservationState.RecoveredFlat
+            });
+            SimRoiReport r=SimRoiCalculator.FromState(state);
+            Assert(r.TrackedAccounts==3 && r.PassedReviews==1 &&
+                r.Failed==1 && r.Funded==1 && r.PayoutReady==0,
+                "ROI tracks actual saved SIM lifecycle, no user inputs");
+            Assert(r.AssumedEvaluationFees==168m &&
+                r.ReviewedSimPayoutsNet==0m &&
+                r.ScenarioNet==-168m && r.ScenarioRoi==-1m,
+                "SIM pass is never falsely treated as payout revenue");
+            Assert(r.VerifiedTradePnl==50m && r.VerifiedWins==1 &&
+                r.VerifiedLosses==1 && r.UnverifiedTrades==1,
+                "ROI separates verified trade PnL and unknown prior exits");
+            state.TotalPayoutsNet=300m;
+            r=SimRoiCalculator.FromState(state);
+            Assert(r.ScenarioNet==132m &&
+                r.ScenarioRoi==132m/168m,
+                "read-only model ROI uses only recorded synthetic payout cash");
+            state.Accounts.Clear();
+            r=SimRoiCalculator.FromState(state);
+            Assert(!r.ScenarioRoi.HasValue,
+                "zero-account scenario has no misleading divide-by-zero ROI");
+        }
+
         private static void TestFirstHardStopReasonPersistence()
         {
             var store=new MemoryStore(DefaultProfiles.CreateSimulationDefaults());
@@ -1018,6 +1072,7 @@ namespace PropRotation.Simulation
             TestHedgingAndStaleness();
             TestSafetyAndManualPause();
             TestFirstHardStopReasonPersistence();
+            TestAutomaticSimRoiScenario();
             TestRestartPersistence();
             TestEvaluationLifecycle();
             TestExplicitSameDayFlatRecovery();
