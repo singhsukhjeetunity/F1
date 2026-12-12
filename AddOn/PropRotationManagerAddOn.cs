@@ -1878,12 +1878,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             editTemplateStatus.Text="Saved: "+copy.TemplateLabel
                 +". To use for an existing new SIM: Accounts > "
                 +"select it > Apply Template > Resume Selected.";
-            MessageBox.Show("Edited copy saved. The original and existing "
-                +"account mappings are unchanged.\n\n"
-                +"Select your paused SIM on Accounts, click Apply Template, "
-                +"then Resume Selected.",
-                "Template saved",MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            ShowActionNotice("Template saved. Existing mappings are "
+                +"unchanged. NEXT: Select a paused SIM under Accounts, "
+                +"Apply Template, then Resume Selected.");
         }
 
         private UIElement BuildSettings()
@@ -2027,9 +2024,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             engine.AddUnverifiedFirmProfile(profile);
             RefreshEditableTemplates(profile.Id);
             ConfigureFirmChoice(profile.Firm, profile.Id);
-            MessageBox.Show("Template saved. LOCAL SIM accounts can use its settings.",
-                "Firm template", MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            ShowActionNotice("Firm template saved for LOCAL SIM. "
+                + "NEXT: Apply it to a never-traded paused account.");
             Refresh();
         }
 
@@ -2070,10 +2066,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             // no working orders and zero prior reservations.
             simExecutor.ChangePausedTemplate(accountId,choice.Id);
             Refresh();
-            MessageBox.Show("Template assigned. Click Resume Selected "
-                +"to approve this local SIM.",
-                "Template assigned",MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            ShowActionNotice("Template assigned. NEXT: Click Resume Selected "
+                +"after broker-flat verification.");
         }
 
         private void ApproveSelectedSim()
