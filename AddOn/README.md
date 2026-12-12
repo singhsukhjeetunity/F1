@@ -226,7 +226,7 @@ In F1 Manager → Strategy, Feed shows bars checked and qualified signal counts.
 
 ### Customizable Accounts columns
 
-Right-click **any Accounts table column header → Columns…**. Check/uncheck columns to show or hide them. Drag column headers to change their order, and drag header edges to adjust widths. **Reset to Default** is available in the header menu and inside the Columns dialog. At least one column stays visible, and the existing graphite theme is unchanged.
+Right-click **any Accounts table column header → Columns…**. Check/uncheck columns to show or hide them. Drag column headers to change their order, and drag header edges to adjust widths. **Reset to Default** is available in the header menu and inside the Columns dialog. Optional fields include **Equity (NT8), Realized P/L, Unrealized P/L, Firm, Size, Eval progress, and Connection**; these are hidden by default to keep the grid compact. At least one column stays visible, and the existing graphite theme is unchanged.
 
 F1 Manager automatically saves these display preferences to
 `%LOCALAPPDATA%\\NinjaTrader 8\\FuturesPropManager\\accounts-grid-layout.xml`.
