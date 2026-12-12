@@ -1044,6 +1044,136 @@ namespace PropRotation.CompileCheck
             }
         }
 
+        private static void TestSim102ProtectedFeedInterruption()
+        {
+            // Reproduces the reported 11:47 scenario: Sim102 has one
+            // existing position and exactly two original working OCO orders
+            // when the SIM market-data feed disconnects.
+            Account.All.Clear();
+            Account broker=CreateSim("Sim102");
+            Account sibling=CreateSim("Sim103");
+            Account.All.Add(broker);
+            Account.All.Add(sibling);
+            DateTime now=RecoveryTestUtc();
+            string day=EasternDay();
+            using(var engine=new RotationEngine(
+                new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+            using(var sim=new PropRotationSimExecutor(engine,()=>now))
+            using(var feed=new PropRotationManagedSignalHost(()=>now))
+            {
+                var rec=Register(engine,broker);
+                var other=Register(engine,sibling);
+                sim.RefreshBrokerStates();
+                sim.Approve(rec.Id);
+                sim.Approve(other.Id);
+                sim.Arm();
+                var watchdog=new PropRotationWatchdog(engine,sim,feed,()=>now);
+                watchdog.Enable();
+                watchdog.Tick();
+                sim.ReceiveSignal(Signal("sim102-repro-open",day));
+                Verify(broker.Orders.Count==1,"SIM102 original entry sent once");
+                FullStubFill(broker);
+                Order entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
+                Order stop=broker.Orders.Single(o=>o.Name=="PR-STOP");
+                Order target=broker.Orders.Single(o=>o.Name=="PR-TARGET");
+                broker.Positions.Add(new Position{
+                    Instrument=entry.Instrument,Quantity=entry.Quantity,
+                    MarketPosition=MarketPosition.Long
+                });
+                sim.Tick();
+                Verify(engine.Snapshot().ExecutionProtection.Single().Protected,
+                    "SIM102 broker accepted both original OCO orders");
+                int originalOrders=broker.Orders.Count;
+                // Trigger the *actual old hard-stop path* from
+                // RefreshBrokerStates: order feed stays up, PRICE feed drops,
+                // account inventory read becomes incomplete while trade open.
+                broker.Connection.PriceStatus=ConnectionStatus.Disconnected;
+                sim.Tick();
+                Verify(!sim.Armed && !engine.Snapshot().GlobalKill &&
+                    broker.Orders.Count==originalOrders &&
+                    stop.OrderState==OrderState.Working &&
+                    target.OrderState==OrderState.Working,
+                    "temporary SIM102 price outage pauses routing, preserves OCO and does not hard-stop");
+                feed.Stop();
+                watchdog.ReportFeedFault("temporary MNQ data interruption");
+                now=now.AddMinutes(1);
+                watchdog.Tick();
+                Verify(feed.Running && !sim.Armed,
+                    "watchdog restarts read-only feed while protected trade open without arming");
+                broker.Connection.PriceStatus=ConnectionStatus.Connected;
+                sim.Tick();
+                Verify(!engine.Snapshot().GlobalKill && !sim.Armed &&
+                    sim.ActiveSessions==1 && broker.Orders.Count==originalOrders &&
+                    stop.Oco==target.Oco,
+                    "fresh broker position and exact original OCO reconcile, with no duplicate orders");
+                var routeBefore=engine.Snapshot().Reservations.Count;
+                sim.ReceiveSignal(Signal("sim102-blocked-during-oco",day));
+                Verify(engine.Snapshot().Reservations.Count==routeBefore &&
+                    sibling.Orders.Count==0,
+                    "other SIM account remains blocked while recovering open session");
+                // Broker fills existing target, never a synthetic replacement.
+                broker.SimFill(target,entry.Quantity,target.LimitPrice);
+                stop.OrderState=OrderState.Cancelled;
+                broker.Positions.Clear();
+                broker.Cash+=(target.LimitPrice-20000d)*2d*entry.Quantity;
+                sim.Tick();
+                Verify(sim.ActiveSessions==0 &&
+                    engine.Snapshot().Reservations.Single().State==
+                        ReservationState.Completed,
+                    "original OCO exits with verified flat settlement after reconnect");
+                now=now.AddMinutes(3);
+                watchdog.Tick();
+                Verify(sim.Armed && !engine.Snapshot().GlobalKill &&
+                    broker.Orders.Count==originalOrders,
+                    "auto rearming requires flat settlement and does not duplicate SIM102 entry");
+                watchdog.Disable();
+            }
+        }
+
+        private static void TestSim102BrokenOcoAfterReconnect()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim102");
+            Account.All.Add(broker);
+            DateTime now=RecoveryTestUtc();
+            using(var engine=new RotationEngine(
+                new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+            using(var sim=new PropRotationSimExecutor(engine,()=>now))
+            {
+                var rec=Register(engine,broker);
+                sim.RefreshBrokerStates();
+                sim.Approve(rec.Id);
+                sim.Arm();
+                sim.ReceiveSignal(Signal("sim102-missing-stop",EasternDay()));
+                FullStubFill(broker);
+                Order entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
+                Order stop=broker.Orders.Single(o=>o.Name=="PR-STOP");
+                Order target=broker.Orders.Single(o=>o.Name=="PR-TARGET");
+                broker.Positions.Add(new Position{
+                    Instrument=entry.Instrument,Quantity=entry.Quantity,
+                    MarketPosition=MarketPosition.Long
+                });
+                sim.Tick();
+                broker.Connection.Status=ConnectionStatus.Disconnected;
+                sim.Tick();
+                Verify(!engine.Snapshot().GlobalKill &&
+                    !sim.Armed && sim.ActiveSessions==1,
+                    "temporary order disconnect preserves protected broker trade");
+                // Protection disappears while disconnected; never replace it
+                // blindly or auto-arm on reconnect.
+                stop.OrderState=OrderState.Cancelled;
+                broker.Connection.Status=ConnectionStatus.Connected;
+                int original=broker.Orders.Count;
+                sim.Tick();
+                Verify(engine.Snapshot().GlobalKill && !sim.Armed &&
+                    broker.Orders.Count==original &&
+                    broker.Positions.Count==1 &&
+                    target.OrderState==OrderState.Working &&
+                    engine.Snapshot().LastStopReason.Contains("cannot be verified"),
+                    "lost stop triggers hard safety latch and leaves surviving protection intact");
+            }
+        }
+
         private static void TestWatchdogAutoRecovery()
         {
             TimeZoneInfo zone=TimeZoneInfo.FindSystemTimeZoneById(
@@ -1150,6 +1280,8 @@ namespace PropRotation.CompileCheck
                 TestSameDayReviewedFlatAfterShutdown();
                 TestScheduledFlattenRollover();
                 TestWatchdogAutoRecovery();
+                TestSim102ProtectedFeedInterruption();
+                TestSim102BrokenOcoAfterReconnect();
                 TestOpenSessionCrashAdoption();
                 TestRestartWaitingAndMismatchFailClosed();
                 TestRestartForeignExposureRejected();
