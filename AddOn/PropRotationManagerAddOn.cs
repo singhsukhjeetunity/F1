@@ -422,6 +422,136 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
     }
 
+    // UI-only Accounts column layout. Never serialized into trading/risk state.
+    // A damaged settings file is ignored; it must not interrupt F1 execution.
+    internal sealed class AccountGridColumnLayout
+    {
+        public string Key { get; set; }
+        public int Position { get; set; }
+        public bool Visible { get; set; }
+        public double Weight { get; set; }
+    }
+
+    internal static class AccountGridLayoutStore
+    {
+        public static List<AccountGridColumnLayout> Capture(DataGrid grid)
+        {
+            return grid.Columns.Select(c => new AccountGridColumnLayout {
+                Key = Convert.ToString(c.Header, CultureInfo.InvariantCulture),
+                Position = c.DisplayIndex,
+                Visible = c.Visibility == Visibility.Visible,
+                Weight = Math.Round(c.Width.IsStar ? c.Width.Value :
+                    (c.ActualWidth > 1 ? c.ActualWidth : c.Width.Value), 2)
+            }).OrderBy(c => c.Position).ToList();
+        }
+
+        public static string Signature(IEnumerable<AccountGridColumnLayout> columns)
+        {
+            return String.Join("|",columns.OrderBy(c=>c.Position).Select(c =>
+                c.Key + ":" + c.Position + ":" + (c.Visible ? "1" : "0") +
+                ":" + c.Weight.ToString("F2",CultureInfo.InvariantCulture)));
+        }
+
+        public static void Apply(DataGrid grid,
+            IEnumerable<AccountGridColumnLayout> requested)
+        {
+            if (requested == null) return;
+            var known = grid.Columns.ToDictionary(
+                c => Convert.ToString(c.Header,CultureInfo.InvariantCulture),
+                StringComparer.Ordinal);
+            var items = requested.Where(c =>
+                c != null && !String.IsNullOrWhiteSpace(c.Key) &&
+                known.ContainsKey(c.Key)).OrderBy(c=>c.Position).ToList();
+            if (items.Count == 0) return;
+            // Corrupted/all-hidden settings must never blank the Accounts tab.
+            if (!items.Any(c=>c.Visible) &&
+                items.Count==known.Count) return;
+            foreach (AccountGridColumnLayout item in items)
+            {
+                var column=known[item.Key];
+                column.Visibility=item.Visible ?
+                    Visibility.Visible : Visibility.Collapsed;
+                if (item.Weight >= 0.1 && item.Weight <= 10000 &&
+                    !Double.IsNaN(item.Weight) && !Double.IsInfinity(item.Weight))
+                    column.Width=new DataGridLength(item.Weight,
+                        DataGridLengthUnitType.Star);
+            }
+            int index=0;
+            foreach (AccountGridColumnLayout item in items)
+                known[item.Key].DisplayIndex=index++;
+        }
+
+        public static List<AccountGridColumnLayout> Read(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                XDocument doc=XDocument.Load(path);
+                if (doc.Root==null || doc.Root.Name!="AccountColumns" ||
+                    (string)doc.Root.Attribute("version")!="1")
+                    return null;
+                var list=new List<AccountGridColumnLayout>();
+                foreach (XElement element in doc.Root.Elements("Column"))
+                {
+                    string key=(string)element.Attribute("key");
+                    int index;
+                    bool visible;
+                    double weight;
+                    if (String.IsNullOrWhiteSpace(key) ||
+                        !Int32.TryParse((string)element.Attribute("order"),
+                            NumberStyles.Integer,CultureInfo.InvariantCulture,out index) ||
+                        !Boolean.TryParse((string)element.Attribute("visible"),
+                            out visible) ||
+                        !Double.TryParse((string)element.Attribute("weight"),
+                            NumberStyles.Float,CultureInfo.InvariantCulture,out weight) ||
+                        index<0 || index>64 || weight<0.1 || weight>10000 ||
+                        Double.IsNaN(weight) || Double.IsInfinity(weight) ||
+                        list.Any(c=>c.Key==key))
+                        return null;
+                    list.Add(new AccountGridColumnLayout {
+                        Key=key,Position=index,Visible=visible,Weight=weight
+                    });
+                }
+                if (list.Count==0 || list.Count>64 ||
+                    !list.Any(c=>c.Visible))
+                    return null;
+                return list;
+            }
+            catch (Exception) { return null; } // fail open for UI, NOT trading
+        }
+
+        public static void Save(string path,
+            IEnumerable<AccountGridColumnLayout> columns)
+        {
+            var list=columns.ToList();
+            if (list.Count==0 || !list.Any(c=>c.Visible))
+                throw new InvalidOperationException(
+                    "Keep at least one Accounts column visible.");
+            string folder=Path.GetDirectoryName(path);
+            Directory.CreateDirectory(folder);
+            var doc=new XDocument(new XElement("AccountColumns",
+                new XAttribute("version","1"),
+                list.Select(c=>new XElement("Column",
+                    new XAttribute("key",c.Key),
+                    new XAttribute("order",c.Position),
+                    new XAttribute("visible",c.Visible),
+                    new XAttribute("weight",c.Weight.ToString("F2",
+                        CultureInfo.InvariantCulture))))));
+            // Atomic replacement; never write partially parsed preferences.
+            string temp=path+".tmp";
+            try
+            {
+                File.WriteAllText(temp,doc.ToString(),System.Text.Encoding.UTF8);
+                if (File.Exists(path)) File.Replace(temp,path,null);
+                else File.Move(temp,path);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+        }
+    }
+
     // A native NTWindow opened from Control Center > New.
     // Ordinary WPF tabs keep this AddOn simpler than workspace-linked
     // detachable NTTabPages. Close/reopen resets ONLY the window, never
