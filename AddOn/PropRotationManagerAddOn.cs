@@ -436,6 +436,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly DataGrid reservationsGrid = new DataGrid();
         private readonly DataGrid signalAuditGrid = new DataGrid();
         private readonly TextBlock status = new TextBlock();
+        private readonly TextBlock actionNotice = new TextBlock();
         private readonly TextBlock accountsSummary = new TextBlock();
         private readonly TextBlock rotationSummary = new TextBlock();
         private readonly TextBlock managedSourceStatus = new TextBlock();
@@ -592,6 +593,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             status.Foreground = Palette("#94A3B8");
             status.TextWrapping = TextWrapping.Wrap;
             header.Children.Add(status);
+            actionNotice.Visibility = Visibility.Collapsed;
+            actionNotice.FontSize = 12;
+            actionNotice.TextWrapping = TextWrapping.Wrap;
+            actionNotice.Padding = new Thickness(12, 8, 12, 8);
+            actionNotice.Margin = new Thickness(22, 0, 22, 12);
+            actionNotice.Background = Palette("#292E36");
+            actionNotice.Foreground = Palette("#E8EDF4");
+            header.Children.Add(actionNotice);
             root.Children.Add(header);
 
             // This window needs simple, fixed tabs, not the NT8
@@ -848,11 +857,75 @@ namespace NinjaTrader.NinjaScript.AddOns
                 try { action(); }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(ex.Message, "F1 Manager: action refused",
+                    // Routine refusals are inline, not modal dialogs.
+                    // The explanation includes the next operator action.
+                    PropRotationManagerWindow owner =
+                        Window.GetWindow(b) as PropRotationManagerWindow;
+                    if (owner != null) owner.ShowRefusal(ex.Message);
+                    else MessageBox.Show(ex.Message +
+                        "\n\nCheck broker positions/orders before retrying.",
+                        "F1 Manager: action refused",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                 }
             };
             return b;
+        }
+
+        private static string RefusalNextStep(string message)
+        {
+            string m=(message??"").ToLowerInvariant();
+            if (m.Contains("old reservation") || m.Contains("reconciliation") ||
+                m.Contains("unresolved simulation"))
+                return "NEXT: Open NinjaTrader Positions and Orders. If any "
+                    + "position or working order exists, leave its protective "
+                    + "OCO intact. If all affected SIM accounts are confirmed "
+                    + "flat with zero orders, use Start Trading for broker-flat review.";
+            if (m.Contains("active") || m.Contains("position") ||
+                m.Contains("working orders") || m.Contains("broker exposure"))
+                return "NEXT: Check Accounts and NinjaTrader Positions / Orders. "
+                    + "Do not cancel protective stops. Wait for the open position "
+                    + "to settle; retry Start only after full reconciliation.";
+            if (m.Contains("feed") || m.Contains("disconnect") ||
+                m.Contains("broker") || m.Contains("snapshot"))
+                return "NEXT: Reconnect the SIM order and MNQ data feeds. "
+                    + "Check Strategy > Feed / Watchdog / Broker. Auto-recovery "
+                    + "will retry after the position and OCO are verified.";
+            if (m.Contains("approve") || m.Contains("enabled") ||
+                m.Contains("online") || m.Contains("sim account"))
+                return "NEXT: Select connected local Sim### accounts, click "
+                    + "Add / Resume SIMs, verify the chosen firm template, then Start.";
+            if (m.Contains("passed") || m.Contains("failed") ||
+                m.Contains("payout"))
+                return "NEXT: Review the account's Progress and Details. "
+                    + "Passed, failed or payout-ready accounts cannot be "
+                    + "resumed as the same evaluation.";
+            if (m.Contains("stop") || m.Contains("kill"))
+                return "NEXT: Check the red hard-stop banner for its first "
+                    + "cause and verify all NinjaTrader positions/orders "
+                    + "before attempting an operator-approved restart.";
+            return "NEXT: Check Accounts > Details and Strategy > Feed / "
+                + "Watchdog / Broker. Resolve the named restriction, then retry.";
+        }
+
+        private void ShowRefusal(string reason)
+        {
+            actionNotice.Foreground = Palette("#F2C18B");
+            actionNotice.Text = "ACTION REFUSED  •  " + reason +
+                "\n" + RefusalNextStep(reason);
+            actionNotice.Visibility = Visibility.Visible;
+        }
+
+        private void ShowActionNotice(string message)
+        {
+            actionNotice.Foreground = Palette("#D8E0E9");
+            actionNotice.Text = message;
+            actionNotice.Visibility = Visibility.Visible;
+        }
+
+        private void ClearActionNotice()
+        {
+            actionNotice.Visibility = Visibility.Collapsed;
+            actionNotice.Text = "";
         }
 
         private static void Add(Panel panel, string label, UIElement control)
@@ -1390,17 +1463,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                         ? "A broker/order safety stop was engaged."
                         : paused.LastStopReason)
                     : "Entry routing is paused while this trade is monitored.";
-                MessageBox.Show(
-                    "F1 is monitoring " + simExecutor.ActiveSessions +
-                    " open SIM session(s), whether or not NT8 was restarted. "
-                    + "No additional entries can be armed until all exposure "
-                    + "and broker orders are reconciled.\n\n"
-                    + "Stop reason: " + cause +
-                    "\n\nCheck Strategy > Feed / Watchdog / Broker. "
-                    + "Do not remove protective orders or clear the stop "
-                    + "while positions are open.",
-                    "F1 Manager — active SIM position", MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
+                ShowRefusal(
+                    "Monitoring " + simExecutor.ActiveSessions +
+                    " open SIM position(s); entry rearming is blocked. " +
+                    "Current state: " + cause);
                 Refresh();
                 return;
             }
@@ -1450,6 +1516,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (simExecutor != null) simExecutor.SuspendNew("manual Start failed");
                 throw;
             }
+            ClearActionNotice();
             Refresh();
         }
 
@@ -1463,6 +1530,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (PropRotationManagerAddOn.SharedWatchdog != null)
                     PropRotationManagerAddOn.SharedWatchdog.Disable();
             }
+            ClearActionNotice();
             Refresh();
         }
 
@@ -2179,9 +2247,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 summary += "\n\nReview these accounts (not auto-approved):\n" +
                     String.Join("\n", failures.Take(8).ToArray());
             summary += "\n\nClick Start Trading when ready.";
-            MessageBox.Show(summary, "Account setup",
-                MessageBoxButton.OK, failures.Count > 0 ?
-                MessageBoxImage.Warning : MessageBoxImage.Information);
+            if (failures.Count > 0) ShowRefusal(summary);
+            else ShowActionNotice(summary);
         }
 
                 private void PauseSelected(bool paused)
