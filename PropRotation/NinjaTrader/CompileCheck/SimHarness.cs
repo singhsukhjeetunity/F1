@@ -1093,7 +1093,11 @@ namespace PropRotation.CompileCheck
                     broker.Orders.Count==originalOrders &&
                     stop.OrderState==OrderState.Working &&
                     target.OrderState==OrderState.Working,
-                    "temporary SIM102 price outage pauses routing, preserves OCO and does not hard-stop");
+                    "temporary SIM102 price outage pauses routing, preserves OCO and does not hard-stop: " +
+                    "armed="+sim.Armed+" kill="+engine.Snapshot().GlobalKill+
+                    " msg="+sim.LastMessage+" stop="+stop.OrderState+
+                    " target="+target.OrderState+" count="+broker.Orders.Count+
+                    " expected="+originalOrders);
                 feed.Stop();
                 watchdog.ReportFeedFault("temporary MNQ data interruption");
                 now=now.AddMinutes(1);
