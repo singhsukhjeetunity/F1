@@ -255,6 +255,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                         // temporarily unavailable feed may recover without a
                         // global kill. No position/order is submitted/cancelled.
                         if (!observed.SnapshotRead &&
+                            (!observed.OrderFeedConnected ||
+                                !observed.PriceFeedConnected) &&
                             PauseProtectedFeedLoss(a.Id, acc,
                                 observed.Error + " / " + ex.Message))
                             continue;
