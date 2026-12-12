@@ -4,7 +4,11 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Collections.Generic;
+using System.IO;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using NinjaTrader.Cbi;
 using NinjaTrader.NinjaScript.AddOns;
@@ -301,6 +305,19 @@ namespace PropRotation.CompileCheck
                     Verify(grid.Columns.Any(c=>Convert.ToString(c.Header)=="DD left")
                         && grid.Columns.Any(c=>Convert.ToString(c.Header)=="Win days left"),
                         "Accounts grid displays both new compact columns");
+                    Verify(grid.CanUserReorderColumns && grid.CanUserResizeColumns,
+                        "Accounts grid supports drag reorder and edge resize");
+                    var contextSetter=grid.ColumnHeaderStyle.Setters
+                        .OfType<Setter>().FirstOrDefault(x=>
+                            x.Property==FrameworkElement.ContextMenuProperty);
+                    var context=contextSetter==null ? null :
+                        contextSetter.Value as ContextMenu;
+                    Verify(context!=null &&
+                        context.Items.OfType<MenuItem>().Any(x=>
+                            Convert.ToString(x.Header)=="Columns…") &&
+                        context.Items.OfType<MenuItem>().Any(x=>
+                            Convert.ToString(x.Header)=="Reset to Default"),
+                        "right-click Accounts header offers Columns and Reset to Default");
                     var notice=windowType.GetField("actionNotice",flags)
                         .GetValue(window) as TextBlock;
                     Verify(notice!=null &&
@@ -1305,6 +1322,72 @@ namespace PropRotation.CompileCheck
                 "disabled watchdog intent persists to the state store");
         }
 
+        private static void TestAccountGridLayoutPersistence()
+        {
+            // Test isolation: never alter a user's saved column layout.
+            string dir=Path.Combine(Path.GetTempPath(),
+                "F1GridLayoutHarness-"+Guid.NewGuid().ToString("N"));
+            string filename=Path.Combine(dir,"accounts-grid-layout.xml");
+            var grid=new DataGrid { AutoGenerateColumns=false };
+            grid.Columns.Add(new DataGridTextColumn {
+                Header="Account", Width=new DataGridLength(1.3,
+                    DataGridLengthUnitType.Star)
+            });
+            grid.Columns.Add(new DataGridTextColumn {
+                Header="Status", Width=new DataGridLength(100,
+                    DataGridLengthUnitType.Star)
+            });
+            grid.Columns.Add(new DataGridTextColumn {
+                Header="DD left", Width=new DataGridLength(70,
+                    DataGridLengthUnitType.Star)
+            });
+            var defaults=AccountGridLayoutStore.Capture(grid);
+            try
+            {
+                grid.Columns[1].Visibility=Visibility.Collapsed;
+                grid.Columns[2].DisplayIndex=0;
+                grid.Columns[2].Width=new DataGridLength(155,
+                    DataGridLengthUnitType.Star);
+                var customized=AccountGridLayoutStore.Capture(grid);
+                AccountGridLayoutStore.Save(filename,customized);
+                Verify(File.Exists(filename),"layout uses separate UI preferences file");
+                var persisted=AccountGridLayoutStore.Read(filename);
+                Verify(persisted!=null && persisted.Count==3,
+                    "column display settings roundtrip through XML");
+                AccountGridLayoutStore.Apply(grid,defaults);
+                Verify(grid.Columns.All(c=>c.Visibility==Visibility.Visible) &&
+                    grid.Columns[0].DisplayIndex==0,
+                    "Reset to Default restores visibility and original order");
+                AccountGridLayoutStore.Apply(grid,persisted);
+                Verify(grid.Columns[1].Visibility==Visibility.Collapsed &&
+                    grid.Columns[2].DisplayIndex==0 &&
+                    Math.Abs(grid.Columns[2].Width.Value-155)<0.1,
+                    "reload restores hidden, reordered and resized columns");
+                var future=new DataGridTextColumn {
+                    Header="Future metric",
+                    Width=new DataGridLength(55,DataGridLengthUnitType.Star)
+                };
+                grid.Columns.Add(future);
+                AccountGridLayoutStore.Apply(grid,persisted);
+                Verify(future.Visibility==Visibility.Visible,
+                    "new metrics remain visible when loading older layouts");
+                File.WriteAllText(filename,"<invalid");
+                Verify(AccountGridLayoutStore.Read(filename)==null,
+                    "corrupt UI preferences safely fall back to defaults");
+                var hidden=AccountGridLayoutStore.Capture(grid);
+                foreach(var c in hidden) c.Visible=false;
+                bool rejected=false;
+                try { AccountGridLayoutStore.Save(filename,hidden); }
+                catch(InvalidOperationException){ rejected=true; }
+                Verify(rejected,
+                    "cannot save a layout with no visible Accounts columns");
+            }
+            finally
+            {
+                if(Directory.Exists(dir)) Directory.Delete(dir,true);
+            }
+        }
+
         private static void CheckButtonContrast()
         {
             // Regresses the reported NT8 problem: white-on-light buttons.
@@ -1340,6 +1423,7 @@ namespace PropRotation.CompileCheck
             try
             {
                 CheckButtonContrast();
+                TestAccountGridLayoutPersistence();
                 CheckTemplatePicker();
                 TestManagerOwnedChartlessSource();
                 TestAccountHealthDots();
