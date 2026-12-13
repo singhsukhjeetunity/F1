@@ -1011,22 +1011,120 @@ namespace PropRotation.Simulation
             Assert(r.TrackedAccounts==3 && r.PassedReviews==1 &&
                 r.Failed==1 && r.Funded==1 && r.PayoutReady==0,
                 "ROI tracks actual saved SIM lifecycle, no user inputs");
-            Assert(r.AssumedEvaluationFees==168m &&
+            Assert(r.Evaluations==2 && r.AssumedEvaluationFees==112m &&
                 r.ReviewedSimPayoutsNet==0m &&
-                r.ScenarioNet==-168m && r.ScenarioRoi==-1m,
-                "SIM pass is never falsely treated as payout revenue");
+                r.ScenarioNet==-112m && r.ScenarioRoi==-1m,
+                "direct-funded accounts are not invented as purchased evaluations");
             Assert(r.VerifiedTradePnl==50m && r.VerifiedWins==1 &&
                 r.VerifiedLosses==1 && r.UnverifiedTrades==1,
                 "ROI separates verified trade PnL and unknown prior exits");
             state.TotalPayoutsNet=300m;
             r=SimRoiCalculator.FromState(state);
-            Assert(r.ScenarioNet==132m &&
-                r.ScenarioRoi==132m/168m,
+            Assert(r.ScenarioNet==188m &&
+                r.ScenarioRoi==188m/112m,
                 "read-only model ROI uses only recorded synthetic payout cash");
             state.Accounts.Clear();
             r=SimRoiCalculator.FromState(state);
             Assert(!r.ScenarioRoi.HasValue,
                 "zero-account scenario has no misleading divide-by-zero ROI");
+        }
+
+        private static void TestRoiFunnelAndMonthlyHistory()
+        {
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            var topstep=FirmTemplateCatalog.BuiltIn().First(p=>p.Firm=="Topstep");
+            state.Firms.Add(topstep);
+            DateTime nov=new DateTime(2026,11,5,15,0,0,DateTimeKind.Utc);
+            DateTime novPass=new DateTime(2026,11,25,15,0,0,DateTimeKind.Utc);
+            DateTime dec=new DateTime(2026,12,5,15,0,0,DateTimeKind.Utc);
+            for(int i=0;i<3;i++)
+            {
+                state.Accounts.Add(new AccountRecord {
+                    Id="eval-"+i,
+                    LocalSimApproved=true,
+                    ProfileId=DefaultProfiles.LucidFlex25K().Id,
+                    Stage=i==1? AccountStage.Funded : AccountStage.Evaluation,
+                    Status=i==0? AccountStatus.PassedReview :
+                        i==2? AccountStatus.Failed : AccountStatus.Active,
+                    RegisteredUtc=nov,
+                    BeganAsEvaluation=true,
+                    AssumedEvaluationFeeAtRegistration=56m,
+                    EverPassedEvaluation=i!=2,
+                    PassedUtc=i==2? default(DateTime):novPass,
+                    CompletedPayouts=i==1?1:0
+                });
+            }
+            // A firm account begun directly as funded has no purchased eval.
+            state.Accounts.Add(new AccountRecord {
+                Id="funded-direct",ProfileId=topstep.Id,
+                Stage=AccountStage.Funded,Status=AccountStatus.Active,
+                RegisteredUtc=nov,BeganAsEvaluation=false
+            });
+            state.Reservations.Add(new Reservation {
+                Id="win",AccountId="eval-0",State=ReservationState.Completed,
+                VerifiedLocalSimPnl=true,VerifiedLocalSimNetPnl=150m,
+                VerifiedCloseUtc=nov
+            });
+            state.Reservations.Add(new Reservation {
+                Id="loss",AccountId="eval-1",State=ReservationState.Completed,
+                VerifiedLocalSimPnl=true,VerifiedLocalSimNetPnl=-100m,
+                VerifiedCloseUtc=dec
+            });
+            state.Reservations.Add(new Reservation {
+                Id="old-no-pnl",State=ReservationState.Completed
+            });
+            state.SimPayoutLedger.Add(new SimPayoutLedgerEntry {
+                AccountId="eval-1",RecordedUtc=dec,
+                GrossAmount=1000m,NetAmount=900m
+            });
+            state.TotalPayoutsNet=900m;
+            state.CompletedPayoutCycles=1;
+            var roi=SimRoiCalculator.FromState(state,
+                new DateTime(2026,12,15,18,0,0,DateTimeKind.Utc));
+            Assert(roi.Evaluations==3 && roi.PassedEvaluations==2 &&
+                roi.Payouts==1 && roi.PayingEvaluationAccounts==1 &&
+                roi.Firms==2 && roi.AssumedEvaluationFees==168m,
+                "evaluations, passes, payout accounts, fee estimate and firm sites are unique");
+            Assert(roi.PassRate==2m/3m && roi.PayoutRate==0.5m &&
+                roi.EvalToPayoutRate==1m/3m &&
+                roi.PassRate*roi.PayoutRate==roi.EvalToPayoutRate,
+                "pass rate times payout rate equals unique eval-to-payout rate");
+            Assert(roi.TotalTrades==3 && roi.VerifiedTrades==2 &&
+                roi.VerifiedWins==1 && roi.VerifiedLosses==1 &&
+                roi.UnverifiedTrades==1 && roi.StrategyProfitFactor==1.5m &&
+                roi.WinRate==0.5m,
+                "net PF and WR exclude historical trades with unverified P&L");
+            SimRoiMonth n=roi.Months.Single(m=>
+                m.Year==2026 && m.Month==11);
+            SimRoiMonth d=roi.Months.Single(m=>
+                m.Year==2026 && m.Month==12);
+            Assert(n.Evaluations==3 && n.Passed==2 && n.Spend==168m &&
+                n.VerifiedTrades==1 && n.Payouts==0,
+                "Nov stats bucket purchase, pass and first verified win by date");
+            Assert(d.Payouts==1 && d.PayoutCash==900m &&
+                d.VerifiedTrades==1 && d.Losses==1 && d.GrossLosses==100m,
+                "Dec stats bucket reviewed SIM payout cash and verified loss");
+            Assert(roi.ReviewedSimPayoutsNet==900m &&
+                roi.ScenarioNet==732m && roi.ScenarioRoi==732m/168m,
+                "scenario net is SIM recorded payout cash less modeled fee spend");
+
+            // Legacy migration must never turn absent timestamps into
+            // fabricated monthly cash or infer a direct-funded eval.
+            var legacy=DefaultProfiles.CreateSimulationDefaults();
+            legacy.Accounts.Add(new AccountRecord {
+                Id="undated-eval",Stage=AccountStage.Evaluation,
+                Status=AccountStatus.PassedReview,LocalSimApproved=true
+            });
+            legacy.TotalPayoutsNet=250m;
+            legacy.CompletedPayoutCycles=1;
+            var prior=SimRoiCalculator.FromState(legacy,
+                new DateTime(2026,12,15,18,0,0,DateTimeKind.Utc));
+            Assert(prior.Evaluations==1 && prior.PassedEvaluations==1 &&
+                prior.UndatedEvaluations==1 && prior.UndatedPasses==1 &&
+                prior.UndatedPayouts==1 && prior.UndatedPayoutCash==250m &&
+                prior.Months.All(m=>m.Evaluations==0 && m.Passed==0 &&
+                    m.PayoutCash==0m),
+                "legacy lifetime metrics remain while monthly date gaps are disclosed");
         }
 
         private static void TestFirstHardStopReasonPersistence()
@@ -1073,6 +1171,7 @@ namespace PropRotation.Simulation
             TestSafetyAndManualPause();
             TestFirstHardStopReasonPersistence();
             TestAutomaticSimRoiScenario();
+            TestRoiFunnelAndMonthlyHistory();
             TestRestartPersistence();
             TestEvaluationLifecycle();
             TestExplicitSameDayFlatRecovery();
