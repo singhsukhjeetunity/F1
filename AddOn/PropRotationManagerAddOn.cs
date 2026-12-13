@@ -573,8 +573,10 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBlock actionNotice = new TextBlock();
         private readonly TextBlock accountsSummary = new TextBlock();
         private readonly TextBlock rotationSummary = new TextBlock();
-        private readonly TextBlock[] roiValues = new TextBlock[8];
+        private readonly TextBlock[] roiValues = new TextBlock[16];
         private readonly TextBlock roiBreakdown = new TextBlock();
+        private readonly TextBlock roiFormula = new TextBlock();
+        private readonly DataGrid roiMonthlyGrid = new DataGrid();
         private readonly TextBlock managedSourceStatus = new TextBlock();
         private readonly ComboBox managedStrategyChoice = new ComboBox();
         private readonly TextBlock managedContractLabel = new TextBlock();
@@ -806,6 +808,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             ConfigureAccountColumns();
             StyleGrid(reservationsGrid);
             StyleGrid(signalAuditGrid);
+            StyleGrid(roiMonthlyGrid);
             StyleCombo(firmChoice);
             StyleCombo(profileId);
             StyleCombo(accountStage);
@@ -1741,39 +1744,54 @@ namespace NinjaTrader.NinjaScript.AddOns
             return panel;
         }
 
+        private static string RoiPercent(decimal? ratio)
+        {
+            return ratio.HasValue ? ratio.Value.ToString("P1") : "—";
+        }
+
+        private static string RoiFactor(decimal? factor)
+        {
+            return factor.HasValue ? factor.Value.ToString("0.00") : "—";
+        }
+
         private UIElement BuildRoiTracker()
         {
             var panel=Page();
             panel.Children.Add(new TextBlock {
-                Text="SIM ROI  /  AUTOMATIC",
-                FontSize=20,FontWeight=FontWeights.SemiBold,
+                Text="F1  /  ROI & PERFORMANCE",
+                FontSize=21, FontWeight=FontWeights.SemiBold,
                 Foreground=Palette("#F6F8FA"),
-                Margin=new Thickness(10,10,10,6)
+                Margin=new Thickness(10,10,10,5)
             });
-            panel.Children.Add(Note("No inputs, trade-history imports or "
-                + "additional software. All metrics refresh from the saved "
-                + "F1 account, reservation and reviewed-payout state."));
+            panel.Children.Add(Note("Auto-updated from saved F1 SIM accounts, "
+                +"verified trades and reviewed SIM payout records. "
+                +"No manual entry, trade imports or extra software."));
+
             var cards=new UniformGrid {
-                Columns=4,Margin=new Thickness(4,10,4,12)
+                Columns=4,Margin=new Thickness(3,6,3,10)
             };
             string[] headings = {
-                "TRACKED SIMS", "PASSED REVIEW", "FAILED",
-                "FUNDED", "PAYOUT READY", "VERIFIED TRADE P&L",
-                "MODEL NET ROI", "MODEL NET AFTER FEES"
+                "TOTAL EVALS", "EVALS PASSED", "PAYOUTS RECORDED",
+                "PAYOUT CASH (SIM)", "EVAL SPEND (EST.)",
+                "MODEL NET ROI", "MODEL NET $", "PROP FIRMS",
+                "PASS RATE", "PAYOUT RATE", "EVAL → PAYOUT",
+                "FUNDED", "STRATEGY PF (VERIFIED)",
+                "TOTAL TRADES", "WIN RATE (VERIFIED)", "WINS / LOSSES"
             };
-            for (int i=0;i<headings.Length;i++)
+            for(int i=0;i<headings.Length;i++)
             {
                 var column=new StackPanel();
                 column.Children.Add(new TextBlock {
-                    Text=headings[i],FontSize=11,
-                    Foreground=Palette("#ADB5BF"),
-                    FontWeight=FontWeights.SemiBold
+                    Text=headings[i], FontSize=10.5,
+                    Foreground=Palette("#BAC3CE"),
+                    FontWeight=FontWeights.SemiBold,
+                    TextWrapping=TextWrapping.Wrap
                 });
                 var metric=new TextBlock {
-                    Text="—", FontSize=24,
+                    Text="—",FontSize=23,
                     Foreground=Palette("#F7F9FC"),
                     FontWeight=FontWeights.SemiBold,
-                    Margin=new Thickness(0,11,0,0),
+                    Margin=new Thickness(0,9,0,0),
                     TextWrapping=TextWrapping.Wrap
                 };
                 roiValues[i]=metric;
@@ -1782,26 +1800,79 @@ namespace NinjaTrader.NinjaScript.AddOns
                     Background=Palette(i%2==0?"#242930":"#2A2F36"),
                     BorderBrush=Palette("#3B434C"),
                     BorderThickness=new Thickness(1),
-                    CornerRadius=new CornerRadius(12),
-                    Padding=new Thickness(16),
+                    CornerRadius=new CornerRadius(10),
+                    Padding=new Thickness(13),
                     Margin=new Thickness(4),
-                    MinHeight=105,
+                    MinHeight=92,
                     Child=column
                 });
             }
             panel.Children.Add(cards);
+
+            panel.Children.Add(new TextBlock {
+                Text="CONVERSION EQUATION",
+                FontSize=11,FontWeight=FontWeights.SemiBold,
+                Foreground=Palette("#B4BFCB"),
+                Margin=new Thickness(12,6,12,2)
+            });
+            roiFormula.FontSize=20;
+            roiFormula.FontWeight=FontWeights.SemiBold;
+            roiFormula.Foreground=Palette("#F2F5F8");
+            roiFormula.TextWrapping=TextWrapping.Wrap;
+            roiFormula.Margin=new Thickness(12,4,12,8);
+            panel.Children.Add(roiFormula);
+
+            panel.Children.Add(new TextBlock {
+                Text="MONTHLY  /  LAST 12 MONTHS (ET)",
+                FontSize=16, FontWeight=FontWeights.SemiBold,
+                Foreground=Palette("#F2F5F8"),
+                Margin=new Thickness(12,12,12,4)
+            });
+            panel.Children.Add(Note("Only events with recorded dates are "
+                +"placed into a month. Trades = verified closed SIM trades; "
+                +"monthly PF needs at least one verified loss."));
+            roiMonthlyGrid.IsReadOnly=true;
+            roiMonthlyGrid.AutoGenerateColumns=false;
+            roiMonthlyGrid.CanUserAddRows=false;
+            roiMonthlyGrid.CanUserDeleteRows=false;
+            roiMonthlyGrid.MinHeight=290;
+            roiMonthlyGrid.Margin=new Thickness(5,5,5,10);
+            AddAccountColumn(roiMonthlyGrid,"Month","Month",115);
+            AddAccountColumn(roiMonthlyGrid,"Evals","Evaluations",62);
+            AddAccountColumn(roiMonthlyGrid,"Passed","Passed",62);
+            AddAccountColumn(roiMonthlyGrid,"Paid","Payouts",58);
+            AddAccountColumn(roiMonthlyGrid,"Eval $","Spend",95);
+            AddAccountColumn(roiMonthlyGrid,"Payout $","PayoutNet",104);
+            AddAccountColumn(roiMonthlyGrid,"Net $","Net",102);
+            AddAccountColumn(roiMonthlyGrid,"Trades","Trades",65);
+            AddAccountColumn(roiMonthlyGrid,"Win %","WinRate",68);
+            AddAccountColumn(roiMonthlyGrid,"PF","ProfitFactor",52);
+            panel.Children.Add(roiMonthlyGrid);
             roiBreakdown.Foreground=Palette("#B9C4D1");
-            roiBreakdown.FontSize=13;
+            roiBreakdown.FontSize=12;
             roiBreakdown.TextWrapping=TextWrapping.Wrap;
-            roiBreakdown.Margin=new Thickness(12,6,12,12);
+            roiBreakdown.Margin=new Thickness(12,4,12,12);
             panel.Children.Add(roiBreakdown);
-            panel.Children.Add(Note("IMPORTANT  /  These are modeled LOCAL SIM "
-                + "economics, not actual prop-firm cash or confirmed "
-                + "payouts. One evaluation fee per tracked SIM is ASSUMED. "
-                + "Only payout events explicitly recorded in the F1 SIM "
-                + "ledger count as payout receipts. An account PASS is "
-                + "never treated as received income."));
+            panel.Children.Add(Note("SIM-ONLY ACCOUNTING  /  One evaluation fee "
+                +"per newly tracked evaluation is estimated using the saved "
+                +"SIM fee. Payout figures reflect reviewed SIM payout events, "
+                +"NOT verified bank receipts. PF and win rate use only "
+                +"broker-verified trades; old unknown exits are excluded."));
             return panel;
+        }
+
+        public sealed class MonthlyRoiRow
+        {
+            public string Month { get; set; }
+            public int Evaluations { get; set; }
+            public int Passed { get; set; }
+            public int Payouts { get; set; }
+            public string Spend { get; set; }
+            public string PayoutNet { get; set; }
+            public string Net { get; set; }
+            public int Trades { get; set; }
+            public string WinRate { get; set; }
+            public string ProfitFactor { get; set; }
         }
 
         private UIElement BuildActivity()
@@ -2930,31 +3001,58 @@ namespace NinjaTrader.NinjaScript.AddOns
             SimRoiReport roi=SimRoiCalculator.FromState(s);
             if (roiValues[0] != null)
             {
-                roiValues[0].Text=roi.TrackedAccounts.ToString();
-                roiValues[1].Text=roi.PassedReviews.ToString();
-                roiValues[2].Text=roi.Failed.ToString();
-                roiValues[3].Text=roi.Funded.ToString();
-                roiValues[4].Text=roi.PayoutReady.ToString();
-                roiValues[5].Text=roi.VerifiedTradePnl.ToString("C0");
-                roiValues[6].Text=roi.ScenarioRoi.HasValue
-                    ? roi.ScenarioRoi.Value.ToString("P1") : "—";
-                roiValues[7].Text=roi.ScenarioNet.ToString("C0");
+                roiValues[0].Text=roi.Evaluations.ToString();
+                roiValues[1].Text=roi.PassedEvaluations.ToString();
+                roiValues[2].Text=roi.Payouts.ToString();
+                roiValues[3].Text=roi.ReviewedSimPayoutsNet.ToString("C0");
+                roiValues[4].Text=roi.AssumedEvaluationFees.ToString("C0");
+                roiValues[5].Text=RoiPercent(roi.ScenarioRoi);
+                roiValues[6].Text=roi.ScenarioNet.ToString("C0");
+                roiValues[7].Text=roi.Firms.ToString();
+                roiValues[8].Text=RoiPercent(roi.PassRate);
+                roiValues[9].Text=RoiPercent(roi.PayoutRate);
+                roiValues[10].Text=RoiPercent(roi.EvalToPayoutRate);
+                roiValues[11].Text=roi.Funded.ToString();
+                roiValues[12].Text=RoiFactor(roi.StrategyProfitFactor);
+                roiValues[13].Text=roi.TotalTrades.ToString();
+                roiValues[14].Text=RoiPercent(roi.WinRate);
+                roiValues[15].Text=roi.VerifiedWins+" / "+roi.VerifiedLosses;
+                roiFormula.Text=RoiPercent(roi.PassRate)+"  ×  "+
+                    RoiPercent(roi.PayoutRate)+"  =  "+
+                    RoiPercent(roi.EvalToPayoutRate);
+                roiMonthlyGrid.ItemsSource=roi.Months
+                    .OrderByDescending(m=>m.Year)
+                    .ThenByDescending(m=>m.Month)
+                    .Select(m=>new MonthlyRoiRow {
+                        Month=m.MonthLabel,
+                        Evaluations=m.Evaluations,
+                        Passed=m.Passed,
+                        Payouts=m.Payouts,
+                        Spend=m.Spend.ToString("C0"),
+                        PayoutNet=m.PayoutCash.ToString("C0"),
+                        Net=m.Net.ToString("C0"),
+                        Trades=m.VerifiedTrades,
+                        WinRate=RoiPercent(m.WinRate),
+                        ProfitFactor=RoiFactor(m.ProfitFactor)
+                    }).ToList();
                 roiBreakdown.Text=
-                    "ASSUMED EVAL SPEND   " +
-                        roi.AssumedEvaluationFees.ToString("C0") +
-                    "      •      REVIEWED SIM PAYOUTS   " +
-                        roi.ReviewedSimPayoutsNet.ToString("C0") +
-                    "      •      UNPAID POTENTIAL (NOT REVENUE)   " +
-                        roi.PotentialPayoutNet.ToString("C0") +
-                    "\nVERIFIED WINS / LOSSES   " + roi.VerifiedWins + " / " +
-                        roi.VerifiedLosses +
-                    "      •      UNVERIFIED HISTORICAL EXITS   " +
-                        roi.UnverifiedTrades +
-                    "      •      RECORDED SIM PAYOUT CYCLES   " +
-                        roi.PayoutCyclesRecorded +
-                    "\nModel net ROI = (reviewed SIM payouts − assumed evaluation "
-                        + "fees) ÷ assumed evaluation fees. Actual cash ROI "
-                        + "requires real fee and payout reconciliation.";
+                    "Verified PF sample: "+roi.VerifiedTrades+
+                    " trades (wins "+roi.VerifiedWins+", losses "+
+                    roi.VerifiedLosses+", flat "+roi.VerifiedBreakeven+").  "+
+                    "Historical closed trades without verified P&L: "+
+                    roi.UnverifiedTrades+".  Failed accounts: "+
+                    roi.Failed+".  Payout-ready accounts: "+
+                    roi.PayoutReady+"."+
+                    "\nUndated legacy records excluded from monthly rows: "+
+                    roi.UndatedEvaluations+" evaluations, "+
+                    roi.UndatedPasses+" passes, "+
+                    roi.UndatedPayouts+" payouts ("+
+                    roi.UndatedPayoutCash.ToString("C0")+"), "+
+                    roi.UndatedVerifiedTrades+" verified trades."+
+                    (roi.UnknownFundedOrigins>0 ?
+                    "  "+roi.UnknownFundedOrigins+
+                    " legacy funded account(s) have unconfirmed evaluation origin."
+                    : "");
             }
         }
 
