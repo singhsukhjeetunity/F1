@@ -1287,6 +1287,11 @@ namespace PropRotation.CompileCheck
                 "Eastern Standard Time");
             DateTime et=TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,zone)
                 .Date.AddHours(10);
+            // The watchdog intentionally will NOT auto-route on weekends.
+            // Test its normal weekday session regardless of CI run date.
+            while (et.DayOfWeek==DayOfWeek.Saturday ||
+                   et.DayOfWeek==DayOfWeek.Sunday)
+                et=et.AddDays(-1);
             DateTime now=TimeZoneInfo.ConvertTimeToUtc(
                 DateTime.SpecifyKind(et,DateTimeKind.Unspecified),zone);
             Account.All.Clear();
