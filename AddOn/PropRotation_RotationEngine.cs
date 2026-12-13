@@ -155,6 +155,11 @@ namespace PropRotation.Core
                     (account.Stage == AccountStage.Funded && fundedCount >= p.MaxFundedAccounts))
                     throw new InvalidOperationException("Firm account capacity exceeded");
                 AccountRecord copy = StateCodec.CopyAccount(account);
+                copy.RegisteredUtc = DateTime.UtcNow;
+                copy.BeganAsEvaluation = copy.Stage == AccountStage.Evaluation;
+                copy.AssumedEvaluationFeeAtRegistration =
+                    copy.BeganAsEvaluation && draft.Settings!=null
+                        ? Math.Max(0m,draft.Settings.SimulationEvalFee) : 0m;
                 copy.Status = AccountStatus.Paused; // always manually activate
                 copy.ManuallyEnabled = false;
                 copy.BrokerReconciled = false; // never trust registration alone
@@ -276,7 +281,7 @@ namespace PropRotation.Core
                                 draft.Reservations.Count(r => r.AccountId == a.Id &&
                                     r.TradingDay == a.TradingDay &&
                                     r.State == ReservationState.Completed));
-                            FinalizePreviousDay(a, AccountRules.ProfileFor(draft, a));
+                            FinalizePreviousDay(a, AccountRules.ProfileFor(draft, a), nowUtc);
                         }
                     }
                     a.TradingDay = day;
@@ -539,7 +544,7 @@ namespace PropRotation.Core
                             r.AccountId == a.Id &&
                             r.TradingDay == a.TradingDay &&
                             r.State == ReservationState.Completed));
-                    PauseVerifiedLocalSimMilestones(a, profile);
+                    PauseVerifiedLocalSimMilestones(a, profile, snap.AsOfUtc);
                 }
                 Commit(draft);
             }
@@ -655,12 +660,13 @@ namespace PropRotation.Core
                 r.State = ReservationState.Completed;
                 r.VerifiedLocalSimPnl = true;
                 r.VerifiedLocalSimNetPnl = netCashPnl;
+                r.VerifiedCloseUtc = nowUtc;
                 draft.CompletedTrades++;
                 // Broker cash + flat position + terminal OCO were already
                 // verified. Do not wait until tomorrow to pause a SIM that
                 // now satisfies target, trading days AND consistency.
                 if (profile != null)
-                    PauseVerifiedLocalSimMilestones(a, profile);
+                    PauseVerifiedLocalSimMilestones(a, profile, nowUtc);
                 Commit(draft);
             }
         }
@@ -932,7 +938,7 @@ namespace PropRotation.Core
                         continue;
                     }
                     if (a.TradingDay != "")
-                        FinalizePreviousDay(a, AccountRules.ProfileFor(draft, a));
+                        FinalizePreviousDay(a, AccountRules.ProfileFor(draft, a), nowUtc);
 
                     a.TradingDay = day;
                     a.TodayTradeCount = 0;
@@ -955,7 +961,7 @@ namespace PropRotation.Core
         // these accounts from further rotation immediately after a VERIFIED
         // flat settlement, while leaving other accounts and feed active.
         private static void PauseVerifiedLocalSimMilestones(
-            AccountRecord a, FirmProfile profile)
+            AccountRecord a, FirmProfile profile, DateTime occurredUtc)
         {
             if (a == null || profile == null ||
                 a.Status == AccountStatus.Failed ||
@@ -968,12 +974,16 @@ namespace PropRotation.Core
             {
                 a.Status = AccountStatus.PassedReview;
                 a.ManuallyEnabled = false;
+                a.EverPassedEvaluation=true;
+                if (a.PassedUtc==default(DateTime))
+                    a.PassedUtc=occurredUtc;
             }
             // Funded payout prerequisites are still checked at firm-day
             // finalization, never guessed from an intraday snapshot.
         }
 
-        private static void FinalizePreviousDay(AccountRecord a, FirmProfile p)
+        private static void FinalizePreviousDay(AccountRecord a, FirmProfile p,
+            DateTime occurredUtc)
         {
             if (p == null) return;
             if (a.TodayCompletedTrades > 0)
@@ -1017,6 +1027,9 @@ namespace PropRotation.Core
             {
                 a.Status = AccountStatus.PassedReview;
                 a.ManuallyEnabled = false;
+                a.EverPassedEvaluation=true;
+                if (a.PassedUtc==default(DateTime))
+                    a.PassedUtc=occurredUtc;
             }
             else if (a.Stage == AccountStage.Funded &&
                 AccountRules.CanRequestPayout(a, p))
@@ -1276,6 +1289,8 @@ namespace PropRotation.Core
                     && draft.Firms.Any(fp => fp.Id == x.ProfileId && fp.Firm == p.Firm));
                 if (funded >= p.MaxFundedAccounts)
                     throw new InvalidOperationException("Funded capacity exceeded");
+                a.BeganAsEvaluation=true; // legacy approved evaluations
+                a.EverPassedEvaluation=true; // already PassedReview
                 a.Stage = AccountStage.Funded;
                 a.Status = AccountStatus.Paused;
                 a.ManuallyEnabled = false;
@@ -1334,6 +1349,12 @@ namespace PropRotation.Core
                 a.BrokerReconciled = false; // withdrawal changes account rules
                 a.LastBrokerUpdateUtc = nowUtc;
                 decimal net = requested * p.TraderSplit;
+                if (draft.SimPayoutLedger==null)
+                    draft.SimPayoutLedger=new List<SimPayoutLedgerEntry>();
+                draft.SimPayoutLedger.Add(new SimPayoutLedgerEntry {
+                    AccountId=a.Id, RecordedUtc=nowUtc,
+                    GrossAmount=requested,NetAmount=net
+                });
                 draft.TotalPayoutsNet += net;
                 draft.SimulationBankroll += net;
                 draft.CompletedPayoutCycles++;
