@@ -933,10 +933,22 @@ namespace PropRotation.CompileCheck
             }
         }
 
+        private static string EasternDayFor(DateTime utc)
+        {
+            var tz=TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
+            return TimeZoneInfo.ConvertTimeFromUtc(utc,tz)
+                .ToString("yyyy-MM-dd");
+        }
+
         private static DateTime RecoveryTestUtc()
         {
             var tz=TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time");
             DateTime date=TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,tz).Date;
+            // CI can run on weekends, but F1 routes only in an eligible
+            // weekday session. Keep the synthetic broker-clock deterministic.
+            while(date.DayOfWeek==DayOfWeek.Saturday ||
+                date.DayOfWeek==DayOfWeek.Sunday)
+                date=date.AddDays(-1);
             return TimeZoneInfo.ConvertTimeToUtc(
                 DateTime.SpecifyKind(date.AddHours(10), DateTimeKind.Unspecified),tz);
         }
@@ -1102,7 +1114,7 @@ namespace PropRotation.CompileCheck
             Account.All.Add(broker);
             Account.All.Add(sibling);
             DateTime now=RecoveryTestUtc();
-            string day=EasternDay();
+            string day=EasternDayFor(now);
             using(var engine=new RotationEngine(
                 new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
             using(var sim=new PropRotationSimExecutor(engine,()=>now))
@@ -1202,7 +1214,7 @@ namespace PropRotation.CompileCheck
             {
                 var rec=Register(engine,broker);
                 sim.RefreshBrokerStates();sim.Approve(rec.Id);sim.Arm();
-                sim.ReceiveSignal(Signal("sim102-outage-cutoff",EasternDay()));
+                sim.ReceiveSignal(Signal("sim102-outage-cutoff",EasternDayFor(now)));
                 FullStubFill(broker);
                 Order entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
                 broker.Positions.Add(new Position {
@@ -1251,7 +1263,7 @@ namespace PropRotation.CompileCheck
                 sim.RefreshBrokerStates();
                 sim.Approve(rec.Id);
                 sim.Arm();
-                sim.ReceiveSignal(Signal("sim102-missing-stop",EasternDay()));
+                sim.ReceiveSignal(Signal("sim102-missing-stop",EasternDayFor(now)));
                 FullStubFill(broker);
                 Order entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
                 Order stop=broker.Orders.Single(o=>o.Name=="PR-STOP");
