@@ -1087,8 +1087,9 @@ namespace PropRotation.Simulation
                 "evaluations, passes, payout accounts, fee estimate and firm sites are unique");
             Assert(roi.PassRate==2m/3m && roi.PayoutRate==0.5m &&
                 roi.EvalToPayoutRate==1m/3m &&
-                roi.PassRate*roi.PayoutRate==roi.EvalToPayoutRate,
-                "pass rate times payout rate equals unique eval-to-payout rate");
+                Math.Abs(roi.PassRate.Value*roi.PayoutRate.Value-
+                    roi.EvalToPayoutRate.Value)<0.000000000001m,
+                "pass rate times payout rate equals unique eval-to-payout rate (within decimal precision)");
             Assert(roi.TotalTrades==3 && roi.VerifiedTrades==2 &&
                 roi.VerifiedWins==1 && roi.VerifiedLosses==1 &&
                 roi.UnverifiedTrades==1 && roi.StrategyProfitFactor==1.5m &&
