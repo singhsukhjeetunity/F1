@@ -170,6 +170,12 @@ namespace PropRotation.Core
         public string ProfileId { get; set; }
         public AccountStage Stage { get; set; }
         public AccountStatus Status { get; set; }
+        // SIM scenario history. Older accounts have no trustworthy event date.
+        public DateTime RegisteredUtc { get; set; }
+        public DateTime PassedUtc { get; set; }
+        public bool BeganAsEvaluation { get; set; }
+        public bool EverPassedEvaluation { get; set; }
+        public decimal AssumedEvaluationFeeAtRegistration { get; set; }
         public bool ManuallyEnabled { get; set; }
         // Additional opt-in for LOCAL NinjaTrader simulator routing, never live.
         public bool LocalSimApproved { get; set; }
@@ -284,6 +290,8 @@ namespace PropRotation.Core
         // settlement. Old XML records remain explicitly P&L unverified.
         public bool VerifiedLocalSimPnl { get; set; }
         public decimal VerifiedLocalSimNetPnl { get; set; }
+        // Populated only for newly verified SIM settlement events.
+        public DateTime VerifiedCloseUtc { get; set; }
         // A recovered-flat historical trade has UNKNOWN trade-level P&L.
         // Never count it as a verified completed trade or a payout.
         public string ReconciliationNote { get; set; }
@@ -295,6 +303,17 @@ namespace PropRotation.Core
             TradingDay = ""; ExposureGroup = ""; BrokerOrderId = "";
             ReconciliationNote = "";
         }
+    }
+
+    // A SIM payout recorded via manual-review workflow, NOT a real deposit.
+    // Durable events allow accurate monthly timing for FUTURE payouts.
+    public sealed class SimPayoutLedgerEntry
+    {
+        public string AccountId { get; set; }
+        public DateTime RecordedUtc { get; set; }
+        public decimal NetAmount { get; set; }
+        public decimal GrossAmount { get; set; }
+        public SimPayoutLedgerEntry() { AccountId=""; }
     }
 
     public sealed class EngineState
@@ -315,6 +334,7 @@ namespace PropRotation.Core
         public List<RiskBands> Bands { get; set; }
         public List<AccountRecord> Accounts { get; set; }
         public List<Reservation> Reservations { get; set; }
+        public List<SimPayoutLedgerEntry> SimPayoutLedger { get; set; }
         public List<SignalAuditEntry> SignalAudit { get; set; }
         public List<EntryProtectionRecord> ExecutionProtection { get; set; }
         public List<string> SeenSignalIds { get; set; }
@@ -337,6 +357,7 @@ namespace PropRotation.Core
             Bands = new List<RiskBands>();
             Accounts = new List<AccountRecord>();
             Reservations = new List<Reservation>();
+            SimPayoutLedger = new List<SimPayoutLedgerEntry>();
             SignalAudit = new List<SignalAuditEntry>();
             ExecutionProtection = new List<EntryProtectionRecord>();
             SeenSignalIds = new List<string>();
