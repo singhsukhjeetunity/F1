@@ -1,5 +1,6 @@
 // PropRotation/Core/RulesAndRisk.cs
 using System;
+using System.Collections.Generic;
 using System.Linq;
 
 namespace PropRotation.Core
@@ -20,82 +21,274 @@ namespace PropRotation.Core
         public bool Eligible { get { return Rejection == ""; } }
     }
 
-    // A live, read-only SIM financial *scenario*. No prop firm confirms
-    // fees or payouts through NinjaTrader local SIM. Only explicitly recorded
-    // reviewed payout events count as payout cash; passes are NOT revenue.
+    // SIM-only statistics. "Recorded" payouts are internal reviewed SIM
+    // events, NOT proof of a real bank receipt. Eval fees are assumed costs.
+    public sealed class SimRoiMonth
+    {
+        public string MonthLabel { get; set; }
+        public int Evaluations { get; set; }
+        public int Passed { get; set; }
+        public int Payouts { get; set; }
+        public decimal Spend { get; set; }
+        public decimal PayoutCash { get; set; }
+        public decimal Net { get { return PayoutCash-Spend; } }
+        public int VerifiedTrades { get; set; }
+        public int Wins { get; set; }
+        public int Losses { get; set; }
+        public decimal GrossWins { get; set; }
+        public decimal GrossLosses { get; set; }
+        public decimal? WinRate
+        {
+            get { return VerifiedTrades==0 ? (decimal?)null :
+                (decimal)Wins/VerifiedTrades; }
+        }
+        public decimal? ProfitFactor
+        {
+            get { return GrossLosses==0m ? (decimal?)null :
+                GrossWins/GrossLosses; }
+        }
+        public int Year { get; set; }
+        public int Month { get; set; }
+    }
+
     public sealed class SimRoiReport
     {
         public int TrackedAccounts { get; set; }
         public int Evaluations { get; set; }
         public int PassedReviews { get; set; }
+        public int PassedEvaluations { get; set; }
+        public int Payouts { get; set; }
+        public int PayingEvaluationAccounts { get; set; }
+        public int Firms { get; set; }
         public int Failed { get; set; }
         public int Funded { get; set; }
         public int PayoutReady { get; set; }
         public int PayoutCyclesRecorded { get; set; }
+        public int TotalTrades { get; set; }
+        public int VerifiedTrades { get; set; }
         public int VerifiedWins { get; set; }
         public int VerifiedLosses { get; set; }
+        public int VerifiedBreakeven { get; set; }
         public int UnverifiedTrades { get; set; }
         public decimal VerifiedTradePnl { get; set; }
+        public decimal GrossWins { get; set; }
+        public decimal GrossLosses { get; set; }
+        public decimal? StrategyProfitFactor { get; set; }
+        public decimal? WinRate { get; set; }
+        public decimal? PassRate { get; set; }
+        public decimal? PayoutRate { get; set; }
+        public decimal? EvalToPayoutRate { get; set; }
         public decimal AssumedEvaluationFees { get; set; }
         public decimal ReviewedSimPayoutsNet { get; set; }
         public decimal PotentialPayoutNet { get; set; }
         public decimal ScenarioNet { get; set; }
         public decimal? ScenarioRoi { get; set; }
+        public int UndatedEvaluations { get; set; }
+        public int UndatedPasses { get; set; }
+        public decimal UndatedPayoutCash { get; set; }
+        public int UndatedPayouts { get; set; }
+        public int UndatedVerifiedTrades { get; set; }
+        public int UnknownFundedOrigins { get; set; }
+        public List<SimRoiMonth> Months { get; set; }
+        public SimRoiReport() { Months=new List<SimRoiMonth>(); }
     }
 
     public static class SimRoiCalculator
     {
-        public static SimRoiReport FromState(EngineState state)
+        private static bool IsEvaluationOrigin(AccountRecord a)
         {
-            if (state == null) throw new ArgumentNullException("state");
-            var accounts = state.Accounts.Where(a =>
-                a.LocalSimApproved).ToArray();
-            var verified = state.Reservations.Where(r =>
+            // Existing pre-migration evaluation accounts remain identifiable.
+            // A legacy account already CREATED as funded must not be invented
+            // as a purchased/pass-through evaluation.
+            return a.Stage==AccountStage.Evaluation || a.BeganAsEvaluation;
+        }
+
+        private static bool EverPassed(AccountRecord a)
+        {
+            return IsEvaluationOrigin(a) &&
+                (a.EverPassedEvaluation ||
+                 a.PassedUtc!=default(DateTime) ||
+                 a.Status==AccountStatus.PassedReview ||
+                 (a.Stage==AccountStage.Funded && a.BeganAsEvaluation));
+        }
+
+        private static decimal AssumedFee(AccountRecord a, decimal defaultFee)
+        {
+            if (!IsEvaluationOrigin(a)) return 0m;
+            return a.RegisteredUtc==default(DateTime)
+                ? defaultFee : a.AssumedEvaluationFeeAtRegistration;
+        }
+
+        private static DateTime? EasternMonth(DateTime date,
+            TimeZoneInfo eastern)
+        {
+            if (date==default(DateTime)) return null;
+            DateTime utc=date.Kind==DateTimeKind.Utc ? date
+                : date.Kind==DateTimeKind.Local ? date.ToUniversalTime()
+                : DateTime.SpecifyKind(date,DateTimeKind.Utc);
+            DateTime local=TimeZoneInfo.ConvertTimeFromUtc(utc,eastern);
+            return new DateTime(local.Year,local.Month,1);
+        }
+
+        public static SimRoiReport FromState(EngineState state,
+            DateTime? nowUtc = null)
+        {
+            if (state==null) throw new ArgumentNullException("state");
+            AccountRecord[] accounts=(state.Accounts ??
+                new List<AccountRecord>()).ToArray();
+            Reservation[] reservations=(state.Reservations ??
+                new List<Reservation>()).ToArray();
+            Reservation[] verified=reservations.Where(r=>
+                r.State==ReservationState.Completed &&
                 r.VerifiedLocalSimPnl).ToArray();
-            decimal assumedFee = state.Settings == null ? 0m :
-                Math.Max(0m, state.Settings.SimulationEvalFee);
-            decimal projected = 0m;
-            foreach (AccountRecord a in accounts.Where(a =>
-                a.Status == AccountStatus.PayoutReview &&
+            SimPayoutLedgerEntry[] payouts=(state.SimPayoutLedger ??
+                new List<SimPayoutLedgerEntry>()).ToArray();
+            decimal assumedFee=state.Settings==null ? 0m :
+                Math.Max(0m,state.Settings.SimulationEvalFee);
+            AccountRecord[] evaluations=accounts.Where(IsEvaluationOrigin)
+                .ToArray();
+            AccountRecord[] passed=evaluations.Where(EverPassed).ToArray();
+            var paidAccounts=new HashSet<string>(
+                accounts.Where(a=>a.CompletedPayouts>0).Select(a=>a.Id),
+                StringComparer.Ordinal);
+            foreach(SimPayoutLedgerEntry e in payouts)
+                paidAccounts.Add(e.AccountId);
+            decimal projected=0m;
+            foreach(AccountRecord a in accounts.Where(a=>
+                a.Status==AccountStatus.PayoutReview &&
                 !a.RecoveryPnlUnverified))
             {
-                FirmProfile profile = AccountRules.ProfileFor(state, a);
-                if (profile != null && AccountRules.CanRequestPayout(a, profile))
-                    projected += AccountRules.AvailablePayout(a, profile) *
+                FirmProfile profile=AccountRules.ProfileFor(state,a);
+                if(profile!=null && AccountRules.CanRequestPayout(a,profile))
+                    projected+=AccountRules.AvailablePayout(a,profile) *
                         profile.TraderSplit;
             }
-            var report = new SimRoiReport {
-                TrackedAccounts = accounts.Length,
-                Evaluations = accounts.Count(a =>
-                    a.Stage == AccountStage.Evaluation),
-                PassedReviews = accounts.Count(a =>
-                    a.Status == AccountStatus.PassedReview),
-                Failed = accounts.Count(a =>
-                    a.Status == AccountStatus.Failed),
-                Funded = accounts.Count(a =>
-                    a.Stage == AccountStage.Funded),
-                PayoutReady = accounts.Count(a =>
-                    a.Status == AccountStatus.PayoutReview),
-                PayoutCyclesRecorded = state.CompletedPayoutCycles,
-                VerifiedWins = verified.Count(r =>
-                    r.VerifiedLocalSimNetPnl > 0m),
-                VerifiedLosses = verified.Count(r =>
-                    r.VerifiedLocalSimNetPnl < 0m),
-                UnverifiedTrades = state.Reservations.Count(r =>
-                    r.State == ReservationState.RecoveredFlat ||
-                    (r.State == ReservationState.Completed &&
+            var report=new SimRoiReport {
+                TrackedAccounts=accounts.Length,
+                Evaluations=evaluations.Length,
+                PassedReviews=accounts.Count(a=>
+                    a.Status==AccountStatus.PassedReview),
+                PassedEvaluations=passed.Length,
+                PayingEvaluationAccounts=passed.Count(a=>
+                    paidAccounts.Contains(a.Id)),
+                Payouts=Math.Max(state.CompletedPayoutCycles,
+                    accounts.Sum(a=>a.CompletedPayouts)),
+                Firms=accounts.Select(a=>state.Firms.FirstOrDefault(p=>
+                    p.Id==a.ProfileId)).Where(p=>p!=null &&
+                    !String.IsNullOrWhiteSpace(p.Firm))
+                    .Select(p=>p.Firm.Trim()).Distinct(
+                        StringComparer.OrdinalIgnoreCase).Count(),
+                Failed=accounts.Count(a=>a.Status==AccountStatus.Failed),
+                Funded=accounts.Count(a=>a.Stage==AccountStage.Funded),
+                PayoutReady=accounts.Count(a=>
+                    a.Status==AccountStatus.PayoutReview),
+                PayoutCyclesRecorded=state.CompletedPayoutCycles,
+                TotalTrades=reservations.Count(r=>
+                    r.State==ReservationState.Completed),
+                VerifiedTrades=verified.Length,
+                VerifiedWins=verified.Count(r=>
+                    r.VerifiedLocalSimNetPnl>0m),
+                VerifiedLosses=verified.Count(r=>
+                    r.VerifiedLocalSimNetPnl<0m),
+                VerifiedBreakeven=verified.Count(r=>
+                    r.VerifiedLocalSimNetPnl==0m),
+                UnverifiedTrades=reservations.Count(r=>
+                    r.State==ReservationState.RecoveredFlat ||
+                    (r.State==ReservationState.Completed &&
                     !r.VerifiedLocalSimPnl)),
-                VerifiedTradePnl = verified.Sum(r =>
+                VerifiedTradePnl=verified.Sum(r=>
                     r.VerifiedLocalSimNetPnl),
-                AssumedEvaluationFees = accounts.Length * assumedFee,
-                ReviewedSimPayoutsNet = state.TotalPayoutsNet,
-                PotentialPayoutNet = projected
+                GrossWins=verified.Where(r=>
+                    r.VerifiedLocalSimNetPnl>0m)
+                    .Sum(r=>r.VerifiedLocalSimNetPnl),
+                GrossLosses=-verified.Where(r=>
+                    r.VerifiedLocalSimNetPnl<0m)
+                    .Sum(r=>r.VerifiedLocalSimNetPnl),
+                AssumedEvaluationFees=evaluations.Sum(a=>
+                    AssumedFee(a,assumedFee)),
+                ReviewedSimPayoutsNet=state.TotalPayoutsNet,
+                PotentialPayoutNet=projected,
+                UndatedEvaluations=evaluations.Count(a=>
+                    a.RegisteredUtc==default(DateTime)),
+                UndatedPasses=passed.Count(a=>
+                    a.PassedUtc==default(DateTime)),
+                UndatedVerifiedTrades=verified.Count(r=>
+                    r.VerifiedCloseUtc==default(DateTime)),
+                UnknownFundedOrigins=accounts.Count(a=>
+                    a.Stage==AccountStage.Funded && !a.BeganAsEvaluation)
             };
-            report.ScenarioNet = report.ReviewedSimPayoutsNet -
+            report.StrategyProfitFactor=report.GrossLosses>0m
+                ? (decimal?)(report.GrossWins/report.GrossLosses) : null;
+            report.WinRate=report.VerifiedTrades>0
+                ? (decimal?)report.VerifiedWins/report.VerifiedTrades : null;
+            report.PassRate=report.Evaluations>0
+                ? (decimal?)report.PassedEvaluations/report.Evaluations : null;
+            report.PayoutRate=report.PassedEvaluations>0
+                ? (decimal?)report.PayingEvaluationAccounts /
+                    report.PassedEvaluations : null;
+            report.EvalToPayoutRate=report.Evaluations>0
+                ? (decimal?)report.PayingEvaluationAccounts /
+                    report.Evaluations : null;
+            report.ScenarioNet=report.ReviewedSimPayoutsNet -
                 report.AssumedEvaluationFees;
-            report.ScenarioRoi = report.AssumedEvaluationFees > 0m
-                ? (decimal?)(report.ScenarioNet /
-                    report.AssumedEvaluationFees) : null;
+            report.ScenarioRoi=report.AssumedEvaluationFees>0m
+                ? (decimal?)(report.ScenarioNet/report.AssumedEvaluationFees)
+                : null;
+            report.UndatedPayoutCash=state.TotalPayoutsNet -
+                payouts.Sum(e=>e.NetAmount);
+            report.UndatedPayouts=Math.Max(0,report.Payouts-payouts.Length);
+
+            TimeZoneInfo eastern=TimeZoneInfo.FindSystemTimeZoneById(
+                "Eastern Standard Time");
+            DateTime utcNow=nowUtc??DateTime.UtcNow;
+            if(utcNow.Kind!=DateTimeKind.Utc) utcNow=utcNow.ToUniversalTime();
+            DateTime current=TimeZoneInfo.ConvertTimeFromUtc(
+                utcNow,eastern);
+            DateTime start=new DateTime(current.Year,current.Month,1)
+                .AddMonths(-11);
+            for(int i=0;i<12;i++)
+            {
+                DateTime month=start.AddMonths(i);
+                report.Months.Add(new SimRoiMonth {
+                    Year=month.Year,Month=month.Month,
+                    MonthLabel=month.ToString("MMM yyyy",
+                        System.Globalization.CultureInfo.InvariantCulture)
+                });
+            }
+            Func<DateTime,SimRoiMonth> bucket=dt=>{
+                DateTime? m=EasternMonth(dt,eastern);
+                if(!m.HasValue) return null;
+                return report.Months.FirstOrDefault(row=>
+                    row.Year==m.Value.Year && row.Month==m.Value.Month);
+            };
+            foreach(AccountRecord a in evaluations)
+            {
+                SimRoiMonth m=bucket(a.RegisteredUtc);
+                if(m==null) continue;
+                m.Evaluations++;
+                m.Spend+=AssumedFee(a,assumedFee);
+            }
+            foreach(AccountRecord a in passed)
+            {
+                SimRoiMonth m=bucket(a.PassedUtc);
+                if(m!=null) m.Passed++;
+            }
+            foreach(SimPayoutLedgerEntry payout in payouts)
+            {
+                SimRoiMonth m=bucket(payout.RecordedUtc);
+                if(m==null) continue;
+                m.Payouts++;
+                m.PayoutCash+=payout.NetAmount;
+            }
+            foreach(Reservation trade in verified)
+            {
+                SimRoiMonth m=bucket(trade.VerifiedCloseUtc);
+                if(m==null) continue;
+                m.VerifiedTrades++;
+                decimal pnl=trade.VerifiedLocalSimNetPnl;
+                if(pnl>0m) { m.Wins++;m.GrossWins+=pnl; }
+                else if(pnl<0m) { m.Losses++;m.GrossLosses-=pnl; }
+            }
             return report;
         }
     }
