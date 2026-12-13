@@ -333,9 +333,21 @@ namespace PropRotation.CompileCheck
                         "routine refused-action notices are inline and non-modal");
                     var roi=windowType.GetField("roiValues",flags)
                         .GetValue(window) as TextBlock[];
-                    Verify(roi!=null && roi.Length==8 &&
+                    Verify(roi!=null && roi.Length==16 &&
                         roi.All(v=>v!=null),
-                        "ROI Tracker has eight live read-only KPIs");
+                        "ROI Tracker has sixteen read-only account, funnel and strategy KPIs");
+                    var monthly=windowType.GetField("roiMonthlyGrid",flags)
+                        .GetValue(window) as DataGrid;
+                    Verify(monthly!=null && monthly.Columns.Count==10 &&
+                        monthly.IsReadOnly &&
+                        monthly.Columns.Any(c=>Convert.ToString(c.Header)=="Win %") &&
+                        monthly.Columns.Any(c=>Convert.ToString(c.Header)=="PF"),
+                        "ROI Tracker has a 12-month event-dated read-only performance table");
+                    var formula=windowType.GetField("roiFormula",flags)
+                        .GetValue(window) as TextBlock;
+                    Verify(formula!=null && formula.Text.Contains("×") &&
+                        formula.Text.Contains("="),
+                        "ROI funnel displays pass rate × payout rate = eval-to-payout rate");
                     var profileField = windowType.GetField("profileId", flags);
                     var firmField = windowType.GetField("firmChoice", flags);
                     Verify(profileField != null && firmField != null,
