@@ -975,7 +975,11 @@ namespace PropRotation.Core
                 a.Status = AccountStatus.PassedReview;
                 a.ManuallyEnabled = false;
                 a.EverPassedEvaluation=true;
-                if (a.PassedUtc==default(DateTime))
+                // Pre-upgrade registrations have no reliable purchase
+                // date. Keep their historical pass month UNDATED instead
+                // of misreporting it as a new pass today.
+                if (a.PassedUtc==default(DateTime) &&
+                    a.RegisteredUtc!=default(DateTime))
                     a.PassedUtc=occurredUtc;
             }
             // Funded payout prerequisites are still checked at firm-day
@@ -1028,7 +1032,11 @@ namespace PropRotation.Core
                 a.Status = AccountStatus.PassedReview;
                 a.ManuallyEnabled = false;
                 a.EverPassedEvaluation=true;
-                if (a.PassedUtc==default(DateTime))
+                // Pre-upgrade registrations have no reliable purchase
+                // date. Keep their historical pass month UNDATED instead
+                // of misreporting it as a new pass today.
+                if (a.PassedUtc==default(DateTime) &&
+                    a.RegisteredUtc!=default(DateTime))
                     a.PassedUtc=occurredUtc;
             }
             else if (a.Stage == AccountStage.Funded &&
