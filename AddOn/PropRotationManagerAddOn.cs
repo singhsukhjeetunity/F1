@@ -1646,53 +1646,26 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private UIElement BuildAccounts()
         {
-            var panel = Page();
-            panel.Children.Add(Note("Select an account and template. "
-                +"Green: trading ready  •  Orange: trading with an alert  •  "
-                +"Grey: daily limit  •  Blue: milestone  •  Red: problem. "
-                +"Progress has separate pass/fail colors."));
-            var tools = new WrapPanel { Margin = new Thickness(4) };
-            firmChoice.Width = 160;
-            firmChoice.Margin = new Thickness(4);
-            Add(tools, "Firm", firmChoice);
-            profileId.Width = 360;
-            profileId.Margin = new Thickness(4);
-            profileId.DisplayMemberPath = "Label";
-            Add(tools, "Saved template", profileId);
-            accountStage.Width = 125;
-            accountStage.Margin = new Thickness(4);
-            accountStage.ItemsSource = new[] { "Evaluation", "Funded" };
-            accountStage.SelectedIndex = 0;
-            Add(tools, "Stage", accountStage);
-            panel.Children.Add(tools);
-
-            templateSummary.Margin = new Thickness(8, 3, 8, 8);
-            templateSummary.TextWrapping = TextWrapping.Wrap;
-            templateSummary.Foreground = Palette("#D3D6DA");
-            templateSummary.FontSize = 13;
-            panel.Children.Add(templateSummary);
-            panel.Children.Add(Note("Available accounts · Ctrl/Shift for multiple"));
-            ntAccountChoices.SelectionMode = SelectionMode.Extended;
-            ntAccountChoices.MinHeight = 90;
-            ntAccountChoices.MaxHeight = 130;
-            ntAccountChoices.Margin = new Thickness(8, 0, 8, 6);
-            panel.Children.Add(ntAccountChoices);
-            panel.Children.Add(ActionButton("Select SIM Accounts",
-                SelectLocalSims, false));
-
-            var actions = new WrapPanel { Margin = new Thickness(4) };
-            actions.Children.Add(ActionButton(
-                "Add / Resume SIMs", RegisterAccount, false));
-            actions.Children.Add(ActionButton("Pause", () => PauseSelected(true), false));
-            actions.Children.Add(ActionButton("Resume Selected", ApproveSelectedSim, false));
-            actions.Children.Add(ActionButton("Apply Template", ApplySelectedTemplateToPaused, false));
-            actions.Children.Add(ActionButton("Remove Selected", ArchiveSelected, true));
+            var panel=Page();
+            panel.Children.Add(Note("Managed accounts only. Green: ready  •  "
+                +"Orange: managing  •  Grey: daily cap  •  Blue: milestone. "
+                +"To register more NinjaTrader accounts, open Add Accounts."));
+            var actions=new WrapPanel { Margin=new Thickness(4) };
+            actions.Children.Add(ActionButton("Pause",
+                ()=>PauseSelected(true),false));
+            actions.Children.Add(ActionButton("Resume Selected",
+                ApproveSelectedSim,false));
+            actions.Children.Add(ActionButton("Apply Template",
+                ApplySelectedTemplateToPaused,false));
+            actions.Children.Add(ActionButton("Remove Selected",
+                ArchiveSelected,true));
             panel.Children.Add(actions);
-
-            accountsSummary.Margin = new Thickness(8, 6, 8, 6);
-            accountsSummary.TextWrapping = TextWrapping.Wrap;
+            panel.Children.Add(Note("Ctrl/Shift+click to select multiple rows "
+                +"for removal. For Apply Template, select a paused account "
+                +"here and choose its new template on Add Accounts."));
+            accountsSummary.Margin=new Thickness(8,6,8,6);
+            accountsSummary.TextWrapping=TextWrapping.Wrap;
             panel.Children.Add(accountsSummary);
-
             accountsGrid.IsReadOnly = true;
             accountsGrid.AutoGenerateColumns = false;
             accountsGrid.CanUserAddRows = false;
@@ -1724,15 +1697,129 @@ namespace NinjaTrader.NinjaScript.AddOns
             AddAccountColumn(accountsGrid,"Connection","Connection",135,false);
             panel.Children.Add(accountsGrid);
 
-            firmChoice.SelectionChanged += (sender, args) =>
+
+            return panel;
+        }
+
+        private static void AddAvailableColumn(DataGrid grid,string heading,
+            string binding,double width)
+        {
+            grid.Columns.Add(new DataGridTextColumn {
+                Header=heading, Binding=new Binding(binding),
+                Width=new DataGridLength(width), MinWidth=55
+            });
+        }
+
+        private UIElement BuildAvailableAccounts()
+        {
+            var panel=Page();
+            panel.Children.Add(new TextBlock {
+                Text="NINJATRADER ACCOUNT DIRECTORY",
+                Foreground=Palette("#F6F8FA"),
+                FontSize=18, FontWeight=FontWeights.SemiBold,
+                Margin=new Thickness(8,8,8,3)
+            });
+            panel.Children.Add(Note("Search and select any number of NinjaTrader "
+                +"accounts to add. Added status, lifecycle, connection, broker "
+                +"positions and orders refresh automatically."));
+            var templateTools=new WrapPanel { Margin=new Thickness(4) };
+            firmChoice.Width=160;
+            firmChoice.Margin=new Thickness(4);
+            Add(templateTools,"Firm",firmChoice);
+            profileId.Width=335;
+            profileId.Margin=new Thickness(4);
+            profileId.DisplayMemberPath="Label";
+            Add(templateTools,"Saved template",profileId);
+            accountStage.Width=125;
+            accountStage.Margin=new Thickness(4);
+            accountStage.ItemsSource=new[]{"Evaluation","Funded"};
+            accountStage.SelectedIndex=0;
+            Add(templateTools,"Stage",accountStage);
+            panel.Children.Add(templateTools);
+            templateSummary.Margin=new Thickness(8,3,8,8);
+            templateSummary.TextWrapping=TextWrapping.Wrap;
+            templateSummary.Foreground=Palette("#D3D6DA");
+            templateSummary.FontSize=13;
+            panel.Children.Add(templateSummary);
+
+            var tools=new WrapPanel { Margin=new Thickness(5,3,5,5) };
+            Add(tools,"Search",availableSearch);
+            availableSearch.ToolTip="Filter by account, broker connection, "
+                +"added status, firm or lifecycle.";
+            availableSearch.TextChanged+=(sender,args)=>
+                RefreshAvailableAccounts();
+            availableUnaddedOnly.Content="Not added only";
+            availableUnaddedOnly.IsChecked=false;
+            availableUnaddedOnly.Foreground=Palette("#E2E8F0");
+            availableUnaddedOnly.VerticalAlignment=VerticalAlignment.Center;
+            availableUnaddedOnly.Margin=new Thickness(12,3,12,3);
+            availableUnaddedOnly.Checked+=(sender,args)=>
+                RefreshAvailableAccounts();
+            availableUnaddedOnly.Unchecked+=(sender,args)=>
+                RefreshAvailableAccounts();
+            tools.Children.Add(availableUnaddedOnly);
+            tools.Children.Add(ActionButton("Refresh list",
+                RefreshAvailableAccounts,false));
+            panel.Children.Add(tools);
+            var actions=new WrapPanel { Margin=new Thickness(4) };
+            actions.Children.Add(ActionButton("Select eligible SIMs",
+                SelectLocalSims,false));
+            actions.Children.Add(ActionButton("Add / Resume Selected",
+                RegisterAccount,false));
+            panel.Children.Add(actions);
+            panel.Children.Add(Note("Ctrl/Shift+click to select multiple rows. "
+                +"Green/blue status identifies managed and completed accounts. "
+                +"External accounts can be tracked, but only verified LOCAL SIM "
+                +"accounts can be approved for automated trading."));
+            availableSummary.Foreground=Palette("#CBD5E1");
+            availableSummary.FontSize=12;
+            availableSummary.Margin=new Thickness(8,3,8,6);
+            availableSummary.TextWrapping=TextWrapping.Wrap;
+            panel.Children.Add(availableSummary);
+
+            availableAccountsGrid.IsReadOnly=true;
+            availableAccountsGrid.AutoGenerateColumns=false;
+            availableAccountsGrid.CanUserAddRows=false;
+            availableAccountsGrid.CanUserDeleteRows=false;
+            availableAccountsGrid.SelectionMode=DataGridSelectionMode.Extended;
+            availableAccountsGrid.SelectionUnit=DataGridSelectionUnit.FullRow;
+            availableAccountsGrid.Height=405;
+            availableAccountsGrid.MinHeight=280;
+            availableAccountsGrid.Margin=new Thickness(6,0,6,10);
+            availableAccountsGrid.CanUserSortColumns=true;
+            // Fixed height is essential: nested tab ScrollViewer otherwise
+            // expands the entire grid, preventing account-list scrolling.
+            AddAvailableColumn(availableAccountsGrid,
+                "NT8 Account","AccountName",175);
+            AddAvailableColumn(availableAccountsGrid,
+                "Added?","AddedLabel",100);
+            AddAvailableColumn(availableAccountsGrid,
+                "F1 Status","StatusLabel",142);
+            AddAvailableColumn(availableAccountsGrid,
+                "Stage","StageLabel",100);
+            AddAvailableColumn(availableAccountsGrid,
+                "Firm / Template","TemplateLabel",235);
+            AddAvailableColumn(availableAccountsGrid,
+                "Connection","ConnectionLabel",140);
+            AddAvailableColumn(availableAccountsGrid,
+                "Positions","PositionLabel",82);
+            AddAvailableColumn(availableAccountsGrid,
+                "Orders","OrderLabel",75);
+            AddAvailableColumn(availableAccountsGrid,
+                "Details / Next step","Detail",350);
+            panel.Children.Add(availableAccountsGrid);
+            panel.Children.Add(Note("This tab lists current NT8 accounts and "
+                +"any tracked account currently missing from NT8. Removing an "
+                +"account from F1 Manager does not delete it in NinjaTrader."));
+            firmChoice.SelectionChanged+=(sender,args)=>
                 UpdateFirmTemplates();
-            profileId.SelectionChanged += (sender, args) =>
+            profileId.SelectionChanged+=(sender,args)=>
                 UpdateTemplateSummary();
             ConfigureFirmChoice();
             return panel;
         }
 
-                private UIElement BuildRotation()
+        private UIElement BuildRotation()
         {
             var panel = Page();
             panel.Children.Add(Note("Strategy and contract are managed automatically."));
