@@ -109,6 +109,8 @@ namespace PropRotation.Core
                 (a.EverPassedEvaluation ||
                  a.PassedUtc!=default(DateTime) ||
                  a.Status==AccountStatus.PassedReview ||
+                 (a.ArchivedStatusRecorded &&
+                    a.ArchivedFromStatus==AccountStatus.PassedReview) ||
                  (a.Stage==AccountStage.Funded && a.BeganAsEvaluation));
         }
 
@@ -178,7 +180,10 @@ namespace PropRotation.Core
                     !String.IsNullOrWhiteSpace(p.Firm))
                     .Select(p=>p.Firm.Trim()).Distinct(
                         StringComparer.OrdinalIgnoreCase).Count(),
-                Failed=accounts.Count(a=>a.Status==AccountStatus.Failed),
+                Failed=accounts.Count(a=>
+                    a.Status==AccountStatus.Failed ||
+                    (a.ArchivedStatusRecorded &&
+                     a.ArchivedFromStatus==AccountStatus.Failed)),
                 Funded=accounts.Count(a=>a.Stage==AccountStage.Funded),
                 PayoutReady=accounts.Count(a=>
                     a.Status==AccountStatus.PayoutReview),
