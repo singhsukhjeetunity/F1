@@ -1710,6 +1710,23 @@ namespace NinjaTrader.NinjaScript.AddOns
             });
         }
 
+        private static void AddAvailableStatusColumn(DataGrid grid)
+        {
+            var cell=new DataTemplate();
+            var label=new FrameworkElementFactory(typeof(TextBlock));
+            label.SetBinding(TextBlock.TextProperty,new Binding("StatusLabel"));
+            label.SetBinding(TextBlock.ForegroundProperty,
+                new Binding("StatusBrush"));
+            label.SetValue(TextBlock.FontWeightProperty,FontWeights.SemiBold);
+            label.SetValue(TextBlock.VerticalAlignmentProperty,
+                VerticalAlignment.Center);
+            cell.VisualTree=label;
+            grid.Columns.Add(new DataGridTemplateColumn {
+                Header="F1 Status",CellTemplate=cell,
+                Width=new DataGridLength(142),MinWidth=100
+            });
+        }
+
         private UIElement BuildAvailableAccounts()
         {
             var panel=Page();
@@ -1793,8 +1810,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 "NT8 Account","AccountName",175);
             AddAvailableColumn(availableAccountsGrid,
                 "Added?","AddedLabel",100);
-            AddAvailableColumn(availableAccountsGrid,
-                "F1 Status","StatusLabel",142);
+            AddAvailableStatusColumn(availableAccountsGrid);
             AddAvailableColumn(availableAccountsGrid,
                 "Stage","StageLabel",100);
             AddAvailableColumn(availableAccountsGrid,
@@ -2874,6 +2890,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 "  •  Displaying: "+rows.Count;
             string signature=String.Join("\n",rows.Select(r=>
                 r.Key+"|"+r.AddedLabel+"|"+r.StatusLabel+"|"+
+                r.StageLabel+"|"+r.TemplateLabel+"|"+
                 r.ConnectionLabel+"|"+r.PositionLabel+"|"+r.OrderLabel+"|"+
                 r.Detail));
             if (signature==availableRowsSignature &&
