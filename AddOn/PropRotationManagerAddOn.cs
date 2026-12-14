@@ -1855,14 +1855,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                 ()=>PauseSelected(true),false));
             actions.Children.Add(ActionButton("Resume Selected",
                 ApproveSelectedSim,false));
-            actions.Children.Add(ActionButton("Apply Template",
-                ApplySelectedTemplateToPaused,false));
             actions.Children.Add(ActionButton("Remove Selected",
                 ArchiveSelected,true));
             panel.Children.Add(actions);
             panel.Children.Add(Note("Ctrl/Shift+click to select multiple rows "
-                +"for removal. For Apply Template, select a paused account "
-                +"here and choose its new template on Add Accounts."));
+                +"for removal. To change a template, pause the account, "
+                +"then select it in Add Accounts."));
             accountsSummary.Margin=new Thickness(8,6,8,6);
             accountsSummary.TextWrapping=TextWrapping.Wrap;
             panel.Children.Add(accountsSummary);
@@ -1983,8 +1981,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                 SelectLocalSims,false));
             actions.Children.Add(ActionButton("Add / Resume Selected",
                 RegisterAccount,false));
+            actions.Children.Add(ActionButton("Apply Template",
+                ApplySelectedTemplateToPaused,false));
             panel.Children.Add(actions);
-            panel.Children.Add(Note("Ctrl/Shift+click to select multiple rows. "
+            panel.Children.Add(Note("Ctrl/Shift+click for bulk adding. "
+                +"For Apply Template, select one PAUSED existing account "
+                +"and choose its new template above. "
                 +"Green/blue status identifies managed and completed accounts. "
                 +"External accounts can be tracked, but only verified LOCAL SIM "
                 +"accounts can be approved for automated trading."));
@@ -2765,7 +2767,26 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             if(simExecutor==null)
                 throw new InvalidOperationException("SIM engine unavailable");
-            string accountId=SelectedAccount();
+            var selected=availableAccountsGrid.SelectedItems
+                .OfType<AvailableAccountRow>().ToArray();
+            if(selected.Length!=1)
+                throw new InvalidOperationException(
+                    "On Add Accounts, select exactly one existing PAUSED "
+                    +"account to change its template. Then choose Firm "
+                    +"and Saved template above and click Apply Template.");
+            EngineState snapshot=engine.Snapshot();
+            AccountRecord mapped=snapshot.Accounts.FirstOrDefault(a=>
+                a.BrokerAccountId==selected[0].Key &&
+                a.Status!=AccountStatus.Closed);
+            if(mapped==null)
+                throw new InvalidOperationException(
+                    "Selected account has not been added to F1. "
+                    +"Use Add / Resume Selected before changing a template.");
+            if(mapped.Status!=AccountStatus.Paused)
+                throw new InvalidOperationException(
+                    "Only a PAUSED and never-traded account can change "
+                    +"templates. Pause it in Accounts, then return here.");
+            string accountId=mapped.Id;
             TemplateChoice choice=profileId.SelectedItem as TemplateChoice;
             if(choice==null)
                 throw new InvalidOperationException(
@@ -2798,8 +2819,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             // no working orders and zero prior reservations.
             simExecutor.ChangePausedTemplate(accountId,choice.Id);
             Refresh();
-            ShowActionNotice("Template assigned. NEXT: Click Resume Selected "
-                +"after broker-flat verification.");
+            ShowActionNotice("Template assigned. NEXT: Use Add / Resume "
+                +"Selected here after broker-flat verification.");
         }
 
         private void ApproveSelectedSim()
