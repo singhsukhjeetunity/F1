@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -552,6 +553,61 @@ namespace NinjaTrader.NinjaScript.AddOns
         }
     }
 
+    // Sort preferences are UI-only and independent for the two tables.
+    // Never write to account, risk, order or trade-history state.
+    internal sealed class AccountGridSortPreference
+    {
+        public string Key { get; set; }
+        public ListSortDirection Direction { get; set; }
+    }
+
+    internal static class AccountGridSortStore
+    {
+        public static AccountGridSortPreference Read(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                var doc=XDocument.Load(path);
+                if (doc.Root==null || doc.Root.Name!="GridSort" ||
+                    (string)doc.Root.Attribute("version")!="1") return null;
+                string key=(string)doc.Root.Attribute("key");
+                string direction=(string)doc.Root.Attribute("direction");
+                if(String.IsNullOrWhiteSpace(key) || key.Length>100 ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(key,
+                        @"^[A-Za-z][A-Za-z0-9_]*$") ||
+                    (direction!="Ascending" && direction!="Descending"))
+                    return null;
+                return new AccountGridSortPreference {
+                    Key=key,
+                    Direction=direction=="Descending" ?
+                        ListSortDirection.Descending : ListSortDirection.Ascending
+                };
+            }
+            catch(Exception) { return null; }
+        }
+
+        public static void Save(string path, AccountGridSortPreference sort)
+        {
+            if(sort==null || String.IsNullOrWhiteSpace(sort.Key))
+                throw new ArgumentException("Missing grid sort.");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var doc=new XDocument(new XElement("GridSort",
+                new XAttribute("version","1"),
+                new XAttribute("key",sort.Key),
+                new XAttribute("direction",sort.Direction.ToString())));
+            string tmp=path+".tmp";
+            try
+            {
+                File.WriteAllText(tmp,doc.ToString(),
+                    System.Text.Encoding.UTF8);
+                if(File.Exists(path)) File.Replace(tmp,path,null);
+                else File.Move(tmp,path);
+            }
+            finally { if(File.Exists(tmp)) File.Delete(tmp); }
+        }
+    }
+
     // A native NTWindow opened from Control Center > New.
     // Ordinary WPF tabs keep this AddOn simpler than workspace-linked
     // detachable NTTabPages. Close/reopen resets ONLY the window, never
@@ -567,6 +623,14 @@ namespace NinjaTrader.NinjaScript.AddOns
         private string accountLayoutPath;
         private string accountLayoutSignature;
         private bool accountLayoutReady;
+        private string availableLayoutPath;
+        private string availableLayoutSignature;
+        private bool availableLayoutReady;
+        private List<AccountGridColumnLayout> defaultAvailableColumns;
+        private string accountsSortPath;
+        private string availableSortPath;
+        private AccountGridSortPreference accountSort;
+        private AccountGridSortPreference availableSort;
         private readonly DataGrid reservationsGrid = new DataGrid();
         private readonly DataGrid signalAuditGrid = new DataGrid();
         private readonly TextBlock status = new TextBlock();
@@ -813,6 +877,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             StyleGrid(accountsGrid);
             ConfigureAccountColumns();
             StyleGrid(availableAccountsGrid);
+            ConfigureAvailableColumns();
             // The available-account table scrolls independently of its tab;
             // a fixed viewport and virtualization support large account pools.
             ScrollViewer.SetVerticalScrollBarVisibility(availableAccountsGrid,
@@ -837,10 +902,12 @@ namespace NinjaTrader.NinjaScript.AddOns
             timer.Tick += (sender, args) => {
                 Refresh();
                 SaveAccountsColumnsIfChanged();
+                SaveAvailableColumnsIfChanged();
             };
             timer.Start();
             Closed += (sender, args) => {
                 SaveAccountsColumnsIfChanged(); // includes final resize/drag
+                SaveAvailableColumnsIfChanged();
                 timer.Stop();
             };
             Refresh();
@@ -863,30 +930,162 @@ namespace NinjaTrader.NinjaScript.AddOns
                 AccountGridLayoutStore.Capture(accountsGrid));
             accountLayoutReady=true;
 
-            var menu=new ContextMenu {
-                Background=Palette("#282C31"),
-                Foreground=Palette("#F8FAFC"),
-                BorderBrush=Palette("#646C75")
-            };
-            var show=new MenuItem { Header="Columns…" };
-            show.Click+=(sender,args)=>ShowAccountColumnsDialog();
-            menu.Items.Add(show);
-            var reset=new MenuItem { Header="Reset to Default" };
-            reset.Click+=(sender,args)=>ResetAccountColumns();
-            menu.Items.Add(reset);
-            var headerStyle=new Style(typeof(DataGridColumnHeader),
-                accountsGrid.ColumnHeaderStyle);
-            headerStyle.Setters.Add(new Setter(
-                FrameworkElement.ContextMenuProperty,menu));
-            accountsGrid.ColumnHeaderStyle=headerStyle;
-            accountsGrid.ToolTip="Right-click a column header to choose fields. "
-                +"Drag headers to reorder; drag edges to resize.";
+            ConfigureGridHeaderMenu(accountsGrid,
+                ()=>ShowGridColumnsDialog(accountsGrid,"Accounts",
+                    SaveAccountsColumnsIfChanged,ResetAccountColumns),
+                ResetAccountColumns);
+            accountsSortPath=Path.Combine(
+                Path.GetDirectoryName(accountLayoutPath),
+                "accounts-grid-sort.xml");
+            accountSort=AccountGridSortStore.Read(accountsSortPath);
+            ConfigurePersistentSort(accountsGrid,false);
             // Capture interactive reorder and resize promptly. The 5-second
             // UI timer also saves changes if NinjaTrader swallows mouse-up.
             accountsGrid.ColumnReordered+=(sender,args)=>
                 SaveAccountsColumnsIfChanged();
             accountsGrid.PreviewMouseLeftButtonUp+=(sender,args)=>
                 SaveAccountsColumnsIfChanged();
+        }
+
+        private void ConfigureAvailableColumns()
+        {
+            availableLayoutPath=Path.Combine(
+                Environment.GetFolderPath(
+                    Environment.SpecialFolder.LocalApplicationData),
+                "NinjaTrader 8","FuturesPropManager",
+                "add-accounts-grid-layout.xml");
+            availableAccountsGrid.CanUserReorderColumns=true;
+            availableAccountsGrid.CanUserResizeColumns=true;
+            defaultAvailableColumns=AccountGridLayoutStore.Capture(
+                availableAccountsGrid);
+            AccountGridLayoutStore.Apply(availableAccountsGrid,
+                AccountGridLayoutStore.Read(availableLayoutPath));
+            availableLayoutSignature=AccountGridLayoutStore.Signature(
+                AccountGridLayoutStore.Capture(availableAccountsGrid));
+            availableLayoutReady=true;
+            ConfigureGridHeaderMenu(availableAccountsGrid,
+                ()=>ShowGridColumnsDialog(availableAccountsGrid,
+                    "Add Accounts",SaveAvailableColumnsIfChanged,
+                    ResetAvailableColumns),
+                ResetAvailableColumns);
+            availableAccountsGrid.ColumnReordered+=(sender,args)=>
+                SaveAvailableColumnsIfChanged();
+            availableAccountsGrid.PreviewMouseLeftButtonUp+=(sender,args)=>
+                SaveAvailableColumnsIfChanged();
+            availableSortPath=Path.Combine(
+                Path.GetDirectoryName(availableLayoutPath),
+                "add-accounts-grid-sort.xml");
+            availableSort=AccountGridSortStore.Read(availableSortPath);
+            ConfigurePersistentSort(availableAccountsGrid,true);
+        }
+
+        private void ConfigureGridHeaderMenu(DataGrid grid,
+            Action chooseColumns, Action resetLayout)
+        {
+            var menu=new ContextMenu {
+                Background=Palette("#282C31"),
+                Foreground=Palette("#F8FAFC"),
+                BorderBrush=Palette("#646C75")
+            };
+            var choose=new MenuItem { Header="Columns…" };
+            choose.Click+=(sender,args)=>chooseColumns();
+            menu.Items.Add(choose);
+            var reset=new MenuItem { Header="Reset to Default" };
+            reset.Click+=(sender,args)=>resetLayout();
+            menu.Items.Add(reset);
+            var style=new Style(typeof(DataGridColumnHeader),
+                grid.ColumnHeaderStyle);
+            style.Setters.Add(new Setter(
+                FrameworkElement.ContextMenuProperty,menu));
+            grid.ColumnHeaderStyle=style;
+            grid.ToolTip="Click any column heading to sort. Click again to "
+                +"reverse. Right-click to show/hide, move or reset columns.";
+        }
+
+        private void SaveAvailableColumnsIfChanged()
+        {
+            if(!availableLayoutReady) return;
+            try
+            {
+                var current=AccountGridLayoutStore.Capture(
+                    availableAccountsGrid);
+                string signature=AccountGridLayoutStore.Signature(current);
+                if(signature==availableLayoutSignature) return;
+                AccountGridLayoutStore.Save(availableLayoutPath,current);
+                availableLayoutSignature=signature;
+            }
+            catch(Exception ex)
+            {
+                actionNotice.Text="Add Accounts layout not saved: "+
+                    ex.Message+". Check folder permissions.";
+                actionNotice.Visibility=Visibility.Visible;
+            }
+        }
+
+        private void ResetAvailableColumns()
+        {
+            AccountGridLayoutStore.Apply(availableAccountsGrid,
+                defaultAvailableColumns);
+            SaveAvailableColumnsIfChanged();
+        }
+
+        // The default NT8/WPF sort is lost whenever ItemsSource is rebuilt
+        // from the five-second broker snapshot. Own that state explicitly.
+        private void ConfigurePersistentSort(DataGrid grid,bool available)
+        {
+            grid.CanUserSortColumns=true;
+            grid.Sorting+=(sender,e)=>{
+                string key=e.Column.SortMemberPath;
+                if(String.IsNullOrWhiteSpace(key)) return;
+                e.Handled=true;
+                ListSortDirection next=e.Column.SortDirection==
+                    ListSortDirection.Ascending ?
+                    ListSortDirection.Descending :
+                    ListSortDirection.Ascending;
+                var selection=new AccountGridSortPreference {
+                    Key=key,Direction=next
+                };
+                if(available) availableSort=selection;
+                else accountSort=selection;
+                ApplyGridSort(grid,selection);
+                try
+                {
+                    AccountGridSortStore.Save(available ?
+                        availableSortPath:accountsSortPath,selection);
+                }
+                catch(Exception ex)
+                {
+                    actionNotice.Text="Column sort will remain until "
+                        +"reopening F1, but could not save: "+ex.Message;
+                    actionNotice.Visibility=Visibility.Visible;
+                }
+            };
+            ApplyGridSort(grid,available?availableSort:accountSort);
+        }
+
+        private static void ApplyGridSort(DataGrid grid,
+            AccountGridSortPreference sort)
+        {
+            if(grid==null) return;
+            foreach(DataGridColumn column in grid.Columns)
+                column.SortDirection=null;
+            if(sort==null || String.IsNullOrWhiteSpace(sort.Key)) return;
+            DataGridColumn selected=grid.Columns.FirstOrDefault(column=>
+                column.SortMemberPath==sort.Key);
+            if(selected==null) return;
+            selected.SortDirection=sort.Direction;
+            if(grid.ItemsSource==null) return;
+            System.ComponentModel.ICollectionView view=
+                CollectionViewSource.GetDefaultView(grid.ItemsSource);
+            if(view!=null && view.CanSort)
+            {
+                using(view.DeferRefresh())
+                {
+                    view.SortDescriptions.Clear();
+                    view.SortDescriptions.Add(new SortDescription(
+                        sort.Key,sort.Direction));
+                }
+            }
         }
 
         private void SaveAccountsColumnsIfChanged()
@@ -915,10 +1114,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             SaveAccountsColumnsIfChanged();
         }
 
-        private void ShowAccountColumnsDialog()
+        private void ShowGridColumnsDialog(DataGrid grid, string gridName,
+            Action save, Action resetLayout)
         {
             var dialog=new Window {
-                Title="F1 Manager  /  Accounts Columns",
+                Title="F1 Manager  /  "+gridName+" Columns",
                 Owner=this,
                 Width=405,
                 Height=600,
@@ -948,7 +1148,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             root.Children.Add(title);
             var hint=new TextBlock {
                 Text="Check the fields you want. Drag headers in the "
-                    +"Accounts table to reorder or resize them.",
+                    +gridName+" table to reorder or resize them.",
                 TextWrapping=TextWrapping.Wrap,
                 Foreground=Palette("#B6C0CB"),
                 Margin=new Thickness(0,0,0,14)
@@ -973,7 +1173,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
             var list=new StackPanel();
             var checkboxes=new Dictionary<DataGridColumn,CheckBox>();
-            foreach (DataGridColumn column in accountsGrid.Columns
+            foreach (DataGridColumn column in grid.Columns
                 .OrderBy(c=>c.DisplayIndex))
             {
                 var check=new CheckBox {
@@ -989,10 +1189,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                 check.Checked+=(sender,args)=> {
                     selected.Visibility=Visibility.Visible;
                     notice.Text="Saved column visibility.";
-                    SaveAccountsColumnsIfChanged();
+                    save();
                 };
                 check.Unchecked+=(sender,args)=> {
-                    if (accountsGrid.Columns.Count(c=>
+                    if (grid.Columns.Count(c=>
                         c.Visibility==Visibility.Visible)<=1)
                     {
                         notice.Text="Keep at least one Accounts column visible.";
@@ -1001,14 +1201,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                     }
                     selected.Visibility=Visibility.Collapsed;
                     notice.Text="Saved column visibility.";
-                    SaveAccountsColumnsIfChanged();
+                    save();
                 };
                 list.Children.Add(check);
                 checkboxes.Add(column,check);
             }
 
             var reset=ActionButton("Reset to Default",() => {
-                ResetAccountColumns();
+                resetLayout();
                 foreach (var entry in checkboxes)
                     entry.Value.IsChecked=
                         entry.Key.Visibility==Visibility.Visible;
