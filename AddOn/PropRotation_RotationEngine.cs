@@ -1453,6 +1453,10 @@ namespace PropRotation.Core
                 foreach (string id in ids)
                 {
                     AccountRecord a=Find(draft,id);
+                    a.ArchivedFromStatus=a.Status;
+                    a.ArchivedStatusRecorded=true;
+                    if (a.Status==AccountStatus.PassedReview)
+                        a.EverPassedEvaluation=true;
                     a.Status=AccountStatus.Closed;
                     a.ManuallyEnabled=false;
                     a.LocalSimApproved=false;
