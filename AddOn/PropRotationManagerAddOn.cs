@@ -1622,6 +1622,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             cell.VisualTree=line;
             table.Columns.Add(new DataGridTemplateColumn {
                 Header="Account", CellTemplate=cell,
+                SortMemberPath="BrokerAccount",
                 Width=new DataGridLength(1.3,DataGridLengthUnitType.Star),
                 MinWidth=60
             });
@@ -1824,6 +1825,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             cell.VisualTree = text;
             table.Columns.Add(new DataGridTemplateColumn {
                 Header="Progress", CellTemplate=cell,
+                SortMemberPath="LifecycleLabel",
                 Width=new DataGridLength(125),
                 MinWidth=105
             });
@@ -1832,10 +1834,20 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static void AddAccountColumn(DataGrid table, string title,
             string binding, double width, bool initiallyVisible = true)
         {
+            string sortPath=binding=="Balance" ? "BalanceSort" :
+                binding=="DrawdownLeft" ? "DrawdownLeftSort" :
+                binding=="WinningDaysLeft" ? "WinningDaysLeftSort" :
+                binding=="BrokerEquity" ? "BrokerEquitySort" :
+                binding=="RealizedPnl" ? "RealizedPnlSort" :
+                binding=="UnrealizedPnl" ? "UnrealizedPnlSort" :
+                binding=="OpenPositions" ? "OpenPositionsSort" :
+                binding=="WorkingOrders" ? "WorkingOrdersSort" :
+                binding=="Progress" ? "ProgressSort" : binding;
             table.Columns.Add(new DataGridTextColumn
             {
                 Header = title,
                 Binding = new Binding(binding),
+                SortMemberPath=sortPath,
                 Width = new DataGridLength(Math.Max(1,width),
                     DataGridLengthUnitType.Star),
                 MinWidth = 28,
@@ -1902,8 +1914,13 @@ namespace NinjaTrader.NinjaScript.AddOns
         private static void AddAvailableColumn(DataGrid grid,string heading,
             string binding,double width)
         {
+            string sortPath=binding=="CashLabel" ? "CashSort" :
+                binding=="EquityLabel" ? "EquitySort" :
+                binding=="PositionLabel" ? "PositionSort" :
+                binding=="OrderLabel" ? "OrderSort" : binding;
             grid.Columns.Add(new DataGridTextColumn {
                 Header=heading, Binding=new Binding(binding),
+                SortMemberPath=sortPath,
                 Width=new DataGridLength(width), MinWidth=55
             });
         }
@@ -1921,6 +1938,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             cell.VisualTree=label;
             grid.Columns.Add(new DataGridTemplateColumn {
                 Header="F1 Status",CellTemplate=cell,
+                SortMemberPath="StatusLabel",
                 Width=new DataGridLength(142),MinWidth=100
             });
         }
@@ -2946,6 +2964,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string ProviderLabel { get; set; }
             public string CashLabel { get; set; }
             public string EquityLabel { get; set; }
+            public decimal? CashSort { get; set; }
+            public decimal? EquitySort { get; set; }
+            public int? PositionSort { get; set; }
+            public int? OrderSort { get; set; }
             public string PositionLabel { get; set; }
             public string OrderLabel { get; set; }
             public string Detail { get; set; }
@@ -2991,6 +3013,14 @@ namespace NinjaTrader.NinjaScript.AddOns
                     broker.Cash.ToString("C0") : "—",
                 EquityLabel=broker!=null && broker.SnapshotRead ?
                     broker.NetLiquidation.ToString("C0") : "—",
+                CashSort=broker!=null && broker.SnapshotRead ?
+                    (decimal?)broker.Cash : null,
+                EquitySort=broker!=null && broker.SnapshotRead ?
+                    (decimal?)broker.NetLiquidation : null,
+                PositionSort=broker!=null && broker.SnapshotRead ?
+                    (int?)broker.Positions : null,
+                OrderSort=broker!=null && broker.SnapshotRead ?
+                    (int?)broker.WorkingOrders : null,
                 PositionLabel=broker!=null && broker.SnapshotRead ?
                     broker.Positions.ToString() : "—",
                 OrderLabel=broker!=null && broker.SnapshotRead ?
@@ -3140,6 +3170,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             availableRowsSignature=signature;
             availableLastFilter=effectiveFilter;
             availableAccountsGrid.ItemsSource=rows;
+            ApplyGridSort(availableAccountsGrid,availableSort);
             foreach(AvailableAccountRow row in rows.Where(r=>
                 selected.Contains(r.Key,StringComparer.Ordinal)))
                 availableAccountsGrid.SelectedItems.Add(row);
@@ -3477,9 +3508,34 @@ namespace NinjaTrader.NinjaScript.AddOns
                     Status = a.Status.ToString(),
                     Balance = observed.SnapshotRead
                         ? observed.Cash.ToString("C2") + " (NT8)" : "UNAVAILABLE",
+                    BalanceSort=observed.SnapshotRead ?
+                        (decimal?)observed.Cash : null,
+                    BrokerEquitySort=observed.SnapshotRead ?
+                        (decimal?)observed.NetLiquidation : null,
+                    RealizedPnlSort=observed.SnapshotRead ?
+                        (decimal?)observed.Realized : null,
+                    UnrealizedPnlSort=observed.SnapshotRead ?
+                        (decimal?)observed.Unrealized : null,
+                    OpenPositionsSort=observed.SnapshotRead ?
+                        (int?)observed.Positions : null,
+                    WorkingOrdersSort=observed.SnapshotRead ?
+                        (int?)observed.WorkingOrders : null,
+                    ProgressSort=verified && p!=null
+                        ? (decimal?)(a.Stage==AccountStage.Evaluation ?
+                            AccountRules.EvaluationProgress(a,p) :
+                            a.PayoutCycleProfit) : null,
                     Drawdown = "FIRM UNVERIFIED",
                     DrawdownLeft = DrawdownLeft(s,a,observed),
+                    DrawdownLeftSort =
+                        DrawdownLeft(s,a,observed)=="—" ?
+                        (decimal?)null : Math.Max(0m,
+                            Math.Min(observed.Cash,
+                                observed.NetLiquidation)-a.DrawdownFloor),
                     WinningDaysLeft = FundedWinningDaysLeft(a,p),
+                    WinningDaysLeftSort=a.Stage==AccountStage.Funded &&
+                        p!=null && p.ProfitableDaysForPayout>0 ?
+                        (int?)Math.Max(0,p.ProfitableDaysForPayout-
+                            a.PayoutCycleQualifyingDays) : null,
                     BrokerEquity = observed.SnapshotRead
                         ? observed.NetLiquidation.ToString("C2") : "UNAVAILABLE",
                     RealizedPnl = observed.SnapshotRead
@@ -3560,6 +3616,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                                     " old SIM trades require recovery"
                                 : "●  STOPPED  •  Press Start Trading to enable LOCAL SIM";
             accountsGrid.ItemsSource = rows;
+            ApplyGridSort(accountsGrid,accountSort);
             // Refresh runs every five seconds. Preserve ALL Ctrl/Shift row
             // selections or bulk removal becomes nearly impossible.
             foreach (AccountRow previous in rows.Where(x=>
@@ -3698,6 +3755,15 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string Stage { get; set; }
             public string Status { get; set; }
             public string Balance { get; set; }
+            public decimal? BalanceSort { get; set; }
+            public decimal? DrawdownLeftSort { get; set; }
+            public int? WinningDaysLeftSort { get; set; }
+            public decimal? BrokerEquitySort { get; set; }
+            public decimal? RealizedPnlSort { get; set; }
+            public decimal? UnrealizedPnlSort { get; set; }
+            public int? OpenPositionsSort { get; set; }
+            public int? WorkingOrdersSort { get; set; }
+            public decimal? ProgressSort { get; set; }
             public string BrokerEquity { get; set; }
             public string RealizedPnl { get; set; }
             public string UnrealizedPnl { get; set; }
