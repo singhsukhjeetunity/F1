@@ -313,6 +313,9 @@ namespace PropRotation.CompileCheck
                             Convert.ToString(c.Header)=="Connection" &&
                             c.Visibility==Visibility.Collapsed),
                         "extra equity, PnL and connection fields are available but hidden by default");
+                    Verify(grid.SelectionMode==DataGridSelectionMode.Extended &&
+                        grid.SelectionUnit==DataGridSelectionUnit.FullRow,
+                        "Accounts supports Ctrl/Shift multiple full-row selection for bulk removal");
                     Verify(grid.CanUserReorderColumns && grid.CanUserResizeColumns,
                         "Accounts grid supports drag reorder and edge resize");
                     var contextSetter=grid.ColumnHeaderStyle.Setters
