@@ -170,6 +170,10 @@ namespace PropRotation.Core
         public string ProfileId { get; set; }
         public AccountStage Stage { get; set; }
         public AccountStatus Status { get; set; }
+        // Archive preserves the last lifecycle state for ROI and audit.
+        // Older saved accounts omit these fields and remain compatible.
+        public bool ArchivedStatusRecorded { get; set; }
+        public AccountStatus ArchivedFromStatus { get; set; }
         // SIM scenario history. Older accounts have no trustworthy event date.
         public DateTime RegisteredUtc { get; set; }
         public DateTime PassedUtc { get; set; }
