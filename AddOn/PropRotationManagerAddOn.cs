@@ -3623,8 +3623,16 @@ namespace NinjaTrader.NinjaScript.AddOns
                                 ? "●  STOPPED  •  " + stale +
                                     " old SIM trades require recovery"
                                 : "●  STOPPED  •  Press Start Trading to enable LOCAL SIM";
+            ScrollViewer managedScroller=FindAccountScroller(accountsGrid);
+            double managedOffset=managedScroller==null ?
+                0 : managedScroller.VerticalOffset;
             accountsGrid.ItemsSource = rows;
             ApplyGridSort(accountsGrid,accountSort);
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
+                ScrollViewer current=FindAccountScroller(accountsGrid);
+                if(current!=null)
+                    current.ScrollToVerticalOffset(managedOffset);
+            }));
             // Refresh runs every five seconds. Preserve ALL Ctrl/Shift row
             // selections or bulk removal becomes nearly impossible.
             foreach (AccountRow previous in rows.Where(x=>
