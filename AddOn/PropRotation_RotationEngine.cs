@@ -1411,17 +1411,52 @@ namespace PropRotation.Core
 
         public void MarkClosed(string accountId)
         {
+            MarkClosedMany(new[] { accountId });
+        }
+
+        // Atomic archival: a passed/failed/payout-ready or still-active FLAT
+        // account requires no artificial Pause operation. All accounts must
+        // be safe before even one is archived. Preserve their trade/ROI audit.
+        // The NT8 AddOn additionally requires fresh flat broker snapshots.
+        public void MarkClosedMany(IEnumerable<string> accountIds)
+        {
+            if (accountIds == null)
+                throw new ArgumentNullException("accountIds");
+            string[] ids = accountIds.ToArray();
+            if (ids.Length == 0 || ids.Any(String.IsNullOrWhiteSpace) ||
+                ids.Distinct(StringComparer.Ordinal).Count() != ids.Length)
+                throw new InvalidOperationException(
+                    "Select one or more different accounts to remove.");
             lock (sync)
             {
                 var draft = StateCodec.Copy(state);
-                AccountRecord a = Find(draft, accountId);
-                if (a.Status == AccountStatus.Active)
-                    throw new InvalidOperationException("Pause account before removal");
-                if (a.OpenPositions != 0 || a.WorkingOrders != 0
-                    || a.ReservedWorstCaseLoss != 0)
-                    throw new InvalidOperationException("Open exposure cannot close");
-                a.Status = AccountStatus.Closed;
-                a.ManuallyEnabled = false;
+                foreach (string id in ids)
+                {
+                    AccountRecord a = Find(draft,id);
+                    if (a.Status == AccountStatus.Closed)
+                        throw new InvalidOperationException(
+                            a.BrokerAccountId + ": already removed.");
+                    if (a.OpenPositions != 0 || a.WorkingOrders != 0 ||
+                        a.ReservedWorstCaseLoss != 0m)
+                        throw new InvalidOperationException(
+                            a.BrokerAccountId + ": manager position, orders, or "
+                            + "reserved risk still present. Keep protective orders "
+                            + "intact until the broker confirms a flat exit.");
+                    if (draft.Reservations.Any(r=>r.AccountId==a.Id &&
+                        r.State!=ReservationState.Completed &&
+                        r.State!=ReservationState.Cancelled &&
+                        r.State!=ReservationState.RecoveredFlat))
+                        throw new InvalidOperationException(
+                            a.BrokerAccountId + ": unresolved trade reservation. "
+                            + "Reconcile the SIM position and orders before removing.");
+                }
+                foreach (string id in ids)
+                {
+                    AccountRecord a=Find(draft,id);
+                    a.Status=AccountStatus.Closed;
+                    a.ManuallyEnabled=false;
+                    a.LocalSimApproved=false;
+                }
                 Commit(draft);
             }
         }
