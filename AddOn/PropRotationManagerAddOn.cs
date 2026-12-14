@@ -1671,7 +1671,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             actions.Children.Add(ActionButton("Pause", () => PauseSelected(true), false));
             actions.Children.Add(ActionButton("Resume Selected", ApproveSelectedSim, false));
             actions.Children.Add(ActionButton("Apply Template", ApplySelectedTemplateToPaused, false));
-            actions.Children.Add(ActionButton("Remove", ArchiveSelected, true));
+            actions.Children.Add(ActionButton("Remove Selected", ArchiveSelected, true));
             panel.Children.Add(actions);
 
             accountsSummary.Margin = new Thickness(8, 6, 8, 6);
@@ -1682,7 +1682,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             accountsGrid.AutoGenerateColumns = false;
             accountsGrid.CanUserAddRows = false;
             accountsGrid.CanUserDeleteRows = false;
-            accountsGrid.SelectionMode = DataGridSelectionMode.Single;
+            accountsGrid.SelectionMode = DataGridSelectionMode.Extended;
+            accountsGrid.SelectionUnit = DataGridSelectionUnit.FullRow;
             accountsGrid.MinHeight = 245;
             accountsGrid.CanUserReorderColumns = true;
             AddHealthAccountColumn(accountsGrid);
@@ -2549,10 +2550,19 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private string SelectedAccount()
         {
-            AccountRow row = accountsGrid.SelectedItem as AccountRow;
-            if (row == null)
-                throw new InvalidOperationException("Select an account in Accounts tab");
-            return row.AccountId;
+            var selected=SelectedAccountIds();
+            if (selected.Length != 1)
+                throw new InvalidOperationException(
+                    "Select exactly one account for this action. "
+                    + "Use Remove Selected when selecting multiple accounts.");
+            return selected[0];
+        }
+
+        private string[] SelectedAccountIds()
+        {
+            return accountsGrid.SelectedItems.OfType<AccountRow>()
+                .Select(row=>row.AccountId)
+                .Distinct(StringComparer.Ordinal).ToArray();
         }
 
         private static decimal DecimalInput(TextBox text)
@@ -2726,28 +2736,83 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private void ArchiveSelected()
         {
-            string id = SelectedAccount();
-            AccountRecord account = engine.Snapshot().Accounts.First(x => x.Id == id);
-            if (account.Status != AccountStatus.Paused)
-                throw new InvalidOperationException("Pause this account before removal.");
-            if (account.OpenPositions != 0 || account.WorkingOrders != 0
-                || account.ReservedWorstCaseLoss != 0)
-                throw new InvalidOperationException("Open manager exposure prevents removal.");
-            ObservedAccount broker = ReadOnlyAccountTelemetry.Snapshot(account.BrokerAccountId);
-            if (!broker.SnapshotRead || !broker.OrderFeedConnected
-                || !broker.PriceFeedConnected || broker.UnknownOrders > 0)
+            string[] ids=SelectedAccountIds();
+            if (ids.Length==0)
                 throw new InvalidOperationException(
-                    "Broker state unverified. Reconnect NinjaTrader and reconcile positions/orders first.");
-            if (broker.Positions > 0 || broker.WorkingOrders > 0)
+                    "Select one or more account rows in Accounts. "
+                    + "Use Ctrl+click or Shift+click for multiple accounts.");
+            EngineState state=engine.Snapshot();
+            AccountRecord[] chosen=ids.Select(id=>state.Accounts
+                .FirstOrDefault(a=>a.Id==id)).ToArray();
+            if (chosen.Any(a=>a==null))
                 throw new InvalidOperationException(
-                    "Account has real positions or working orders. Verify flat before archiving.");
-            if (MessageBox.Show("Remove " + account.BrokerAccountId
-                + " from active manager rotation? Its audit record remains saved. "
-                + "It will still exist in NinjaTrader.",
-                "Confirm account archive", MessageBoxButton.YesNo,
-                MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-            engine.MarkClosed(id);
+                    "Selected account changed. Refresh Accounts and select it again.");
+
+            // Check ALL selected accounts before prompting or changing state.
+            // Passed/failed/payout-ready accounts need no manual Pause step.
+            var problems=new List<string>();
+            foreach (AccountRecord account in chosen)
+            {
+                if (account.Status==AccountStatus.Closed)
+                {
+                    problems.Add(account.BrokerAccountId+
+                        ": already removed; refresh the Accounts tab.");
+                    continue;
+                }
+                if (account.OpenPositions!=0 || account.WorkingOrders!=0 ||
+                    account.ReservedWorstCaseLoss!=0m ||
+                    state.Reservations.Any(r=>r.AccountId==account.Id &&
+                        r.State!=ReservationState.Completed &&
+                        r.State!=ReservationState.Cancelled &&
+                        r.State!=ReservationState.RecoveredFlat))
+                {
+                    problems.Add(account.BrokerAccountId+
+                        ": trade/position, working order, reserved risk or "
+                        + "unresolved reservation. Wait for the protected "
+                        + "exit to settle and reconcile in Strategy > Broker.");
+                    continue;
+                }
+                ObservedAccount broker=ReadOnlyAccountTelemetry.Snapshot(
+                    account.BrokerAccountId);
+                if (!broker.SnapshotRead || !broker.OrderFeedConnected ||
+                    !broker.PriceFeedConnected || broker.UnknownOrders!=0 ||
+                    broker.CapturedUtc==default(DateTime) ||
+                    (DateTime.UtcNow-broker.CapturedUtc).TotalSeconds>30)
+                {
+                    problems.Add(account.BrokerAccountId+
+                        ": broker snapshot unavailable or stale. Reconnect "
+                        + "NinjaTrader order/data feeds and confirm flat "
+                        + "Positions and Orders before retrying.");
+                    continue;
+                }
+                if (broker.Positions!=0 || broker.WorkingOrders!=0)
+                    problems.Add(account.BrokerAccountId+
+                        ": NinjaTrader still reports an open position or "
+                        + "working order. Keep protective brackets in place; "
+                        + "retry after the position and orders are flat.");
+            }
+            if (problems.Count>0)
+                throw new InvalidOperationException(
+                    "No accounts removed. Resolve every selected account "
+                    + "before retrying:\n"+String.Join("\n",
+                        problems.Take(8).ToArray()));
+
+            string names=String.Join(", ",chosen.Select(a=>
+                a.BrokerAccountId.Split(':').Last().Trim()).ToArray());
+            if (MessageBox.Show(
+                "Remove "+chosen.Length+" account(s) from F1 Manager?\n\n"+
+                names+"\n\nThis archives their F1 records, not NinjaTrader "
+                + "accounts. Trade history, passes, payouts and ROI "
+                + "statistics remain saved.",
+                "Confirm removal",MessageBoxButton.YesNo,
+                MessageBoxImage.Warning)!=MessageBoxResult.Yes)
+                return;
+            // The engine revalidates all rows under its lock, then commits
+            // the ENTIRE batch at once; one unsafe row archives none.
+            engine.MarkClosedMany(ids);
             Refresh();
+            ShowActionNotice("Removed "+ids.Length+
+                " account(s) from active F1 Manager. Historical results kept.");
         }
 
         private void SaveRisk()
@@ -2817,8 +2882,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 simExecutor.Armed;
             int stale = simExecutor == null ? 0 :
                 simExecutor.OldUncertainReservationCount;
-            string selected = (accountsGrid.SelectedItem as AccountRow) == null
-                ? "" : ((AccountRow)accountsGrid.SelectedItem).AccountId;
+            string[] selected = SelectedAccountIds();
             HashSet<string> listed = new HashSet<string>(
                 AvailableAccountKeys(), StringComparer.Ordinal);
             var rows = new List<AccountRow>();
@@ -2938,8 +3002,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                                     " old SIM trades require recovery"
                                 : "●  STOPPED  •  Press Start Trading to enable LOCAL SIM";
             accountsGrid.ItemsSource = rows;
-            AccountRow previous = rows.FirstOrDefault(x => x.AccountId == selected);
-            if (previous != null) accountsGrid.SelectedItem = previous;
+            // Refresh runs every five seconds. Preserve ALL Ctrl/Shift row
+            // selections or bulk removal becomes nearly impossible.
+            foreach (AccountRow previous in rows.Where(x=>
+                selected.Contains(x.AccountId,StringComparer.Ordinal)))
+                accountsGrid.SelectedItems.Add(previous);
             accountsSummary.Text = rows.Count + " accounts  •  " +
                 s.Accounts.Count(a => a.Status == AccountStatus.PassedReview) +
                 " passed  •  " +
