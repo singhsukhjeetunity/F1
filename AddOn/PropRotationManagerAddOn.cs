@@ -2691,37 +2691,235 @@ namespace NinjaTrader.NinjaScript.AddOns
                     .OrderBy(key => key, StringComparer.Ordinal).ToList();
         }
 
+        public sealed class AvailableAccountRow
+        {
+            public string Key { get; set; }
+            public string AccountName { get; set; }
+            public string AddedLabel { get; set; }
+            public string StatusLabel { get; set; }
+            public string StageLabel { get; set; }
+            public string TemplateLabel { get; set; }
+            public string ConnectionLabel { get; set; }
+            public string PositionLabel { get; set; }
+            public string OrderLabel { get; set; }
+            public string Detail { get; set; }
+            public Brush StatusBrush { get; set; }
+            public bool IsAdded { get; set; }
+            public bool CanAddOrResume { get; set; }
+        }
+
+        // Broker availability is deliberately different from F1 registration.
+        // Offline managed accounts remain visible; archived broker accounts
+        // show as removed, not falsely listed as new.
+        private static AvailableAccountRow DescribeAvailableAccount(
+            string key, AccountRecord managed, AccountRecord archived,
+            FirmProfile profile, ObservedAccount broker, bool listed)
+        {
+            bool added=managed!=null;
+            bool removed=!added && archived!=null;
+            AccountRecord record=managed??archived;
+            bool brokerFlat=broker!=null && broker.SnapshotRead &&
+                broker.OrderFeedConnected && broker.PriceFeedConnected &&
+                broker.Positions==0 && broker.WorkingOrders==0 &&
+                broker.UnknownOrders==0;
+            bool local=broker!=null && broker.CandidateLocalSim;
+            string state=added ? managed.Status.ToString() :
+                removed ? "Removed" : "Not added";
+            var row=new AvailableAccountRow {
+                Key=key,
+                AccountName=key.Split(':').Last().Trim(),
+                AddedLabel=added ? "YES" : removed ? "REMOVED" : "NO",
+                IsAdded=added,
+                StatusLabel=state,
+                StageLabel=record==null ? "—" : record.Stage.ToString(),
+                TemplateLabel=profile==null ? "—" :
+                    FirmTemplateCatalog.Display(profile),
+                ConnectionLabel=!listed ? "NOT LISTED" :
+                    broker.SnapshotRead ? "CONNECTED" : "DISCONNECTED",
+                PositionLabel=broker!=null && broker.SnapshotRead ?
+                    broker.Positions.ToString() : "—",
+                OrderLabel=broker!=null && broker.SnapshotRead ?
+                    broker.WorkingOrders.ToString() : "—",
+                StatusBrush=added ?
+                    managed.Status==AccountStatus.Failed ?
+                        Palette("#EF4444") :
+                    managed.Status==AccountStatus.PassedReview ||
+                    managed.Status==AccountStatus.PayoutReview ?
+                        Palette("#22C55E") :
+                    managed.Status==AccountStatus.Paused ?
+                        Palette("#F59E0B") : Palette("#60A5FA") :
+                    removed ? Palette("#94A3B8") :
+                        brokerFlat && local ? Palette("#22C55E") :
+                            Palette("#B8C2CC")
+            };
+            row.CanAddOrResume=listed && brokerFlat && local &&
+                (!added || managed.Status==AccountStatus.Paused);
+            if (!listed)
+                row.Detail="Not listed by NinjaTrader. Reconnect this "
+                    +"broker/account provider before managing it.";
+            else if (!broker.SnapshotRead)
+                row.Detail=String.IsNullOrWhiteSpace(broker.Error) ?
+                    "Broker inventory unavailable. Reconnect order/data feed."
+                    : broker.Error+"; reconnect and refresh.";
+            else if (broker.Positions!=0 || broker.WorkingOrders!=0 ||
+                broker.UnknownOrders!=0)
+                row.Detail="Broker exposure: wait for the position and all "
+                    +"protective orders to reconcile before adding/resuming.";
+            else if (added && (managed.Status==AccountStatus.PassedReview ||
+                managed.Status==AccountStatus.PayoutReview))
+                row.Detail="Milestone completed. Manage or remove in Accounts; "
+                    +"do not resume this same evaluation.";
+            else if (added && managed.Status==AccountStatus.Failed)
+                row.Detail="Failed account. Remove in Accounts if broker flat; "
+                    +"historical trade and ROI records remain.";
+            else if (added && managed.Status==AccountStatus.Active)
+                row.Detail="Already added and active in F1. Manage on Accounts.";
+            else if (added && managed.Status==AccountStatus.Paused)
+                row.Detail=local ?
+                    "Already added but paused. Select and Add / Resume "
+                        +"if its SIM firm rules are eligible." :
+                    "Already tracked. This provider is not LOCAL SIM.";
+            else if (!local)
+                row.Detail="Not a connected LOCAL SIM. May be tracked, "
+                    +"but cannot automatically trade via F1 SIM executor.";
+            else if (removed)
+                row.Detail="Previously removed from F1. Select to create "
+                    +"a new tracking record; old history remains.";
+            else
+                row.Detail="Available local SIM. Select and Add / Resume "
+                    +"with a firm template.";
+            return row;
+        }
+
+        private static ScrollViewer FindAccountScroller(
+            DependencyObject element)
+        {
+            if (element==null) return null;
+            ScrollViewer scroll=element as ScrollViewer;
+            if (scroll!=null) return scroll;
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(element);i++)
+            {
+                ScrollViewer child=FindAccountScroller(
+                    VisualTreeHelper.GetChild(element,i));
+                if (child!=null) return child;
+            }
+            return null;
+        }
+
+        private string availableRowsSignature = null;
+        private string availableLastFilter = null;
+
         private void RefreshAvailableAccounts()
         {
-            var keys = AvailableAccountKeys();
-            var selected = ntAccountChoices.SelectedItems.Cast<string>().ToList();
-            if (!keys.SequenceEqual(ntAccountChoices.Items.Cast<string>()))
+            if (availableAccountsGrid.Columns.Count==0) return;
+            EngineState snapshot=engine.Snapshot();
+            var listed=new HashSet<string>(AvailableAccountKeys(),
+                StringComparer.Ordinal);
+            string filter=(availableSearch.Text??"").Trim();
+            bool notAdded=availableUnaddedOnly.IsChecked==true;
+            string effectiveFilter=filter+"|"+notAdded;
+            string[] selected=availableAccountsGrid.SelectedItems
+                .OfType<AvailableAccountRow>()
+                .Select(r=>r.Key).ToArray();
+            ScrollViewer scroller=FindAccountScroller(availableAccountsGrid);
+            double previousOffset=scroller==null?0:scroller.VerticalOffset;
+
+            var keys=listed.Concat(snapshot.Accounts
+                .Where(a=>a.Status!=AccountStatus.Closed)
+                .Select(a=>a.BrokerAccountId))
+                .Where(x=>!String.IsNullOrWhiteSpace(x))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray();
+            var rows=new List<AvailableAccountRow>(keys.Length);
+            int addedCount=0,archivedCount=0,availableCount=0;
+            foreach(string key in keys)
             {
-                ntAccountChoices.ItemsSource = keys;
-                foreach (string id in selected)
-                    if (keys.Contains(id)) ntAccountChoices.SelectedItems.Add(id);
+                AccountRecord managed=snapshot.Accounts.FirstOrDefault(a=>
+                    a.BrokerAccountId==key && a.Status!=AccountStatus.Closed);
+                AccountRecord archived=managed==null ? snapshot.Accounts
+                    .LastOrDefault(a=>a.BrokerAccountId==key &&
+                        a.Status==AccountStatus.Closed) : null;
+                FirmProfile p=managed==null && archived==null ? null :
+                    AccountRules.ProfileFor(snapshot,managed??archived);
+                // Only read currently listed broker snapshots. A saved account
+                // absent from NT8 shows NOT LISTED, never invented connectivity.
+                ObservedAccount broker=listed.Contains(key)
+                    ? ReadOnlyAccountTelemetry.Snapshot(key)
+                    : new ObservedAccount {
+                        Key=key, Error="Account not listed by NinjaTrader"
+                    };
+                AvailableAccountRow row=DescribeAvailableAccount(
+                    key,managed,archived,p,broker,listed.Contains(key));
+                if (managed!=null) addedCount++;
+                else if (archived!=null) archivedCount++;
+                else availableCount++;
+                if (notAdded && row.IsAdded) continue;
+                if (filter.Length>0)
+                {
+                    string haystack=String.Join(" ",new[]{
+                        row.Key,row.AddedLabel,row.StatusLabel,
+                        row.StageLabel,row.TemplateLabel,row.ConnectionLabel,
+                        row.Detail
+                    });
+                    if (haystack.IndexOf(filter,
+                        StringComparison.OrdinalIgnoreCase)<0)
+                        continue;
+                }
+                rows.Add(row);
             }
+            availableSummary.Text="NT8/listed + tracked: "+keys.Length+
+                "  •  Added to F1: "+addedCount+
+                "  •  Not added: "+availableCount+
+                "  •  Previously removed: "+archivedCount+
+                "  •  Displaying: "+rows.Count;
+            string signature=String.Join("\n",rows.Select(r=>
+                r.Key+"|"+r.AddedLabel+"|"+r.StatusLabel+"|"+
+                r.ConnectionLabel+"|"+r.PositionLabel+"|"+r.OrderLabel+"|"+
+                r.Detail));
+            if (signature==availableRowsSignature &&
+                effectiveFilter==availableLastFilter)
+                return; // no rebinding: preserves user scroll and selection
+            bool filterChanged=effectiveFilter!=availableLastFilter;
+            availableRowsSignature=signature;
+            availableLastFilter=effectiveFilter;
+            availableAccountsGrid.ItemsSource=rows;
+            foreach(AvailableAccountRow row in rows.Where(r=>
+                selected.Contains(r.Key,StringComparer.Ordinal)))
+                availableAccountsGrid.SelectedItems.Add(row);
+            double restoreOffset=filterChanged?0:previousOffset;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,
+                new Action(()=>{
+                    ScrollViewer current=FindAccountScroller(
+                        availableAccountsGrid);
+                    if (current!=null)
+                        current.ScrollToVerticalOffset(restoreOffset);
+                }));
         }
 
         private void SelectLocalSims()
         {
-            ntAccountChoices.SelectedItems.Clear();
-            foreach (string key in AvailableAccountKeys())
-            {
-                ObservedAccount observation = ReadOnlyAccountTelemetry.Snapshot(key);
-                if (observation.CandidateLocalSim && observation.SnapshotRead &&
-                    observation.Positions == 0 && observation.WorkingOrders == 0 &&
-                    ntAccountChoices.Items.Contains(key))
-                    ntAccountChoices.SelectedItems.Add(key);
-            }
+            // Selection applies only to displayed/filter-matching rows;
+            // prevents a search from unexpectedly selecting unseen accounts.
+            availableAccountsGrid.SelectedItems.Clear();
+            foreach(AvailableAccountRow row in availableAccountsGrid.Items
+                .OfType<AvailableAccountRow>())
+                if (row.CanAddOrResume)
+                    availableAccountsGrid.SelectedItems.Add(row);
+            if (availableAccountsGrid.SelectedItems.Count==0)
+                ShowActionNotice("No eligible flat LOCAL SIM accounts in "
+                    +"the current view. Clear filters or reconnect broker feeds.");
         }
 
         private void RegisterAccount()
         {
-            string[] selected = ntAccountChoices.SelectedItems.Cast<string>().ToArray();
-            if (selected.Length == 0)
+            string[] selected=availableAccountsGrid.SelectedItems
+                .OfType<AvailableAccountRow>()
+                .Select(r=>r.Key)
+                .Distinct(StringComparer.Ordinal).ToArray();
+            if (selected.Length==0)
                 throw new InvalidOperationException(
-                    "Select one or more NinjaTrader accounts, or click Select all local SIM accounts.");
+                    "On Add Accounts, select one or more NinjaTrader account rows "
+                    +"(Ctrl/Shift for multiple), or click Select eligible SIMs.");
             TemplateChoice choice = profileId.SelectedItem as TemplateChoice;
             FirmProfile p = choice == null ? null :
                 AvailableTemplates().FirstOrDefault(x => x.Id == choice.Id);
@@ -2978,7 +3176,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                     managedContractLabel.Text = "AUTO CONTRACT  /  FEED UNAVAILABLE";
                 }
             }
-            RefreshAvailableAccounts();
+            if (mainTabs!=null && mainTabs.SelectedIndex==1)
+                RefreshAvailableAccounts();
             bool running = managedSignals != null &&
                 managedSignals.Running && simExecutor != null &&
                 simExecutor.Armed;
