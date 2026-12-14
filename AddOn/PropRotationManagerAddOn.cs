@@ -1818,6 +1818,12 @@ namespace NinjaTrader.NinjaScript.AddOns
             AddAvailableColumn(availableAccountsGrid,
                 "Connection","ConnectionLabel",140);
             AddAvailableColumn(availableAccountsGrid,
+                "Provider","ProviderLabel",110);
+            AddAvailableColumn(availableAccountsGrid,
+                "Cash","CashLabel",100);
+            AddAvailableColumn(availableAccountsGrid,
+                "Equity","EquityLabel",100);
+            AddAvailableColumn(availableAccountsGrid,
                 "Positions","PositionLabel",82);
             AddAvailableColumn(availableAccountsGrid,
                 "Orders","OrderLabel",75);
@@ -2716,6 +2722,9 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string StageLabel { get; set; }
             public string TemplateLabel { get; set; }
             public string ConnectionLabel { get; set; }
+            public string ProviderLabel { get; set; }
+            public string CashLabel { get; set; }
+            public string EquityLabel { get; set; }
             public string PositionLabel { get; set; }
             public string OrderLabel { get; set; }
             public string Detail { get; set; }
@@ -2739,7 +2748,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                 broker.Positions==0 && broker.WorkingOrders==0 &&
                 broker.UnknownOrders==0;
             bool local=broker!=null && broker.CandidateLocalSim;
-            string state=added ? managed.Status.ToString() :
+            string state=added ?
+                managed.Status==AccountStatus.PassedReview ? "Passed" :
+                managed.Status==AccountStatus.PayoutReview ? "Payout Ready" :
+                managed.Status.ToString() :
                 removed ? "Removed" : "Not added";
             var row=new AvailableAccountRow {
                 Key=key,
@@ -2752,6 +2764,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                     FirmTemplateCatalog.Display(profile),
                 ConnectionLabel=!listed ? "NOT LISTED" :
                     broker.SnapshotRead ? "CONNECTED" : "DISCONNECTED",
+                ProviderLabel=!listed ? "UNKNOWN" :
+                    local ? "LOCAL SIM" : "TRACK ONLY",
+                CashLabel=broker!=null && broker.SnapshotRead ?
+                    broker.Cash.ToString("C0") : "—",
+                EquityLabel=broker!=null && broker.SnapshotRead ?
+                    broker.NetLiquidation.ToString("C0") : "—",
                 PositionLabel=broker!=null && broker.SnapshotRead ?
                     broker.Positions.ToString() : "—",
                 OrderLabel=broker!=null && broker.SnapshotRead ?
@@ -2891,7 +2909,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             string signature=String.Join("\n",rows.Select(r=>
                 r.Key+"|"+r.AddedLabel+"|"+r.StatusLabel+"|"+
                 r.StageLabel+"|"+r.TemplateLabel+"|"+
-                r.ConnectionLabel+"|"+r.PositionLabel+"|"+r.OrderLabel+"|"+
+                r.ConnectionLabel+"|"+r.ProviderLabel+"|"+r.CashLabel+"|"+
+                r.EquityLabel+"|"+r.PositionLabel+"|"+r.OrderLabel+"|"+
                 r.Detail));
             if (signature==availableRowsSignature &&
                 effectiveFilter==availableLastFilter)
