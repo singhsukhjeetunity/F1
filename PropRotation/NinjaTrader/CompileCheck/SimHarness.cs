@@ -5,10 +5,12 @@ using System;
 using System.Linq;
 using System.Reflection;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Media;
 using NinjaTrader.Cbi;
 using NinjaTrader.NinjaScript.AddOns;
@@ -340,11 +342,53 @@ namespace PropRotation.CompileCheck
                         .Any(row=>row.AccountName=="Sim101"),
                         "clearing search restores the available accounts");
                     tabs.SelectedIndex=0;
+                    var managedPage=(StackPanel)((ScrollViewer)
+                        ((TabItem)tabs.Items[0]).Content).Content;
+                    var addPage=(StackPanel)((ScrollViewer)
+                        ((TabItem)tabs.Items[1]).Content).Content;
+                    Func<StackPanel,string,bool> hasAction=(page,label)=>
+                        page.Children.OfType<WrapPanel>()
+                            .SelectMany(panel=>panel.Children.OfType<Button>())
+                            .Any(button=>((button.Content as TextBlock)!=null) &&
+                                ((TextBlock)button.Content).Text==label);
+                    Verify(!hasAction(managedPage,"Apply Template") &&
+                        hasAction(addPage,"Apply Template"),
+                        "Apply Template appears ONLY in Add Accounts beside its firm picker");
+                    var addHeader=available.ColumnHeaderStyle.Setters
+                        .OfType<Setter>().FirstOrDefault(x=>
+                            x.Property==FrameworkElement.ContextMenuProperty);
+                    var addMenu=addHeader==null ? null :
+                        addHeader.Value as ContextMenu;
+                    Verify(addMenu!=null &&
+                        addMenu.Items.OfType<MenuItem>().Any(x=>
+                            Convert.ToString(x.Header)=="Columns…") &&
+                        addMenu.Items.OfType<MenuItem>().Any(x=>
+                            Convert.ToString(x.Header)=="Reset to Default"),
+                        "Add Accounts has independent column visibility and reset menu");
+                    Verify(available.Columns.All(c=>
+                        !String.IsNullOrWhiteSpace(c.SortMemberPath)),
+                        "every Add Accounts header has an explicit sortable property");
+                    Verify(available.Columns.First(c=>
+                        Convert.ToString(c.Header)=="Cash").SortMemberPath
+                            =="CashSort" &&
+                        available.Columns.First(c=>
+                        Convert.ToString(c.Header)=="F1 Status").SortMemberPath
+                            =="StatusLabel",
+                        "cash sorts numerically and custom lifecycle badges sort by status");
                     var grid=(DataGrid)windowType.GetField("accountsGrid",flags)
                         .GetValue(window);
                     Verify(grid.Columns.Any(c=>Convert.ToString(c.Header)=="DD left")
                         && grid.Columns.Any(c=>Convert.ToString(c.Header)=="Win days left"),
                         "Accounts grid displays both new compact columns");
+                    Verify(grid.Columns.All(c=>
+                        !String.IsNullOrWhiteSpace(c.SortMemberPath)) &&
+                        grid.Columns.First(c=>
+                            Convert.ToString(c.Header)=="Balance")
+                            .SortMemberPath=="BalanceSort" &&
+                        grid.Columns.First(c=>
+                            Convert.ToString(c.Header)=="Win days left")
+                            .SortMemberPath=="WinningDaysLeftSort",
+                        "every managed account header sorts, with numeric values for cash and days");
                     var optional=grid.Columns.FirstOrDefault(c=>
                         Convert.ToString(c.Header)=="Unrealized P/L");
                     Verify(optional!=null &&
@@ -1540,6 +1584,87 @@ namespace PropRotation.CompileCheck
                 "disabled watchdog intent persists to the state store");
         }
 
+        private static void TestPersistentGridSorting()
+        {
+            // These files are isolated from the user's UI and trading state.
+            string dir=Path.Combine(Path.GetTempPath(),
+                "F1GridSortHarness-"+Guid.NewGuid().ToString("N"));
+            string managed=Path.Combine(dir,"accounts-grid-sort.xml");
+            string directory=Path.Combine(dir,"add-accounts-grid-sort.xml");
+            try
+            {
+                var pref=new AccountGridSortPreference {
+                    Key="BalanceSort",Direction=ListSortDirection.Descending
+                };
+                AccountGridSortStore.Save(managed,pref);
+                AccountGridSortPreference read=AccountGridSortStore.Read(managed);
+                Verify(read!=null && read.Key=="BalanceSort" &&
+                    read.Direction==ListSortDirection.Descending,
+                    "managed account sort key/direction survive closing and restarting");
+                var byAccount=new AccountGridSortPreference {
+                    Key="AccountName",Direction=ListSortDirection.Ascending
+                };
+                AccountGridSortStore.Save(directory,byAccount);
+                Verify(AccountGridSortStore.Read(directory).Key=="AccountName" &&
+                    AccountGridSortStore.Read(managed).Key=="BalanceSort",
+                    "directory sort is independent from managed account sort");
+
+                var grid=new DataGrid { AutoGenerateColumns=false,
+                    IsReadOnly=true };
+                grid.Columns.Add(new DataGridTextColumn {
+                    Header="Cash",SortMemberPath="CashSort"
+                });
+                grid.Columns.Add(new DataGridTextColumn {
+                    Header="Account",SortMemberPath="AccountName"
+                });
+                var records=new List<PropRotationManagerWindow.AvailableAccountRow> {
+                    new PropRotationManagerWindow.AvailableAccountRow {
+                        Key="C",AccountName="Sim3",CashSort=120m
+                    },
+                    new PropRotationManagerWindow.AvailableAccountRow {
+                        Key="A",AccountName="Sim1",CashSort=1000m
+                    },
+                    new PropRotationManagerWindow.AvailableAccountRow {
+                        Key="B",AccountName="Sim2",CashSort=80m
+                    }
+                };
+                grid.ItemsSource=records;
+                var sort=typeof(PropRotationManagerWindow).GetMethod(
+                    "ApplyGridSort",BindingFlags.NonPublic|BindingFlags.Static);
+                Verify(sort!=null,"shared click sort can be reapplied after refresh");
+                sort.Invoke(null,new object[]{grid,new AccountGridSortPreference {
+                    Key="CashSort",Direction=ListSortDirection.Ascending
+                }});
+                Func<string[]> order=()=>CollectionViewSource.GetDefaultView(
+                    grid.ItemsSource)
+                    .Cast<PropRotationManagerWindow.AvailableAccountRow>()
+                    .Select(x=>x.Key).ToArray();
+                Verify(order().SequenceEqual(new[]{"B","C","A"}),
+                    "numeric cash ascending sorts 80,120,1000 (not alphabetically)");
+                grid.ItemsSource=records.ToList(); // same 5-second rebuild
+                sort.Invoke(null,new object[]{grid,new AccountGridSortPreference {
+                    Key="CashSort",Direction=ListSortDirection.Ascending
+                }});
+                Verify(order().SequenceEqual(new[]{"B","C","A"}),
+                    "same clicked column order persists after ItemsSource rebuild");
+                sort.Invoke(null,new object[]{grid,new AccountGridSortPreference {
+                    Key="CashSort",Direction=ListSortDirection.Descending
+                }});
+                Verify(order().SequenceEqual(new[]{"A","C","B"}),
+                    "a second click reverses direction on the same column");
+                sort.Invoke(null,new object[]{grid,byAccount});
+                Verify(order().SequenceEqual(new[]{"A","B","C"}),
+                    "clicking another parameter switches whole list to its sort");
+                File.WriteAllText(directory,"<broken");
+                Verify(AccountGridSortStore.Read(directory)==null,
+                    "malformed display sort preference safely falls back to default");
+            }
+            finally
+            {
+                if(Directory.Exists(dir)) Directory.Delete(dir,true);
+            }
+        }
+
         private static void TestAccountGridLayoutPersistence()
         {
             // Test isolation: never alter a user's saved column layout.
@@ -1642,6 +1767,7 @@ namespace PropRotation.CompileCheck
             {
                 CheckButtonContrast();
                 TestAccountGridLayoutPersistence();
+                TestPersistentGridSorting();
                 CheckTemplatePicker();
                 TestAvailableAccountStatuses();
                 TestLargeAvailableAccountDirectory();
