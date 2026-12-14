@@ -582,8 +582,8 @@ namespace PropRotation.Simulation
             AccountRecord passed=Account("PASS");
             passed.Status=AccountStatus.PassedReview;
             passed.BeganAsEvaluation=true;
-            passed.EverPassedEvaluation=true;
-            passed.PassedUtc=Day1;
+            // Legacy PASSED records predate the new EverPassed flag.
+            passed.EverPassedEvaluation=false;
             AccountRecord failed=Account("FAIL");
             failed.Status=AccountStatus.Failed;
             AccountRecord payout=Account("PAYOUT",AccountStage.Funded);
@@ -624,8 +624,15 @@ namespace PropRotation.Simulation
                 Assert(after.Reservations.Count==2 &&
                     after.Reservations.Single(r=>r.Id=="historical-completed")
                         .VerifiedLocalSimNetPnl==175m &&
-                    after.Accounts.Single(a=>a.Id=="PASS").EverPassedEvaluation,
-                    "archival preserves SIM trades and pass records for ROI");
+                    after.Accounts.Single(a=>a.Id=="PASS").EverPassedEvaluation &&
+                    after.Accounts.Single(a=>a.Id=="PASS").ArchivedStatusRecorded &&
+                    after.Accounts.Single(a=>a.Id=="PASS")
+                        .ArchivedFromStatus==AccountStatus.PassedReview,
+                    "archival preserves SIM trades and legacy pass outcome");
+                SimRoiReport roi=SimRoiCalculator.FromState(after);
+                Assert(roi.PassedEvaluations==1 && roi.Failed==1 &&
+                    roi.TotalTrades==1 && roi.VerifiedTradePnl==175m,
+                    "archived passed/failed accounts and completed PnL remain in ROI");
                 bool stillUnsafe=false;
                 after.Accounts.Single(a=>a.Id=="OPEN").OpenPositions=0;
                 after.Accounts.Single(a=>a.Id=="OPEN").WorkingOrders=0;
