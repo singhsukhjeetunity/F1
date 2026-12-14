@@ -697,6 +697,76 @@ namespace PropRotation.CompileCheck
             Verify(left()=="—","disconnected price feed suppresses drawdown-left figure");
         }
 
+        private static void TestLargeAvailableAccountDirectory()
+        {
+            // A realistic pool must remain a bounded scrolling grid rather
+            // than an expanding list embedded in the tab ScrollViewer.
+            Account.All.Clear();
+            for (int i=100;i<250;i++)
+                Account.All.Add(CreateSim("Sim"+i));
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            string key=ReadOnlyAccountTelemetry.Key(Account.All.First(
+                a=>a.Name=="Sim120"));
+            state.Accounts.Add(new AccountRecord {
+                Id="large-managed",BrokerAccountId=key,
+                ProfileId=DefaultProfiles.LucidFlex25K().Id,
+                Status=PropRotation.Core.AccountStatus.PassedReview,
+                Stage=AccountStage.Evaluation
+            });
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            using(var sim=new PropRotationSimExecutor(engine))
+            {
+                var window=new PropRotationManagerWindow(engine,sim);
+                try
+                {
+                    var tabs=(window.Content as DockPanel).Children
+                        .OfType<TabControl>().Single();
+                    tabs.SelectedIndex=1;
+                    var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+                    var grid=(DataGrid)typeof(PropRotationManagerWindow)
+                        .GetField("availableAccountsGrid",flags)
+                        .GetValue(window);
+                    var rows=grid.Items.OfType<
+                        PropRotationManagerWindow.AvailableAccountRow>().ToArray();
+                    Verify(rows.Length==150 &&
+                        grid.Height==405 && grid.EnableRowVirtualization &&
+                        ScrollViewer.GetVerticalScrollBarVisibility(grid)==
+                            ScrollBarVisibility.Visible,
+                        "150 NT8 accounts use a fixed-height virtualized directory");
+                    Verify(rows.Single(r=>r.AccountName=="Sim120")
+                        .AddedLabel=="YES" &&
+                        rows.Single(r=>r.AccountName=="Sim121")
+                        .AddedLabel=="NO",
+                        "added and unadded statuses are accurate for large pools");
+                    var original=grid.ItemsSource;
+                    grid.SelectedItems.Add(rows.First(r=>r.AccountName=="Sim130"));
+                    typeof(PropRotationManagerWindow).GetMethod(
+                        "RefreshAvailableAccounts",flags).Invoke(window,null);
+                    Verify(Object.ReferenceEquals(original,grid.ItemsSource) &&
+                        grid.SelectedItems.Count==1,
+                        "unchanged five-second refresh does not reset scrolling or selection");
+                    var search=(TextBox)typeof(PropRotationManagerWindow)
+                        .GetField("availableSearch",flags).GetValue(window);
+                    search.Text="Sim149";
+                    Verify(grid.Items.OfType<
+                        PropRotationManagerWindow.AvailableAccountRow>()
+                        .Count()==1,
+                        "search filters 150 registered and unregistered NT8 rows");
+                    search.Text="";
+                    var unadded=(CheckBox)typeof(PropRotationManagerWindow)
+                        .GetField("availableUnaddedOnly",flags)
+                        .GetValue(window);
+                    unadded.IsChecked=true;
+                    Verify(grid.Items.OfType<
+                        PropRotationManagerWindow.AvailableAccountRow>()
+                        .Count()==149,
+                        "not-added filter hides already managed accounts");
+                }
+                finally { window.Close(); }
+            }
+            Account.All.Clear();
+        }
+
         private static void TestAvailableAccountStatuses()
         {
             Type windowType=typeof(PropRotationManagerWindow);
@@ -733,7 +803,7 @@ namespace PropRotation.CompileCheck
             managed.Status=PropRotation.Core.AccountStatus.PassedReview;
             var passed=classifyRow(managed,null,flat,true);
             Verify(passed.AddedLabel=="YES" &&
-                passed.StatusLabel=="PassedReview" &&
+                passed.StatusLabel=="Passed" &&
                 !passed.CanAddOrResume,
                 "passed accounts remain added and cannot be reapproved");
             managed.Status=PropRotation.Core.AccountStatus.Paused;
@@ -1574,6 +1644,7 @@ namespace PropRotation.CompileCheck
                 TestAccountGridLayoutPersistence();
                 CheckTemplatePicker();
                 TestAvailableAccountStatuses();
+                TestLargeAvailableAccountDirectory();
                 TestManagerOwnedChartlessSource();
                 TestAccountHealthDots();
                 TestIndependentLifecycleBadges();
