@@ -431,6 +431,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         public int Position { get; set; }
         public bool Visible { get; set; }
         public double Weight { get; set; }
+        public string Unit { get; set; }
     }
 
     internal static class AccountGridLayoutStore
@@ -441,6 +442,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 Key = Convert.ToString(c.Header, CultureInfo.InvariantCulture),
                 Position = c.DisplayIndex,
                 Visible = c.Visibility == Visibility.Visible,
+                Unit = c.Width.IsStar ? "Star" : "Pixel",
                 Weight = Math.Round(c.Width.IsStar ? c.Width.Value :
                     (c.ActualWidth > 1 ? c.ActualWidth : c.Width.Value), 2)
             }).OrderBy(c => c.Position).ToList();
@@ -450,7 +452,8 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             return String.Join("|",columns.OrderBy(c=>c.Position).Select(c =>
                 c.Key + ":" + c.Position + ":" + (c.Visible ? "1" : "0") +
-                ":" + c.Weight.ToString("F2",CultureInfo.InvariantCulture)));
+                ":" + c.Weight.ToString("F2",CultureInfo.InvariantCulture) +
+                ":" + (c.Unit??"Star")));
         }
 
         public static void Apply(DataGrid grid,
@@ -475,7 +478,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (item.Weight >= 0.1 && item.Weight <= 10000 &&
                     !Double.IsNaN(item.Weight) && !Double.IsInfinity(item.Weight))
                     column.Width=new DataGridLength(item.Weight,
-                        DataGridLengthUnitType.Star);
+                        item.Unit=="Pixel" ? DataGridLengthUnitType.Pixel :
+                            DataGridLengthUnitType.Star);
             }
             int index=0;
             foreach (AccountGridColumnLayout item in items)
@@ -498,6 +502,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     int index;
                     bool visible;
                     double weight;
+                    string unit=(string)element.Attribute("unit") ?? "Star";
                     if (String.IsNullOrWhiteSpace(key) ||
                         !Int32.TryParse((string)element.Attribute("order"),
                             NumberStyles.Integer,CultureInfo.InvariantCulture,out index) ||
@@ -507,10 +512,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                             NumberStyles.Float,CultureInfo.InvariantCulture,out weight) ||
                         index<0 || index>64 || weight<0.1 || weight>10000 ||
                         Double.IsNaN(weight) || Double.IsInfinity(weight) ||
+                        (unit!="Star" && unit!="Pixel") ||
                         list.Any(c=>c.Key==key))
                         return null;
                     list.Add(new AccountGridColumnLayout {
-                        Key=key,Position=index,Visible=visible,Weight=weight
+                        Key=key,Position=index,Visible=visible,
+                        Weight=weight,Unit=unit
                     });
                 }
                 if (list.Count==0 || list.Count>64 ||
@@ -536,6 +543,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     new XAttribute("key",c.Key),
                     new XAttribute("order",c.Position),
                     new XAttribute("visible",c.Visible),
+                    new XAttribute("unit",c.Unit??"Star"),
                     new XAttribute("weight",c.Weight.ToString("F2",
                         CultureInfo.InvariantCulture))))));
             // Atomic replacement; never write partially parsed preferences.
