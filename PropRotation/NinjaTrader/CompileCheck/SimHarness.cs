@@ -1655,6 +1655,29 @@ namespace PropRotation.CompileCheck
                 sort.Invoke(null,new object[]{grid,byAccount});
                 Verify(order().SequenceEqual(new[]{"A","B","C"}),
                     "clicking another parameter switches whole list to its sort");
+                var fixedWidthGrid=new DataGrid { AutoGenerateColumns=false };
+                fixedWidthGrid.Columns.Add(new DataGridTextColumn {
+                    Header="Account", Width=new DataGridLength(175,
+                        DataGridLengthUnitType.Pixel)
+                });
+                fixedWidthGrid.Columns.Add(new DataGridTextColumn {
+                    Header="Template", Width=new DataGridLength(235,
+                        DataGridLengthUnitType.Pixel)
+                });
+                string layout=Path.Combine(dir,"add-accounts-grid-layout.xml");
+                AccountGridLayoutStore.Save(layout,
+                    AccountGridLayoutStore.Capture(fixedWidthGrid));
+                var savedLayout=AccountGridLayoutStore.Read(layout);
+                Verify(savedLayout!=null && savedLayout.Count==2 &&
+                    savedLayout.All(x=>x.Unit=="Pixel"),
+                    "wide Add Accounts fixed-width columns preserve their pixel units");
+                fixedWidthGrid.Columns[0].Width=new DataGridLength(1,
+                    DataGridLengthUnitType.Star);
+                AccountGridLayoutStore.Apply(fixedWidthGrid,savedLayout);
+                Verify(fixedWidthGrid.Columns[0].Width.UnitType==
+                    DataGridLengthUnitType.Pixel &&
+                    Math.Abs(fixedWidthGrid.Columns[0].Width.Value-175)<0.01,
+                    "reloading directory layout retains horizontal-scroll widths");
                 File.WriteAllText(directory,"<broken");
                 Verify(AccountGridSortStore.Read(directory)==null,
                     "malformed display sort preference safely falls back to default");
