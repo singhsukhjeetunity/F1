@@ -1665,12 +1665,18 @@ namespace PropRotation.CompileCheck
                         DataGridLengthUnitType.Pixel)
                 });
                 string layout=Path.Combine(dir,"add-accounts-grid-layout.xml");
-                AccountGridLayoutStore.Save(layout,
-                    AccountGridLayoutStore.Capture(fixedWidthGrid));
+                var capturedLayout=AccountGridLayoutStore.Capture(
+                    fixedWidthGrid);
+                Verify(capturedLayout.Count==2 &&
+                    capturedLayout.All(x=>x.Unit=="Pixel"),
+                    "captured fixed-column units: "+
+                    String.Join(",",capturedLayout.Select(x=>
+                        x.Key+"="+x.Unit+"@"+x.Position+"/"+x.Weight)));
+                AccountGridLayoutStore.Save(layout,capturedLayout);
                 var savedLayout=AccountGridLayoutStore.Read(layout);
                 Verify(savedLayout!=null && savedLayout.Count==2 &&
                     savedLayout.All(x=>x.Unit=="Pixel"),
-                    "wide Add Accounts fixed-width columns preserve their pixel units");
+                    "read fixed-column layout: "+File.ReadAllText(layout));
                 fixedWidthGrid.Columns[0].Width=new DataGridLength(1,
                     DataGridLengthUnitType.Star);
                 AccountGridLayoutStore.Apply(fixedWidthGrid,savedLayout);
