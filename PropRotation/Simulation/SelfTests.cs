@@ -559,11 +559,8 @@ namespace PropRotation.Simulation
                 Assert(duplicateBlocked,
                     "one active mapping per broker account, independent of local ID");
 
-                bool activeRemovalBlocked = false;
-                try { engine.MarkClosed("A1"); }
-                catch (InvalidOperationException) { activeRemovalBlocked = true; }
-                Assert(activeRemovalBlocked, "active account cannot be removed");
-                engine.SetManualPause("A1", true);
+                // A safely flat Active account can be archived without an
+                // artificial pause; the broker/UI performs its own flat check.
                 engine.MarkClosed("A1");
                 Assert(engine.Snapshot().Accounts.Single(x => x.Id == "A1")
                     .Status == AccountStatus.Closed,
@@ -576,6 +573,76 @@ namespace PropRotation.Simulation
                     "re-tracking an archived broker account starts paused");
                 Assert(engine.Snapshot().Accounts.Count == 2,
                     "archiving retains prior local account record");
+            }
+        }
+
+        private static void TestBatchArchiveLifecycleAndSafety()
+        {
+            EngineState state=DefaultProfiles.CreateSimulationDefaults();
+            AccountRecord passed=Account("PASS");
+            passed.Status=AccountStatus.PassedReview;
+            passed.BeganAsEvaluation=true;
+            passed.EverPassedEvaluation=true;
+            passed.PassedUtc=Day1;
+            AccountRecord failed=Account("FAIL");
+            failed.Status=AccountStatus.Failed;
+            AccountRecord payout=Account("PAYOUT",AccountStage.Funded);
+            payout.Status=AccountStatus.PayoutReview;
+            AccountRecord running=Account("RUN");
+            running.Status=AccountStatus.Active;
+            AccountRecord unsafeAccount=Account("OPEN");
+            unsafeAccount.Status=AccountStatus.Active;
+            unsafeAccount.OpenPositions=1;
+            unsafeAccount.WorkingOrders=2;
+            state.Accounts.AddRange(new[]{passed,failed,payout,running,unsafeAccount});
+            state.Reservations.Add(new Reservation {
+                Id="historical-completed",AccountId="PASS",
+                State=ReservationState.Completed,VerifiedLocalSimPnl=true,
+                VerifiedLocalSimNetPnl=175m,VerifiedCloseUtc=Day1
+            });
+            state.Reservations.Add(new Reservation {
+                Id="historical-uncertain",AccountId="OPEN",
+                State=ReservationState.Uncertain,Contracts=1
+            });
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                bool refused=false;
+                try
+                {
+                    engine.MarkClosedMany(new[]{
+                        "PASS","FAIL","PAYOUT","RUN","OPEN"});
+                }
+                catch(InvalidOperationException){refused=true;}
+                Assert(refused &&
+                    engine.Snapshot().Accounts.All(a=>a.Status!=AccountStatus.Closed),
+                    "unsafe member refuses ENTIRE bulk archive without partial changes");
+                engine.MarkClosedMany(new[]{"PASS","FAIL","PAYOUT","RUN"});
+                EngineState after=engine.Snapshot();
+                Assert(after.Accounts.Count(a=>a.Status==AccountStatus.Closed)==4 &&
+                    after.Accounts.Single(a=>a.Id=="OPEN").Status==AccountStatus.Active,
+                    "passed/failed/payout-ready/flat active bulk archived without pause");
+                Assert(after.Reservations.Count==2 &&
+                    after.Reservations.Single(r=>r.Id=="historical-completed")
+                        .VerifiedLocalSimNetPnl==175m &&
+                    after.Accounts.Single(a=>a.Id=="PASS").EverPassedEvaluation,
+                    "archival preserves SIM trades and pass records for ROI");
+                bool stillUnsafe=false;
+                after.Accounts.Single(a=>a.Id=="OPEN").OpenPositions=0;
+                after.Accounts.Single(a=>a.Id=="OPEN").WorkingOrders=0;
+                using(var pending=new RotationEngine(new MemoryStore(after)))
+                {
+                    try { pending.MarkClosedMany(new[]{"OPEN"}); }
+                    catch(InvalidOperationException){stillUnsafe=true;}
+                    Assert(stillUnsafe &&
+                        pending.Snapshot().Accounts.Single(a=>a.Id=="OPEN")
+                            .Status==AccountStatus.Active,
+                        "unresolved reservation blocks archive even when counters show flat");
+                }
+                bool duplicate=false;
+                try { engine.MarkClosedMany(new[]{"PASS","PASS"}); }
+                catch(InvalidOperationException){duplicate=true;}
+                Assert(duplicate,
+                    "duplicate selections cannot produce double archive operations");
             }
         }
 
@@ -1181,6 +1248,7 @@ namespace PropRotation.Simulation
             TestSimulationAndLimits();
             TestHistoricalCsvReplay();
             TestAccountRegistrationAndArchive();
+            TestBatchArchiveLifecycleAndSafety();
             TestUnverifiedFirmProfiles();
             TestNeutralSignalAudit();
             TestExecutionProtectionLifecycle();
