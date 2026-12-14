@@ -9,11 +9,12 @@ Copy the files themselves, not the folder. Remove old duplicate
 
 ## Quick setup — local SIM rotation
 
-1. Open **New → F1 Manager → Accounts**.
-2. Choose a **Firm**, a readable **Saved template**, and **Evaluation/Funded**.
-3. Click **Select all local SIM accounts**, then
-   **Add selected accounts / approve eligible SIMs**.
-4. Open **Strategy** and choose **MNQ Four-Model (1-minute)**.
+1. Open **New → F1 Manager → Add Accounts**.
+2. Choose a **Firm**, a **Saved template**, and **Evaluation/Funded**.
+3. Search the scrollable directory or click **Select eligible SIMs**. Use
+   **Ctrl/Shift** for multiple accounts, then **Add / Resume Selected**.
+4. Use the **Accounts** tab to manage registered accounts. Open **Strategy**
+   and choose **MNQ Four-Model (1-minute)**.
    The manager displays the active contract automatically, using
    NinjaTrader's `GetNextExpiry` rollover calendar.
 5. Click the large **Start Trading** button at the top. That single
@@ -67,6 +68,31 @@ LOCAL NinjaTrader SIM account only (flat account, matching starting
 cash, conservative 10-MNQ-micro cap). Reference-mode trades are never
 proof of actual firm permissions or payable profit. No real or prop
 broker execution is enabled.
+
+### Scalable Add Accounts directory
+
+**Add Accounts** is a dedicated searchable NinjaTrader account directory,
+separate from the managed **Accounts** tab. It displays every broker-listed
+account plus any currently tracked account temporarily missing from NT8:
+**NT8 Account**, **Added?** (YES / NO / REMOVED), **F1 Status**
+(Active / Paused / PassedReview / Failed / PayoutReview), **Stage**,
+**Firm / Template**, **Connection**, **Positions**, **Orders**, and
+**Details / Next step**. Summary counts distinguish added, not added and
+previously removed accounts.
+
+The table has a **fixed-height vertical scrollbar**, horizontal scrolling,
+row virtualization, and preserved scroll/selection across routine five-second
+broker refreshes. Use **Search** and **Not added only** to reduce large lists.
+**Select eligible SIMs** selects only the currently visible broker-flat LOCAL
+SIM accounts that can be safely registered or resumed. A PASSED/FAILED
+account is not reopened as an evaluation. New registrations use the chosen
+firm template and stage; existing accounts retain their saved settings.
+No entry, exit, order, risk or strategy logic changes.
+
+**Native NT8 acceptance:** create many Sim### accounts, scroll the directory
+using the mouse wheel and scrollbar, filter for a name, verify YES/NO/REMOVED,
+bulk-select and add, verify managed accounts appear on Accounts, then confirm
+the position/order and connection fields update without losing scroll position.
 
 To pause an account, select its row and click **Pause**.
 To restore an eligible local SIM, click **Resume Selected**.
