@@ -572,6 +572,11 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBlock status = new TextBlock();
         private readonly TextBlock actionNotice = new TextBlock();
         private readonly TextBlock accountsSummary = new TextBlock();
+        private readonly TextBlock availableSummary = new TextBlock();
+        private readonly DataGrid availableAccountsGrid = new DataGrid();
+        private readonly TextBox availableSearch = Field("", 230);
+        private readonly CheckBox availableUnaddedOnly = new CheckBox();
+        private TabControl mainTabs;
         private readonly TextBlock rotationSummary = new TextBlock();
         private readonly TextBlock[] roiValues = new TextBlock[16];
         private readonly TextBlock roiBreakdown = new TextBlock();
@@ -583,7 +588,6 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBlock riskSummary = new TextBlock();
         private readonly TextBlock brokerNames = new TextBlock();
 
-        private readonly ListBox ntAccountChoices = new ListBox();
         private readonly ComboBox profileId = new ComboBox();
         private readonly ComboBox firmChoice = new ComboBox();
         private readonly TextBlock templateSummary = new TextBlock();
@@ -796,7 +800,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 tabTemplate));
             tabs.ItemContainerStyle = tabStyle;
             root.Children.Add(tabs);
+            mainTabs = tabs;
             tabs.Items.Add(PlainTab("Accounts", BuildAccounts()));
+            tabs.Items.Add(PlainTab("Add Accounts", BuildAvailableAccounts()));
             tabs.Items.Add(PlainTab("Strategy", BuildRotation()));
             tabs.Items.Add(PlainTab("Activity", BuildActivity()));
             tabs.Items.Add(PlainTab("ROI Tracker", BuildRoiTracker()));
@@ -806,6 +812,16 @@ namespace NinjaTrader.NinjaScript.AddOns
 
             StyleGrid(accountsGrid);
             ConfigureAccountColumns();
+            StyleGrid(availableAccountsGrid);
+            // The available-account table scrolls independently of its tab;
+            // a fixed viewport and virtualization support large account pools.
+            ScrollViewer.SetVerticalScrollBarVisibility(availableAccountsGrid,
+                ScrollBarVisibility.Visible);
+            ScrollViewer.SetHorizontalScrollBarVisibility(availableAccountsGrid,
+                ScrollBarVisibility.Auto);
+            availableAccountsGrid.EnableRowVirtualization = true;
+            availableAccountsGrid.EnableColumnVirtualization = true;
+            ScrollViewer.SetCanContentScroll(availableAccountsGrid,true);
             StyleGrid(reservationsGrid);
             StyleGrid(signalAuditGrid);
             StyleGrid(roiMonthlyGrid);
@@ -813,11 +829,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             StyleCombo(profileId);
             StyleCombo(accountStage);
             StyleCombo(managedStrategyChoice);
-            ntAccountChoices.Background = Palette("#25282C");
-            ntAccountChoices.Foreground = Palette("#F8FAFC");
-            ntAccountChoices.BorderBrush = Palette("#626970");
-            ntAccountChoices.FontSize = 14;
-            ntAccountChoices.Padding = new Thickness(6);
+            tabs.SelectionChanged += (sender,args) => {
+                if (args.Source == tabs && tabs.SelectedIndex == 1)
+                    RefreshAvailableAccounts();
+            };
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             timer.Tick += (sender, args) => {
                 Refresh();
