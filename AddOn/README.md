@@ -68,10 +68,18 @@ cash, conservative 10-MNQ-micro cap). Reference-mode trades are never
 proof of actual firm permissions or payable profit. No real or prop
 broker execution is enabled.
 
-To pause an account, select its row and click **Pause selected**.
-To restore an eligible local SIM, click **Approve / resume selected SIM**.
-To archive a flat account, use **Remove selected**. This keeps its audit
-history; the broker account remains in NinjaTrader.
+To pause an account, select its row and click **Pause**.
+To restore an eligible local SIM, click **Resume Selected**.
+To archive one or multiple accounts, select rows in the **Accounts** grid
+(**Ctrl+click** or **Shift+click** for several), then choose **Remove Selected**.
+A PASSED, FAILED, PAYOUT READY, or safely flat ACTIVE account can be archived
+**without manually pausing it**. F1 checks all selected accounts and asks for
+**one confirmation**; if any account has an open position, working order,
+unresolved trade reservation, reserved risk, or unavailable broker snapshot,
+**none** are removed. Resolve the named problem before retrying and never
+cancel live protective orders just to remove an account. This hides the
+accounts from active F1 rotation but preserves their account and trade
+history, pass/payout and ROI statistics; NinjaTrader broker accounts remain.
 
 The **Rotation** tab shows signals, assignments and completed trade
 status. **Settings → Advanced** contains less frequently needed risk
