@@ -258,15 +258,36 @@ In F1 Manager → Strategy, Feed shows bars checked and qualified signal counts.
 - **Unexpected crash during an open trade:** on a same-day restart, the manager can **re-adopt existing LOCAL SIM orders without placing any new orders**, but ONLY if the original filled entry, exact persisted broker stop/target IDs, OCO group, stop/target prices, full position quantity, original pre-entry cash and fresh account snapshot all agree. It then keeps supervising the original brackets and settles verified flat cash P&L. A disconnected SIM waits for a fresh snapshot; mismatches or foreign orders hard-stop and require operator review. Previously opened trades without the new durable identifiers/cash record cannot be automatically adopted.
 - **Normal NinjaTrader shutdown with an active SIM trade** still requests flatten and engages the hard stop. Do not intentionally close NinjaTrader with an open position expecting an unattended restart. A crash with a partial entry, missing protection, active foreign orders or uncertain fills is never assumed safe and will not re-submit stops or exits blindly.
 
-### Customizable Accounts columns
+### Configurable columns and persistent sorting (both account tabs)
 
-Right-click **any Accounts table column header → Columns…**. Check/uncheck columns to show or hide them. Drag column headers to change their order, and drag header edges to adjust widths. **Reset to Default** is available in the header menu and inside the Columns dialog. Optional fields include **Equity (NT8), Realized P/L, Unrealized P/L, Firm, Size, Eval progress, and Connection**; these are hidden by default to keep the grid compact. At least one column stays visible, and the existing graphite theme is unchanged.
+Both **Accounts** and **Add Accounts** support independent display preferences:
+- **Left-click any column header** to sort the *whole account list* by that parameter. Click it again to reverse ascending/descending. The chosen header and direction survive automatic five-second broker refreshes and reopening NinjaTrader. Cash, equity, P&L, remaining drawdown, winning days, position/order counts and progress sort numerically, not alphabetically.
+- **Right-click a header → Columns…** to show/hide fields. Drag headers to reorder; drag edges to resize; choose **Reset to Default** in the header menu or chooser to restore that tab's default layout. At least one column always stays visible. Add Accounts remains vertically and horizontally scrollable.
+- Available optional managed fields include **Equity (NT8), Realized P/L, Unrealized P/L, Firm, Size, Eval progress and Connection**.
 
-F1 Manager automatically saves these display preferences to
-`%LOCALAPPDATA%\\NinjaTrader 8\\FuturesPropManager\\accounts-grid-layout.xml`.
-The chosen order, visibility, and relative widths survive closing/reopening the manager and restarting NinjaTrader. The layout file is separate from `account-state.xml`, and editing it cannot change account balances, trading permissions, strategy, risk, or broker order state. Missing/corrupt layout files use built-in defaults without blocking trading. Newly added account columns default to visible.
+Settings live *outside trading state* at
+`%LOCALAPPDATA%\\NinjaTrader 8\\FuturesPropManager\\`:
+`accounts-grid-layout.xml`, `accounts-grid-sort.xml`,
+`add-accounts-grid-layout.xml` and `add-accounts-grid-sort.xml`.
+Missing/invalid files fall back safely to a default display and do not
+affect orders, risk, accounts or broker state. Existing v1 layout files remain
+readable, and Add Accounts retains pixel column widths for wide directories.
 
-**Install/test:** replace updated AddOn sources from `main`, press F5 in NinjaScript Editor and reopen F1 Manager. Right-click a header, hide two columns, reorder and resize another, close/reopen and confirm persistence. Reset to Default and confirm all fields reappear. The Windows CI smoke tests use mock WPF/NT8 objects; native NinjaTrader UI validation is still required.
+**Apply Template** is now **only in Add Accounts**, beside the Firm and
+Saved template pickers. Select **exactly one existing PAUSED account** in
+the Add Accounts directory and choose its new firm template; the engine
+still requires broker-flat LOCAL SIM verification and no previous trades.
+For other states, pause the account under Accounts first. Never apply
+a new template to a trading, passed, funded-payout-ready, failed or
+open-position account.
+
+**Native NT8 check:** replace updated AddOn sources from `main`, press F5
+and reopen F1 Manager. Verify each tab's independent Columns chooser,
+saved column order/visibility/width, numeric header sorts and persisted
+sort directions after broker refresh and after restart. Test changing a
+template only on a previously paused, never-traded flat SIM account.
+Windows CI smoke tests use API stubs; native NinjaTrader validation remains
+pending.
 
 ### Account Progress & simulator diagnostics
 
