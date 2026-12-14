@@ -440,7 +440,10 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             return grid.Columns.Select(c => new AccountGridColumnLayout {
                 Key = Convert.ToString(c.Header, CultureInfo.InvariantCulture),
-                Position = c.DisplayIndex,
+                // WPF can leave DisplayIndex=-1 until the grid is
+                // measured. Persist declaration order in that case.
+                Position = c.DisplayIndex >= 0 ?
+                    c.DisplayIndex : grid.Columns.IndexOf(c),
                 Visible = c.Visibility == Visibility.Visible,
                 Unit = c.Width.IsStar ? "Star" : "Pixel",
                 Weight = Math.Round(c.Width.IsStar ? c.Width.Value :
