@@ -75,10 +75,10 @@ broker execution is enabled.
 separate from the managed **Accounts** tab. It displays every broker-listed
 account plus any currently tracked account temporarily missing from NT8:
 **NT8 Account**, **Added?** (YES / NO / REMOVED), **F1 Status**
-(Active / Paused / PassedReview / Failed / PayoutReview), **Stage**,
-**Firm / Template**, **Connection**, **Positions**, **Orders**, and
-**Details / Next step**. Summary counts distinguish added, not added and
-previously removed accounts.
+(Active / Paused / Passed / Failed / Payout Ready), **Stage**,
+**Firm / Template**, **Connection**, **Provider**, **Cash**, **Equity**,
+**Positions**, **Orders**, and **Details / Next step**. Statuses are color-coded.
+Summary counts distinguish added, not added and previously removed accounts.
 
 The table has a **fixed-height vertical scrollbar**, horizontal scrolling,
 row virtualization, and preserved scroll/selection across routine five-second
