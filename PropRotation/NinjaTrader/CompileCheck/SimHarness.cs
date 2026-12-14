@@ -278,10 +278,11 @@ namespace PropRotation.CompileCheck
                     Verify(container != null,
                         "manager uses a standard WPF root container");
                     var tabs = container.Children.OfType<TabControl>().Single();
-                    string[] labels = { "Accounts", "Strategy", "Activity",
-                        "ROI Tracker", "Risk", "Templates" };
+                    string[] labels = { "Accounts", "Add Accounts",
+                        "Strategy", "Activity", "ROI Tracker", "Risk",
+                        "Templates" };
                     Verify(tabs.Items.Count == labels.Length,
-                        "simple workflow has six clearly named tabs");
+                        "managed and available accounts have separate named tabs");
                     for (int i=0; i<labels.Length; i++)
                     {
                         var page = tabs.Items[i] as TabItem;
@@ -300,6 +301,45 @@ namespace PropRotation.CompileCheck
                     }
                     var windowType = typeof(PropRotationManagerWindow);
                     var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+                    var available=(DataGrid)windowType.GetField(
+                        "availableAccountsGrid",flags).GetValue(window);
+                    Verify(available!=null &&
+                        available.SelectionMode==DataGridSelectionMode.Extended &&
+                        available.SelectionUnit==DataGridSelectionUnit.FullRow &&
+                        available.Height>=400 &&
+                        available.EnableRowVirtualization &&
+                        ScrollViewer.GetVerticalScrollBarVisibility(available)==
+                            ScrollBarVisibility.Visible &&
+                        ScrollViewer.GetHorizontalScrollBarVisibility(available)==
+                            ScrollBarVisibility.Auto,
+                        "available accounts have a bounded, genuinely scrollable "
+                        +"virtualized multi-select directory");
+                    Verify(available.Columns.Any(c=>
+                            Convert.ToString(c.Header)=="Added?") &&
+                        available.Columns.Any(c=>
+                            Convert.ToString(c.Header)=="Connection") &&
+                        available.Columns.Any(c=>
+                            Convert.ToString(c.Header)=="Details / Next step"),
+                        "directory exposes added, broker connection and eligibility details");
+                    tabs.SelectedIndex=1;
+                    Verify(available.Items.OfType<
+                        PropRotationManagerWindow.AvailableAccountRow>()
+                        .Any(row=>row.AccountName=="Sim101" &&
+                            row.AddedLabel=="NO" &&
+                            row.CanAddOrResume),
+                        "new tab lists connected, not-yet-added LOCAL SIM accounts");
+                    var search=(TextBox)windowType.GetField(
+                        "availableSearch",flags).GetValue(window);
+                    search.Text="Sim999";
+                    Verify(!available.Items.OfType<
+                        PropRotationManagerWindow.AvailableAccountRow>().Any(),
+                        "search filters accounts without enumerating an enormous list");
+                    search.Text="";
+                    Verify(available.Items.OfType<
+                        PropRotationManagerWindow.AvailableAccountRow>()
+                        .Any(row=>row.AccountName=="Sim101"),
+                        "clearing search restores the available accounts");
+                    tabs.SelectedIndex=0;
                     var grid=(DataGrid)windowType.GetField("accountsGrid",flags)
                         .GetValue(window);
                     Verify(grid.Columns.Any(c=>Convert.ToString(c.Header)=="DD left")
@@ -655,6 +695,74 @@ namespace PropRotation.CompileCheck
             snapshot.UnknownOrders=0;
             snapshot.PriceFeedConnected=false;
             Verify(left()=="—","disconnected price feed suppresses drawdown-left figure");
+        }
+
+        private static void TestAvailableAccountStatuses()
+        {
+            Type windowType=typeof(PropRotationManagerWindow);
+            var classify=windowType.GetMethod("DescribeAvailableAccount",
+                BindingFlags.NonPublic|BindingFlags.Static);
+            Verify(classify!=null,
+                "account directory uses broker-verified, testable status classification");
+            var profile=DefaultProfiles.LucidFlex25K();
+            var flat=new ObservedAccount {
+                CandidateLocalSim=true,SnapshotRead=true,
+                OrderFeedConnected=true,PriceFeedConnected=true,
+                Positions=0,WorkingOrders=0,UnknownOrders=0
+            };
+            Func<AccountRecord,AccountRecord,ObservedAccount,bool,
+                PropRotationManagerWindow.AvailableAccountRow> classifyRow=
+                (added,archived,broker,listed)=>
+                    (PropRotationManagerWindow.AvailableAccountRow)
+                    classify.Invoke(null,new object[]{
+                        "Simulated Data Feed :: Sim105",
+                        added,archived,profile,broker,listed
+                    });
+            var fresh=classifyRow(null,null,flat,true);
+            Verify(fresh.AddedLabel=="NO" && fresh.CanAddOrResume &&
+                fresh.StatusLabel=="Not added",
+                "eligible unregistered SIM is clearly marked not added");
+            var managed=new AccountRecord {
+                Status=PropRotation.Core.AccountStatus.Active,
+                Stage=AccountStage.Evaluation
+            };
+            var current=classifyRow(managed,null,flat,true);
+            Verify(current.AddedLabel=="YES" && !current.CanAddOrResume &&
+                current.StatusLabel=="Active",
+                "active F1-managed account is not mistaken for an unadded account");
+            managed.Status=PropRotation.Core.AccountStatus.PassedReview;
+            var passed=classifyRow(managed,null,flat,true);
+            Verify(passed.AddedLabel=="YES" &&
+                passed.StatusLabel=="PassedReview" &&
+                !passed.CanAddOrResume,
+                "passed accounts remain added and cannot be reapproved");
+            managed.Status=PropRotation.Core.AccountStatus.Paused;
+            var paused=classifyRow(managed,null,flat,true);
+            Verify(paused.AddedLabel=="YES" && paused.CanAddOrResume,
+                "paused, broker-flat LOCAL SIM is eligible for safe resume");
+            var archived=new AccountRecord {
+                Status=PropRotation.Core.AccountStatus.Closed,
+                Stage=AccountStage.Evaluation
+            };
+            var removed=classifyRow(null,archived,flat,true);
+            Verify(removed.AddedLabel=="REMOVED" && removed.CanAddOrResume,
+                "archived account is explicitly shown removed, not silently lost");
+            flat.WorkingOrders=2;
+            var exposure=classifyRow(null,null,flat,true);
+            Verify(!exposure.CanAddOrResume &&
+                exposure.Detail.Contains("protective orders"),
+                "working broker orders block account admission");
+            flat.WorkingOrders=0;
+            flat.SnapshotRead=false;
+            flat.Error="Price or order feed disconnected";
+            var offline=classifyRow(managed,null,flat,true);
+            Verify(!offline.CanAddOrResume &&
+                offline.ConnectionLabel=="DISCONNECTED",
+                "disconnected managed account stays visible with exact reason");
+            var absent=classifyRow(managed,null,new ObservedAccount(),false);
+            Verify(absent.AddedLabel=="YES" &&
+                absent.ConnectionLabel=="NOT LISTED",
+                "previously added account remains visible when missing from NT8 list");
         }
 
         private static void TestManagerOwnedChartlessSource()
@@ -1465,6 +1573,7 @@ namespace PropRotation.CompileCheck
                 CheckButtonContrast();
                 TestAccountGridLayoutPersistence();
                 CheckTemplatePicker();
+                TestAvailableAccountStatuses();
                 TestManagerOwnedChartlessSource();
                 TestAccountHealthDots();
                 TestIndependentLifecycleBadges();
