@@ -188,11 +188,26 @@ namespace NinjaTrader.NinjaScript.AddOns
                 session.ExitedContracts != 0 || session.Brackets.Count != 1)
                 return false;
             Bracket bracket=session.Brackets[0];
+            OrderAction expectedExit=session.Signal.Direction==TradeSide.Long ?
+                OrderAction.Sell : OrderAction.BuyToCover;
             if (bracket.Stop==null || bracket.Target==null ||
                 bracket.Stop.OrderId != session.Protection.StopOrderId ||
                 bracket.Target.OrderId != session.Protection.TargetOrderId ||
+                bracket.Stop.Name!="PR-STOP" || bracket.Target.Name!="PR-TARGET" ||
+                bracket.Stop.OrderType!=OrderType.StopMarket ||
+                bracket.Target.OrderType!=OrderType.Limit ||
+                bracket.Stop.OrderAction!=expectedExit ||
+                bracket.Target.OrderAction!=expectedExit ||
+                bracket.Stop.Quantity!=session.Reservation.Contracts ||
+                bracket.Target.Quantity!=session.Reservation.Contracts ||
+                !SameInstrument(bracket.Stop,session.Instrument.FullName) ||
+                !SameInstrument(bracket.Target,session.Instrument.FullName) ||
                 String.IsNullOrWhiteSpace(bracket.Stop.Oco) ||
-                bracket.Stop.Oco != bracket.Target.Oco)
+                bracket.Stop.Oco != bracket.Target.Oco ||
+                // A Filled exit is already in progress; broker position
+                // updates can lag callbacks. Never race it with a second Close.
+                bracket.Stop.OrderState==OrderState.Filled ||
+                bracket.Target.OrderState==OrderState.Filled)
                 return false;
 
             ObservedAccount snapshot=ReadOnlyAccountTelemetry.Snapshot(
