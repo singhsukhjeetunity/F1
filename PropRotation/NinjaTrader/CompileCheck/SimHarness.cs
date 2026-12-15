@@ -1527,7 +1527,8 @@ namespace PropRotation.CompileCheck
                 Verify(!sim.Armed && engine.Snapshot().GlobalKill &&
                     broker.Positions.Count==0 &&
                     broker.Orders.Count==original+1 &&
-                    broker.Orders.Count(o=>o.Name=="Close")==1,
+                    broker.Orders.Count(o=>o.Name=="Close")==1 &&
+                    broker.SimFlattenRequests==1,
                     "repeat watchdog ticks neither duplicate emergency Close nor rearm after hard stop");
             }
         }
@@ -1652,6 +1653,46 @@ namespace PropRotation.CompileCheck
                 sim.Tick();
                 Verify(engine.Snapshot().CompletedTrades==1,
                     "reconnected emergency Close settles exactly one verified trade");
+            }
+        }
+
+        private static void TestRejectedEmergencyFlattenRemainsManual()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim102");
+            Account.All.Add(broker);
+            DateTime now=RecoveryTestUtc();
+            using(var engine=new RotationEngine(
+                new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+            using(var sim=new PropRotationSimExecutor(engine,()=>now))
+            {
+                var rec=Register(engine,broker);
+                sim.RefreshBrokerStates();sim.Approve(rec.Id);sim.Arm();
+                sim.ReceiveSignal(Signal("sim102-close-reject",EasternDayFor(now)));
+                FullStubFill(broker);
+                var entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
+                var stop=broker.Orders.Single(o=>o.Name=="PR-STOP");
+                var target=broker.Orders.Single(o=>o.Name=="PR-TARGET");
+                broker.Positions.Add(new Position{
+                    Instrument=entry.Instrument,Quantity=entry.Quantity,
+                    MarketPosition=MarketPosition.Long
+                });
+                sim.Tick();
+                broker.SimFlattenRejected=true;
+                stop.OrderState=OrderState.Cancelled;
+                sim.Tick();
+                Verify(engine.Snapshot().GlobalKill && !sim.Armed &&
+                    broker.Positions.Count==1 &&
+                    target.OrderState==OrderState.Working &&
+                    broker.SimFlattenRequests==1 &&
+                    sim.LastMessage.Contains("MANUAL FLATTEN REQUIRED"),
+                    "broker rejection leaves hard stop, still-working target and explicit manual instruction");
+                for(int i=0;i<5;i++)sim.Tick();
+                Verify(broker.SimFlattenRequests==1 &&
+                    engine.Snapshot().CompletedTrades==0 &&
+                    engine.Snapshot().Reservations.Single().State==
+                        ReservationState.Uncertain,
+                    "rejected flatten is never blindly resubmitted or counted as a completed trade");
             }
         }
 
@@ -1951,6 +1992,7 @@ namespace PropRotation.CompileCheck
             TestUnexpectedStopLossWhileConnected();
             TestUnsafeOcoInventoryNeverBlindlyFlattens();
             TestBrokenOcoDisconnectedCannotSubmit();
+            TestRejectedEmergencyFlattenRemainsManual();
                 TestSim102DisconnectThenCutoff();
                 TestOpenSessionCrashAdoption();
                 TestRestartWaitingAndMismatchFailClosed();
