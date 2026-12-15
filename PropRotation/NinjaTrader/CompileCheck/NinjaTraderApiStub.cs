@@ -194,6 +194,8 @@ namespace NinjaTrader.Cbi
         public double SimEntryPrice { get; set; } = 20000;
         public double SimFlattenPrice { get; set; } = 20010;
         public bool SimFlattenWithoutOrder { get; set; } = false;
+        public bool SimFlattenRejected { get; set; } = false;
+        public int SimFlattenRequests { get; private set; }
         public double Get(AccountItem item, Currency currency)
         {
             return item == AccountItem.CashValue || item == AccountItem.NetLiquidation
@@ -222,6 +224,10 @@ namespace NinjaTrader.Cbi
         }
         public void Flatten(System.Collections.Generic.ICollection<Instrument> instruments)
         {
+            SimFlattenRequests++;
+            if (SimFlattenRejected)
+                throw new System.InvalidOperationException(
+                    "Simulated broker rejected emergency Flatten request");
             // NinjaTrader cancels the existing protective orders, then
             // reports a *new* market order/Execution with Name == "Close".
             // Simulate that sequence instead of mutating entry fills.
