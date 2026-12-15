@@ -1510,11 +1510,148 @@ namespace PropRotation.CompileCheck
                 int original=broker.Orders.Count;
                 sim.Tick();
                 Verify(engine.Snapshot().GlobalKill && !sim.Armed &&
-                    broker.Orders.Count==original &&
-                    broker.Positions.Count==1 &&
-                    target.OrderState==OrderState.Working &&
-                    engine.Snapshot().LastStopReason.Contains("cannot be verified"),
-                    "lost stop triggers hard safety latch and leaves surviving protection intact");
+                    broker.Positions.Count==0 &&
+                    broker.Orders.Count==original+1 &&
+                    target.OrderState==OrderState.Cancelled &&
+                    broker.Orders.Count(o=>o.Name=="Close" &&
+                        o.OrderState==OrderState.Filled)==1 &&
+                    engine.Snapshot().LastStopReason.Contains("BROKEN OCO"),
+                    "missing stop after reconnect triggers exactly ONE broker-verified emergency flatten");
+                sim.Tick();
+                Verify(sim.ActiveSessions==0 &&
+                    engine.Snapshot().Reservations.Single().State==
+                        ReservationState.Completed &&
+                    engine.Snapshot().CompletedTrades==1,
+                    "emergency flatten settles verified flat cash and original reservation");
+                for(int i=0;i<5;i++) sim.Tick();
+                Verify(!sim.Armed && engine.Snapshot().GlobalKill &&
+                    broker.Positions.Count==0 &&
+                    broker.Orders.Count==original+1 &&
+                    broker.Orders.Count(o=>o.Name=="Close")==1,
+                    "repeat watchdog ticks neither duplicate emergency Close nor rearm after hard stop");
+            }
+        }
+
+        private static void TestUnexpectedStopLossWhileConnected()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim102");
+            Account.All.Add(broker);
+            DateTime now=RecoveryTestUtc();
+            using(var engine=new RotationEngine(
+                new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+            using(var sim=new PropRotationSimExecutor(engine,()=>now))
+            {
+                var rec=Register(engine,broker);
+                sim.RefreshBrokerStates();
+                sim.Approve(rec.Id);
+                sim.Arm();
+                sim.ReceiveSignal(Signal("sim102-stop-cancel",EasternDayFor(now)));
+                FullStubFill(broker);
+                Order entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
+                Order stop=broker.Orders.Single(o=>o.Name=="PR-STOP");
+                broker.Positions.Add(new Position {
+                    Instrument=entry.Instrument,Quantity=entry.Quantity,
+                    MarketPosition=MarketPosition.Long
+                });
+                sim.Tick();
+                int before=broker.Orders.Count;
+                // Test lost broker callback: order state changes under us.
+                stop.OrderState=OrderState.Cancelled;
+                sim.Tick();
+                Verify(engine.Snapshot().GlobalKill && !sim.Armed &&
+                    broker.Positions.Count==0 &&
+                    broker.Orders.Count==before+1 &&
+                    broker.Orders.Count(o=>o.Name=="Close")==1,
+                    "lost stop detected by 2-second poll and exposed SIM auto-flattened");
+                sim.Tick();
+                Verify(engine.Snapshot().Reservations.Single().State==
+                    ReservationState.Completed,
+                    "emergency flattened trade is broker-flat and fully reconciled");
+            }
+        }
+
+        private static void TestUnsafeOcoInventoryNeverBlindlyFlattens()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim102");
+            Account.All.Add(broker);
+            DateTime now=RecoveryTestUtc();
+            using(var engine=new RotationEngine(
+                new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+            using(var sim=new PropRotationSimExecutor(engine,()=>now))
+            {
+                var rec=Register(engine,broker);
+                sim.RefreshBrokerStates();sim.Approve(rec.Id);sim.Arm();
+                sim.ReceiveSignal(Signal("sim102-foreign",EasternDayFor(now)));
+                FullStubFill(broker);
+                Order entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
+                Order stop=broker.Orders.Single(o=>o.Name=="PR-STOP");
+                broker.Positions.Add(new Position{
+                    Instrument=entry.Instrument,Quantity=entry.Quantity,
+                    MarketPosition=MarketPosition.Long
+                });
+                sim.Tick();
+                var foreign=new Order {
+                    Instrument=entry.Instrument,Name="NOT-F1",Quantity=1,
+                    OrderState=OrderState.Working,OrderType=OrderType.Limit,
+                    OrderAction=OrderAction.Sell
+                };
+                broker.Orders.Add(foreign);
+                stop.OrderState=OrderState.Cancelled;
+                int count=broker.Orders.Count;
+                sim.Tick();
+                Verify(engine.Snapshot().GlobalKill && !sim.Armed &&
+                    broker.Orders.Count==count &&
+                    broker.Positions.Count==1 && foreign.OrderState==
+                        OrderState.Working &&
+                    engine.Snapshot().LastStopReason.Contains("manual"),
+                    "foreign working broker order prevents blind flatten, blocks entries and warns operator");
+                for(int i=0;i<3;i++) sim.Tick();
+                Verify(broker.Orders.Count==count &&
+                    broker.Orders.Count(o=>o.Name=="Close")==0,
+                    "unsafe foreign exposure never creates duplicate or unowned Close");
+            }
+        }
+
+        private static void TestBrokenOcoDisconnectedCannotSubmit()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim102");
+            Account.All.Add(broker);
+            DateTime now=RecoveryTestUtc();
+            using(var engine=new RotationEngine(
+                new MemoryStore(DefaultProfiles.CreateSimulationDefaults())))
+            using(var sim=new PropRotationSimExecutor(engine,()=>now))
+            {
+                var rec=Register(engine,broker);
+                sim.RefreshBrokerStates();sim.Approve(rec.Id);sim.Arm();
+                sim.ReceiveSignal(Signal("sim102-disconnected-stop",EasternDayFor(now)));
+                FullStubFill(broker);
+                var entry=broker.Orders.Single(o=>o.Name.StartsWith("PR-ENTRY-"));
+                var stop=broker.Orders.Single(o=>o.Name=="PR-STOP");
+                broker.Positions.Add(new Position{
+                    Instrument=entry.Instrument,Quantity=entry.Quantity,
+                    MarketPosition=MarketPosition.Long
+                });
+                sim.Tick();
+                broker.Connection.Status=ConnectionStatus.Disconnected;
+                stop.OrderState=OrderState.Cancelled;
+                int count=broker.Orders.Count;
+                sim.Tick();
+                Verify(engine.Snapshot().GlobalKill && !sim.Armed &&
+                    broker.Positions.Count==1 && broker.Orders.Count==count,
+                    "disconnected account never receives invented emergency orders");
+                broker.Connection.Status=ConnectionStatus.Connected;
+                sim.Tick();
+                Verify(broker.Positions.Count==0 &&
+                    broker.Orders.Count(o=>o.Name=="Close" &&
+                        o.OrderState==OrderState.Filled)==1 &&
+                    engine.Snapshot().GlobalKill,
+                    "once reconnected, verified original open SIM position gets ONE controlled close");
+                sim.Tick();
+                Verify(engine.Snapshot().CompletedTrades==1,
+                    "reconnected emergency Close settles exactly one verified trade");
             }
         }
 
@@ -1811,6 +1948,9 @@ namespace PropRotation.CompileCheck
                 TestWatchdogAutoRecovery();
                 TestSim102ProtectedFeedInterruption();
                 TestSim102BrokenOcoAfterReconnect();
+            TestUnexpectedStopLossWhileConnected();
+            TestUnsafeOcoInventoryNeverBlindlyFlattens();
+            TestBrokenOcoDisconnectedCannotSubmit();
                 TestSim102DisconnectThenCutoff();
                 TestOpenSessionCrashAdoption();
                 TestRestartWaitingAndMismatchFailClosed();
