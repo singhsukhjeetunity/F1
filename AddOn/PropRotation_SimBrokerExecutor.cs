@@ -172,6 +172,87 @@ namespace NinjaTrader.NinjaScript.AddOns
             return true;
         }
 
+        // A missing/rejected original protective stop or target can expose
+        // an otherwise fully verified SIM position. If the broker is ONLINE,
+        // its fresh inventory proves exactly that owned position and ONLY the
+        // surviving original OCO orders, request one account-level Flatten.
+        // Do not synthesize a replacement stop, touch foreign orders or use
+        // stale/disconnected snapshots to infer an exit.
+        private bool TryFlattenVerifiedBrokenOco(TradeSession session,
+            string cause)
+        {
+            if (session.FlattenRequested) return true;
+            if (!IsLocalSim(session.Account) || session.FeedPaused ||
+                !session.Protection.Protected ||
+                session.Protection.FilledContracts != session.Reservation.Contracts ||
+                session.ExitedContracts != 0 || session.Brackets.Count != 1)
+                return false;
+            Bracket bracket=session.Brackets[0];
+            if (bracket.Stop==null || bracket.Target==null ||
+                bracket.Stop.OrderId != session.Protection.StopOrderId ||
+                bracket.Target.OrderId != session.Protection.TargetOrderId ||
+                String.IsNullOrWhiteSpace(bracket.Stop.Oco) ||
+                bracket.Stop.Oco != bracket.Target.Oco)
+                return false;
+
+            ObservedAccount snapshot=ReadOnlyAccountTelemetry.Snapshot(
+                ReadOnlyAccountTelemetry.Key(session.Account));
+            if (!snapshot.CandidateLocalSim || !snapshot.SnapshotRead ||
+                !snapshot.OrderFeedConnected || !snapshot.PriceFeedConnected ||
+                snapshot.CapturedUtc==default(DateTime) ||
+                (DateTime.UtcNow-snapshot.CapturedUtc).TotalSeconds>5 ||
+                snapshot.Positions!=1 || snapshot.UnknownOrders!=0 ||
+                snapshot.WorkingOrders>2)
+                return false;
+            Position[] positions;
+            Order[] working;
+            lock(session.Account.Positions)
+                positions=session.Account.Positions.Where(p=>
+                    p.MarketPosition!=MarketPosition.Flat && p.Quantity!=0)
+                    .ToArray();
+            lock(session.Account.Orders)
+                working=session.Account.Orders.Where(o=>!OrderTerminal(o))
+                    .ToArray();
+            if (positions.Length!=1 ||
+                positions[0].Quantity!=session.Reservation.Contracts ||
+                positions[0].MarketPosition!=
+                    (session.Signal.Direction==TradeSide.Long ?
+                        MarketPosition.Long : MarketPosition.Short) ||
+                !SameInstrument(positions[0],session.Instrument.FullName) ||
+                working.Length!=snapshot.WorkingOrders ||
+                working.Any(o=>(o!=bracket.Stop && o!=bracket.Target) ||
+                    !SameInstrument(o,session.Instrument.FullName)))
+                return false;
+            // A protective order MUST actually be missing. A foreign,
+            // duplicated or mutated original order is NOT an approved reason
+            // to flatten an exposure F1 cannot identify.
+            if (WorkingProtection(bracket.Stop) &&
+                WorkingProtection(bracket.Target))
+                return false;
+            if (working.Any(o=>o.OrderAction!=
+                (session.Signal.Direction==TradeSide.Long ?
+                    OrderAction.Sell : OrderAction.BuyToCover)))
+                return false;
+            RequestSimFlatten(session,"BROKEN OCO / VERIFIED SIM EXPOSURE: " +
+                session.Account.Name + " / " + cause +
+                ". Broker-confirmed emergency flatten of original " +
+                session.Instrument.FullName + " position; no replacement OCO.");
+            return true;
+        }
+
+        private void HandleBrokenOco(TradeSession session, string reason)
+        {
+            if (session.FlattenRequested) return;
+            // Do not issue any close while feed or inventory is uncertain.
+            // A hard-stop persists, but future reconciliation ticks can
+            // attempt a single emergency flatten once broker evidence returns.
+            if (!TryFlattenVerifiedBrokenOco(session,reason))
+                FailProtectedFeedRecheck(session,
+                    reason+"; unable to prove a safe emergency flatten. " +
+                    "Inspect NinjaTrader Positions / Orders. If exposed, " +
+                    "flatten the LOCAL SIM manually when connected.");
+        }
+
         private void FailProtectedFeedRecheck(TradeSession session,
             string reason)
         {
@@ -295,7 +376,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                         }
                         catch (Exception ex)
                         {
-                            FailProtectedFeedRecheck(session, ex.Message);
+                            session.FeedPaused=false;
+                            HandleBrokenOco(session,
+                                "Protected OCO changed after reconnect: "+
+                                ex.Message);
                             continue;
                         }
                     }
@@ -1069,7 +1153,17 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (!ours) continue;
                     bool protectionOrder = session.Brackets.Any(b =>
                         b.Stop == e.Order || b.Target == e.Order);
-                    if (e.OrderState == OrderState.Rejected ||
+                    if (protectionOrder &&
+                        (e.OrderState==OrderState.Rejected ||
+                         e.OrderState==OrderState.Unknown ||
+                         e.OrderState==OrderState.Cancelled) &&
+                        session.ExitedContracts <
+                            session.Protection.FilledContracts &&
+                        !session.FlattenRequested &&
+                        session.Protection.Protected)
+                        HandleBrokenOco(session,
+                            "Original "+e.Order.Name+" is "+e.OrderState);
+                    else if (e.OrderState == OrderState.Rejected ||
                         e.OrderState == OrderState.Unknown ||
                         (protectionOrder && e.OrderState == OrderState.Cancelled
                          && session.ExitedContracts < session.Protection.FilledContracts))
@@ -1163,10 +1257,25 @@ namespace NinjaTrader.NinjaScript.AddOns
                 try { VerifyAdoptedInventory(session); }
                 catch (Exception ex)
                 {
-                    RequestSimFlatten(session,
-                        "Restored bracket/position no longer matches: " + ex.Message);
+                    HandleBrokenOco(session,
+                        "Restored bracket/position no longer matches: " +
+                        ex.Message);
                     return;
                 }
+            }
+            // An accepted OCO can lose its stop/target at any time, even
+            // without a disconnect or order-update callback. Inspect its
+            // original order state on EVERY reconciliation tick.
+            if (!session.FlattenRequested &&
+                session.Protection.Protected &&
+                session.Protection.FilledContracts>0 &&
+                session.ExitedContracts==0 &&
+                session.Brackets.Count==1 &&
+                (!WorkingProtection(session.Brackets[0].Stop) ||
+                 !WorkingProtection(session.Brackets[0].Target)))
+            {
+                HandleBrokenOco(session,"Original protective order no longer working");
+                return;
             }
             if (!session.FlattenRequested && EasternClock() >= 155800)
             {
