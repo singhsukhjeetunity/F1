@@ -1,3 +1,16 @@
+## Milestone: read-only NT8 account discovery and bulk setup (2026-12-16)
+
+**Operator path:** Log in to your trading connections inside NinjaTrader. Open **F1 Manager → Add Accounts**. The account directory discovers NinjaTrader-listed accounts without separate eval credentials or an API picker. Select **Connection** (or All connections), choose a firm, saved plan and Evaluation/Funded stage, select any number of untracked accounts, and press **Add Selected (Disabled)**.
+
+- Connections only identify the account source. Each tracked account stores its own broker account key, firm/plan profile ID and stage in the existing durable engine state; firm rules do not come from connection names.
+- Grouped connection headings and a connection filter make accounts from two or more logins manageable. Unlisted persisted accounts remain visible as disconnected, not deleted.
+- Account registration always sets **Paused**, disables manual routing, clears broker reconciliation, sets micro capacity to zero and **never approves a SIM executor or transmits a prop order**. Start Trading remains blocked for real/eval providers. Previously tracked account profile/stage/activation are not overwritten by bulk onboarding.
+- When provider data cannot authenticate prop-firm drawdown, evaluation passing, payout completion or withdrawals, status stays unverified. Broker cash/equity is shown only when the snapshot is readable.
+- Same account display name on separate connections remains separate; renaming a non-SIM connection is not presumed to be the same provider account without explicit evidence. Persisted identity survives ordinary reconnect/restart if the NT8 connection/account key remains unchanged.
+- Test fixtures cover two accounts on one connection and two accounts on another, bulk stage selection, disabled-by-default registration, duplicate discovery prevention, no external orders, and state-store reopen. This test suite uses NT8 API shims and **is not live broker acceptance**.
+
+**VPS check:** Connect two NinjaTrader logins, open **Add Accounts**, choose each connection in the filter, select its accounts, assign firm/plan/stage, and click **Add Selected (Disabled)**. Restart NinjaTrader and confirm all accounts remain tracked/Paused with no new orders in Control Center → Orders.
+
 ## TradeHopper-inspired F1 interface (2026-12-16)
 
 The entire manager presentation has been reorganized, not merely augmented with a new tab. A dark left navigation rail and compact operations header replace the previous large horizontal tabs. Primary destinations are **Dashboard, Accounts, Add Accounts, Strategies, Trades & Activity, Performance, Risk & Sizing, Firm Templates**.
