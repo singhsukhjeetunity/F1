@@ -68,7 +68,8 @@ jobs:
           Copy-Item "AddOn/README.md" "$root/AddOn/README.md"
           $strategyCount = @(Get-ChildItem "$root/Strategy" -Filter "*.cs").Count
           $addOnCount = @(Get-ChildItem "$root/AddOn" -Filter "*.cs").Count
-          if ($strategyCount -ne 2 -or $addOnCount -ne 12) {
+          $expectedAddOnCount = @(Get-ChildItem "AddOn" -Filter "*.cs").Count
+          if ($strategyCount -ne 2 -or $addOnCount -ne $expectedAddOnCount -or $addOnCount -lt 12) {
             throw "Installation package incomplete: Strategy=$strategyCount AddOn=$addOnCount"
           }
       - name: Publish one-click-download source install files
