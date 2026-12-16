@@ -354,6 +354,8 @@ namespace PropRotation.CompileCheck
                     Verify(!hasAction(managedPage,"Apply Template") &&
                         hasAction(addPage,"Apply Template"),
                         "Apply Template appears ONLY in Add Accounts beside its firm picker");
+                    Verify(hasAction(managedPage,"Reconcile Withdrawal"),
+                        "funded broker cash adjustment is reviewable from Accounts without state file edits");
                     var addHeader=available.ColumnHeaderStyle.Setters
                         .OfType<Setter>().FirstOrDefault(x=>
                             x.Property==FrameworkElement.ContextMenuProperty);
@@ -682,6 +684,73 @@ namespace PropRotation.CompileCheck
             method.Invoke(null,args);
             Verify(((string)args[3]).Contains("FAILED"),
                 "failed SIM has distinct red lifecycle status");
+        }
+
+        private static void TestFundedWithdrawalViaBrokerStub()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim108");
+            broker.Cash=27000;
+            Account.All.Add(broker);
+            DateTime now=DateTime.UtcNow;
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            var a=new AccountRecord {
+                Id="withdrawal-nt8-108",
+                BrokerAccountId=ReadOnlyAccountTelemetry.Key(broker),
+                ProfileId=DefaultProfiles.LucidFlex25K().Id,
+                Stage=AccountStage.Funded,
+                Status=PropRotation.Core.AccountStatus.PayoutReview,
+                InitialBalance=25000m, Balance=27000m, Equity=27000m,
+                LastObservedLocalSimCash=27000m,
+                LocalSimDayOpeningCash=27000m,
+                LastBrokerUpdateUtc=now.AddSeconds(-1),
+                DrawdownFloor=25100m,
+                RealizedPnl=2000m,
+                PayoutCycleProfit=2000m,
+                PayoutCycleQualifyingDays=5,
+                WithdrawableProfit=1000m,
+                TradingDay=EasternDay(),
+                LocalSimApproved=true,
+                BrokerConnected=true,BrokerReconciled=true,
+                BrokerDataAuthoritative=true
+            };
+            state.Accounts.Add(a);
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            using(var sim=new PropRotationSimExecutor(engine))
+            {
+                sim.RefreshBrokerStates();
+                Verify(!engine.Snapshot().Accounts.Single()
+                    .WithdrawalReviewRequired,
+                    "unchanged broker cash does not invent a payout event");
+                // External broker cash reduction, no F1 orders/trades.
+                broker.Cash=26000;
+                sim.RefreshBrokerStates();
+                var pending=engine.Snapshot().Accounts.Single();
+                Verify(pending.WithdrawalReviewRequired &&
+                    pending.Status==PropRotation.Core.AccountStatus.Paused &&
+                    !pending.BrokerReconciled &&
+                    pending.WatchdogIsolated &&
+                    pending.RealizedPnl==2000m,
+                    "cash decrease triggers account-local quarantine, not false trading loss");
+                decimal reconciled=sim.ConfirmReviewedSimWithdrawal(a.Id);
+                var after=engine.Snapshot();
+                Verify(reconciled==1000m &&
+                    !after.Accounts.Single().WithdrawalReviewRequired &&
+                    !after.Accounts.Single().WatchdogIsolated &&
+                    after.Accounts.Single().RealizedPnl==2000m &&
+                    after.Accounts.Single().DailyPnl==0m,
+                    "fresh NT8 Cbi CashValue approves payout without changing strategy PnL");
+                Verify(after.SimPayoutLedger.Count==1 &&
+                    after.CompletedPayoutCycles==1 &&
+                    after.Accounts.Single().Status==
+                        PropRotation.Core.AccountStatus.Paused,
+                    "confirmed payout records once and remains paused until manual resume");
+                sim.RefreshBrokerStates();
+                Verify(engine.Snapshot().CompletedPayoutCycles==1 &&
+                    engine.Snapshot().Accounts.Single().RealizedPnl==2000m,
+                    "later broker polls do not duplicate the payout");
+            }
+            Account.All.Clear();
         }
 
         private static void TestDrawdownAndFundedDaysColumns()
@@ -1982,6 +2051,7 @@ namespace PropRotation.CompileCheck
                 TestAccountHealthDots();
                 TestIndependentLifecycleBadges();
                 TestDrawdownAndFundedDaysColumns();
+                TestFundedWithdrawalViaBrokerStub();
                 TestReferenceSim103AndTemplateEdit();
                 TestHistoricalFlatRecovery();
                 TestSameDayReviewedFlatAfterShutdown();
