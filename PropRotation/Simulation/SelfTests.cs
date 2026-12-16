@@ -1767,6 +1767,47 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestManualPostPayoutRiskReviewGuard()
+        {
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            DateTime now=DateTime.UtcNow;
+            var funded=FundedWithdrawalTestAccount(
+                "POST-PAYOUT-FLOOR",now,26500m);
+            funded.Status=AccountStatus.Paused;
+            funded.WithdrawalReviewRequired=false;
+            funded.PostWithdrawalRiskReviewRequired=true;
+            funded.Balance=26000m;
+            funded.Equity=26000m;
+            state.Accounts.Add(funded);
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                bool denied=false;
+                try { engine.ResolvePostPayoutRiskReview(funded.Id,
+                    FundedCashSnapshot(funded,26000m,DateTime.UtcNow),
+                    DateTime.UtcNow); }
+                catch(InvalidOperationException){denied=true;}
+                Assert(denied && engine.Snapshot().Accounts.Single()
+                    .PostWithdrawalRiskReviewRequired,
+                    "operator cannot waive locked floor while broker cash "
+                    +"is below that floor");
+            }
+            funded.Balance=26700m;
+            funded.Equity=26700m;
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                engine.ResolvePostPayoutRiskReview(funded.Id,
+                    FundedCashSnapshot(funded,26700m,DateTime.UtcNow),
+                    DateTime.UtcNow);
+                var cleared=engine.Snapshot().Accounts.Single();
+                Assert(!cleared.PostWithdrawalRiskReviewRequired &&
+                    cleared.Status==AccountStatus.Paused &&
+                    !cleared.ManuallyEnabled &&
+                    cleared.DrawdownFloor==26500m,
+                    "fresh broker cash ABOVE same firm floor clears only "
+                    +"the SIM risk review, never auto-resumes or lowers floor");
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -1791,6 +1832,7 @@ namespace PropRotation.Simulation
             TestDistinctFundedPromotionAndRoiLink();
             TestPersistedDailyDedupeCompactionAndScale();
             TestLegacyDedupeMigrationAndArchivedRisk();
+            TestManualPostPayoutRiskReviewGuard();
             TestSimulationAndLimits();
             TestHistoricalCsvReplay();
             TestAccountRegistrationAndArchive();
