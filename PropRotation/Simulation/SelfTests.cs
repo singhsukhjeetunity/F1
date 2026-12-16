@@ -1852,7 +1852,9 @@ namespace PropRotation.Simulation
                 RouteDecision routed=engine.Route(signal);
                 Assert(routed.Accepted && routed.AccountId==good.Id,
                     "healthy account can receive next signal after "
-                    +"another broker-flat account fails evaluation");
+                    +"another broker-flat account fails evaluation; route="+
+                    routed.Reason+" / armed="+engine.SimulationArmed+
+                    " / kill="+engine.Snapshot().GlobalKill);
             }
             var unresolved=DefaultProfiles.CreateSimulationDefaults();
             failed=Account("OPEN-BREACHED",balance:24400m,floor:24500m);
