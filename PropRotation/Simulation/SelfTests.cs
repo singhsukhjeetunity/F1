@@ -1689,12 +1689,16 @@ namespace PropRotation.Simulation
                 a.TradingDay="2026-06-01";
                 state.Accounts.Add(a);
             }
-            state.Reservations.Add(new Reservation {
-                Id="historical-retained",
-                AccountId="SCALE-0",TradingDay="2026-06-01",
-                State=ReservationState.Completed,VerifiedLocalSimPnl=true,
-                VerifiedLocalSimNetPnl=25m
-            });
+            for(int i=0;i<2000;i++)
+                state.Reservations.Add(new Reservation {
+                    Id="historical-retained-"+i,
+                    AccountId="SCALE-"+(i%250),
+                    TradingDay="2026-06-01",
+                    State=ReservationState.Completed,
+                    VerifiedLocalSimPnl=true,
+                    VerifiedLocalSimNetPnl=i==0?25m:1m
+                });
+            var perf=System.Diagnostics.Stopwatch.StartNew();
             using(var engine=new RotationEngine(new MemoryStore(state)))
             {
                 engine.BeginLocalSimulationDay("2026-06-02",Day1.AddDays(1));
@@ -1702,19 +1706,24 @@ namespace PropRotation.Simulation
                 Assert(next.SeenSignalIds.Count==0 &&
                     next.SeenSignalDay=="2026-06-02" &&
                     next.Accounts.Count==250 &&
-                    next.Reservations.Count==1 &&
-                    next.Reservations.Single().VerifiedLocalSimNetPnl==25m,
+                    next.Reservations.Count==2000 &&
+                    next.Reservations[0].VerifiedLocalSimNetPnl==25m &&
+                    SimRoiCalculator.FromState(next).VerifiedTrades==2000,
                     "250-account day rollover compacts 4k obsolete dedupe "
-                    +"IDs without losing any reservation or ROI history");
+                    +"IDs without losing 2k verified trade/ROI records");
                 for(int i=0;i<3;i++)
                 {
                     var copy=StateCodec.Copy(engine.Snapshot());
                     Assert(copy.Accounts.Count==250 &&
-                        copy.Reservations.Count==1 &&
+                        copy.Reservations.Count==2000 &&
                         copy.SeenSignalDay=="2026-06-02",
                         "large durable account snapshot deep-copy stays consistent");
                 }
             }
+            perf.Stop();
+            Console.WriteLine("STRESS PASS: 250 accounts / 2000 historical "
+                +"verified trades / 4000 old signal IDs in "+
+                perf.ElapsedMilliseconds+"ms (CI test stub, not VPS).");
         }
 
         private static void TestLegacyDedupeMigrationAndArchivedRisk()
