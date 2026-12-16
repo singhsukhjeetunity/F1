@@ -309,6 +309,9 @@ namespace PropRotation.Core
         public decimal Budget { get; set; }
         public decimal StopPoints { get; set; }
         public decimal TargetPoints { get; set; }
+        // Restore the original strategy commission assumption when a
+        // protected session is adopted after process restart.
+        public decimal RoundTripCommissionPerContract { get; set; }
         public decimal FilledQuantity { get; set; }
         public string BrokerOrderId { get; set; }
         // Populated ONLY after verified broker-flat + terminal protective OCO
