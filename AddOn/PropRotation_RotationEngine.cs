@@ -665,9 +665,30 @@ namespace PropRotation.Core
                 }
                 else if (a.Equity <= a.DrawdownFloor)
                 {
-                    a.Status = AccountStatus.Failed;
-                    a.ManuallyEnabled = false;
-                    runtimeArmed = false;
+                    a.Status=AccountStatus.Failed;
+                    a.ManuallyEnabled=false;
+                    if(!flat || !noUnsettled)
+                    {
+                        // A failed account with exposure is a GLOBAL
+                        // safety hazard. Do not let auto-run rearm it.
+                        runtimeArmed=false;
+                        draft.GlobalKill=true;
+                        if(String.IsNullOrWhiteSpace(draft.LastStopReason))
+                        {
+                            draft.LastStopReason="HARD STOP: funded/eval "
+                                +"drawdown breached with unresolved "
+                                +"SIM broker orders or position on "+
+                                a.BrokerAccountId;
+                            draft.LastStopUtc=snap.AsOfUtc;
+                        }
+                    }
+                    else
+                    {
+                        // A verified-flat FAILED account is removed from
+                        // rotation; it must NOT unnecessarily stop the
+                        // other healthy managed SIM accounts.
+                        a.WatchdogIsolated=true;
+                    }
                 }
                 else if (snap.Positions == 0 && snap.WorkingOrders == 0 &&
                     !draft.Reservations.Any(r => r.AccountId == a.Id &&
