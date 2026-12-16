@@ -1454,7 +1454,7 @@ namespace PropRotation.Core
                 FirmProfile p=AccountRules.ProfileFor(draft,source);
                 if(source.Stage!=AccountStage.Evaluation ||
                     source.Status!=AccountStatus.PassedReview ||
-                    !source.EverPassedEvaluation || p==null ||
+                    p==null ||
                     source.OpenPositions!=0 || source.WorkingOrders!=0 ||
                     source.ReservedWorstCaseLoss!=0m ||
                     draft.Reservations.Any(z=>z.AccountId==passedId &&
@@ -1493,6 +1493,7 @@ namespace PropRotation.Core
                         fp.Firm==p.Firm))>=p.MaxFirmAccounts)
                     throw new InvalidOperationException(
                         "Firm total account capacity reached.");
+                source.EverPassedEvaluation=true; // legacy passed SIM
                 var aNew=new AccountRecord {
                     Id="FUNDED-"+Guid.NewGuid().ToString("N"),
                     BrokerAccountId=fundedBroker.AccountId,
@@ -1534,6 +1535,11 @@ namespace PropRotation.Core
                 if (a.Status != AccountStatus.PassedReview ||
                     p == null || !AccountRules.CanPassEvaluation(a, p))
                     throw new InvalidOperationException("Not a verified passed evaluation");
+                if(a.LocalSimApproved)
+                    throw new InvalidOperationException(
+                        "Do not reset a real LOCAL SIM broker identity in "
+                        +"place. Link a separate funded Sim### account through "
+                        +"F1 Manager instead.");
                 int funded = draft.Accounts.Count(x =>
                     x.Stage == AccountStage.Funded && x.Status != AccountStatus.Closed
                     && x.Status != AccountStatus.Failed
