@@ -14,6 +14,34 @@ namespace PropRotation.Core
     public enum RiskQueue { Parked, Recovery, Normal }
     public enum ReservationState { Reserved, Submitted, PartiallyFilled, Filled, Completed, Cancelled, Uncertain, RecoveredFlat }
 
+    // NinjaTrader can change the market-data connection DISPLAY name
+    // without changing a LOCAL Sim### brokerage account. Trading-day caps
+    // and archived cash-review locks attach to the stable Sim### identity.
+    // Non-simulator names remain strict/exact.
+    public static class BrokerIdentity
+    {
+        public static string Canonical(string key)
+        {
+            if(String.IsNullOrWhiteSpace(key)) return key??"";
+            int sep=key.LastIndexOf(" :: ",StringComparison.Ordinal);
+            if(sep<0) return key;
+            string name=key.Substring(sep+4).Trim();
+            if(name.Length<6 || name.Length>40 ||
+                !name.StartsWith("Sim",StringComparison.OrdinalIgnoreCase) ||
+                !name.Substring(3).All(ch=>ch>='0' && ch<='9'))
+                return key;
+            return "LOCAL-SIM::"+name.ToUpperInvariant();
+        }
+
+        public static bool Same(string first,string second)
+        {
+            return String.Equals(first,second,StringComparison.Ordinal) ||
+                (first!=null && second!=null &&
+                String.Equals(Canonical(first),Canonical(second),
+                    StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
     // Signed operator checklist referencing provider documentation. This
     // is evidence of MANUAL review, never a claim of online verification or
     // broker authorization. Real execution still requires separate checks.
