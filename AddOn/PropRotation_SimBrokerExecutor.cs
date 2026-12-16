@@ -508,6 +508,42 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        public decimal ConfirmReviewedSimWithdrawal(string managerAccountId)
+        {
+            lock (gate)
+            {
+                if (disposed)
+                    throw new ObjectDisposedException("SimExecutor");
+                if (String.IsNullOrWhiteSpace(managerAccountId))
+                    throw new InvalidOperationException(
+                        "Select exactly one paused funded SIM account.");
+                AccountRecord a=engine.Snapshot().Accounts.FirstOrDefault(
+                    x=>x.Id==managerAccountId);
+                if (a==null || !a.WithdrawalReviewRequired)
+                    throw new InvalidOperationException(
+                        "No pending cash withdrawal for this account. "
+                        +"Only a fresh unexplained broker cash reduction "
+                        +"can be manually reconciled.");
+                if (sessions.ContainsKey(managerAccountId))
+                    throw new InvalidOperationException(
+                        "An F1 managed position is still open. Let the "
+                        +"broker position and original OCO settle before "
+                        +"confirming a withdrawal.");
+                Account broker=FindAccount(a.BrokerAccountId);
+                if (!IsLocalSim(broker))
+                    throw new InvalidOperationException(
+                        "LOCAL NinjaTrader SIM accounts only; live "
+                        +"prop payout verification is not supported.");
+                LocalSimulationSnapshot fresh=SnapshotFor(broker);
+                decimal gross=engine.ConfirmObservedSimWithdrawal(
+                    managerAccountId,fresh,DateTime.UtcNow);
+                LastMessage="SIM withdrawal reconciled: "+
+                    a.BrokerAccountId+" / "+gross.ToString("C2")+
+                    ". No trading loss credited; remains PAUSED.";
+                return gross;
+            }
+        }
+
         public void Approve(string managerAccountId)
         {
             lock (gate)
