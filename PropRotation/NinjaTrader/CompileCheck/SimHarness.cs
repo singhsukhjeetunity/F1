@@ -686,6 +686,59 @@ namespace PropRotation.CompileCheck
                 "failed SIM has distinct red lifecycle status");
         }
 
+        private static void TestCashInjectionDuringTradeCannotCountAsPnL()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim118");
+            Account.All.Add(broker);
+            DateTime now=RecoveryTestUtc();
+            using(var engine=new RotationEngine(new MemoryStore(
+                DefaultProfiles.CreateSimulationDefaults())))
+            using(var sim=new PropRotationSimExecutor(engine,()=>now))
+            {
+                AccountRecord rec=Register(engine,broker);
+                sim.RefreshBrokerStates();
+                sim.Approve(rec.Id);
+                sim.Arm();
+                sim.ReceiveSignal(Signal("cash-injected-during-trade",
+                    EasternDayFor(now)));
+                FullStubFill(broker);
+                Order entry=broker.Orders.Single(o=>
+                    o.Name.StartsWith("PR-ENTRY-"));
+                Order target=broker.Orders.Single(o=>
+                    o.Name=="PR-TARGET");
+                Order stop=broker.Orders.Single(o=>o.Name=="PR-STOP");
+                broker.Positions.Add(new Position {
+                    Instrument=entry.Instrument,Quantity=entry.Quantity,
+                    MarketPosition=MarketPosition.Long
+                });
+                sim.Tick();
+                broker.SimFill(target,entry.Quantity,target.LimitPrice);
+                stop.OrderState=OrderState.Cancelled;
+                broker.Positions.Clear();
+                double tradeGross=(target.LimitPrice-20000d) *
+                    entry.Quantity*2d;
+                broker.Cash+=tradeGross+1500d; // unrelated cash credit
+                int count=broker.Orders.Count;
+                sim.Tick();
+                EngineState blocked=engine.Snapshot();
+                Verify(blocked.GlobalKill && !sim.Armed &&
+                    blocked.CompletedTrades==0 &&
+                    blocked.Reservations.Single().State==
+                        ReservationState.Uncertain &&
+                    !blocked.Reservations.Single().VerifiedLocalSimPnl &&
+                    broker.Orders.Count==count &&
+                    blocked.LastStopReason.Contains("cash"),
+                    "external $1500 credit during protected trade cannot "
+                    +"be counted as verified net PnL, ROI or eval progress");
+                for(int i=0;i<3;i++)sim.Tick();
+                Verify(engine.Snapshot().CompletedTrades==0 &&
+                    broker.Orders.Count(o=>o.Name=="Close")==0,
+                    "cash mismatch does not invent a replacement order "
+                    +"or clear its uncertain reservation");
+            }
+        }
+
         private static void TestFundedWithdrawalViaBrokerStub()
         {
             Account.All.Clear();
@@ -2052,6 +2105,7 @@ namespace PropRotation.CompileCheck
                 TestIndependentLifecycleBadges();
                 TestDrawdownAndFundedDaysColumns();
                 TestFundedWithdrawalViaBrokerStub();
+                TestCashInjectionDuringTradeCannotCountAsPnL();
                 TestReferenceSim103AndTemplateEdit();
                 TestHistoricalFlatRecovery();
                 TestSameDayReviewedFlatAfterShutdown();
