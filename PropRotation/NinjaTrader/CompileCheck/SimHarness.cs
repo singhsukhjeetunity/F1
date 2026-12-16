@@ -688,6 +688,8 @@ namespace PropRotation.CompileCheck
 
         private static void TestCashInjectionDuringTradeCannotCountAsPnL()
         {
+            foreach(double outsideCash in new[] {1500d,-1500d})
+            {
             Account.All.Clear();
             Account broker=CreateSim("Sim118");
             Account.All.Add(broker);
@@ -718,7 +720,7 @@ namespace PropRotation.CompileCheck
                 broker.Positions.Clear();
                 double tradeGross=(target.LimitPrice-20000d) *
                     entry.Quantity*2d;
-                broker.Cash+=tradeGross+1500d; // unrelated cash credit
+                broker.Cash+=tradeGross+outsideCash; // unrelated credit/debit
                 int count=broker.Orders.Count;
                 sim.Tick();
                 EngineState blocked=engine.Snapshot();
@@ -729,13 +731,14 @@ namespace PropRotation.CompileCheck
                     !blocked.Reservations.Single().VerifiedLocalSimPnl &&
                     broker.Orders.Count==count &&
                     blocked.LastStopReason.Contains("cash"),
-                    "external $1500 credit during protected trade cannot "
-                    +"be counted as verified net PnL, ROI or eval progress");
+                    "external +/-$1500 cash change during protected trade "
+                    +"cannot be verified as net PnL, ROI or eval progress");
                 for(int i=0;i<3;i++)sim.Tick();
                 Verify(engine.Snapshot().CompletedTrades==0 &&
                     broker.Orders.Count(o=>o.Name=="Close")==0,
                     "cash mismatch does not invent a replacement order "
                     +"or clear its uncertain reservation");
+            }
             }
         }
 
