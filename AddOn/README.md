@@ -434,7 +434,7 @@ Normal NinjaTrader **Close** requests an account Flatten and latches hard STOP w
 ### Install and verify
 
 1. Close NinjaTrader 8; back up the existing `Documents\\NinjaTrader 8\\bin\\Custom\\AddOns` F1 files and the manager account-state XML under the NinjaTrader LocalAppData FuturesPropManager folder.
-2. Download `main` as ZIP; copy the twelve updated `AddOn/*.cs` files into NinjaTrader 8's AddOns directory. Replace older F1 files; do not create duplicates.
+2. Download `main` as ZIP; copy all updated `AddOn/*.cs` files into NinjaTrader 8's AddOns directory. Replace older F1 files; do not create duplicates.
 3. Open NinjaTrader 8 > New > NinjaScript Editor > F5. Resolve any errors before enabling any accounts, then restart NinjaTrader.
 4. With two locally simulated accounts connected and flat, select **Start Trading** in **F1 Manager**. Observe **Strategy > Feed / Watchdog / Broker** and the colored status under Start.
 5. Test a data interruption and reconnection while flat, then a manual Stop. The transient fault should recover; manual Stop must stay stopped. Verify that existing protective orders and the daily trade cap remain intact.
