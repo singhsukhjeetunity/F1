@@ -643,8 +643,11 @@ namespace PropRotation.Core
                     throw new InvalidOperationException("Local simulation only");
                 var draft = StateCodec.Copy(state);
                 AccountRecord a = Find(draft, accountId);
-                if (approved && (!a.BrokerReconciled || !a.BrokerDataAuthoritative
-                    || a.OpenPositions != 0 || a.WorkingOrders != 0
+                if (approved && (a.WithdrawalReviewRequired ||
+                    a.PostWithdrawalRiskReviewRequired ||
+                    !a.BrokerReconciled || !a.BrokerDataAuthoritative
+                    || a.Equity<=a.DrawdownFloor ||
+                    a.OpenPositions != 0 || a.WorkingOrders != 0
                     || a.Status == AccountStatus.Closed || a.Status == AccountStatus.Failed
                     || a.Status == AccountStatus.PassedReview
                     || a.Status == AccountStatus.PayoutReview
@@ -756,7 +759,9 @@ namespace PropRotation.Core
             {
                 var draft = StateCodec.Copy(state);
                 AccountRecord a = Find(draft, accountId);
-                if (!paused && (a.Status == AccountStatus.Failed ||
+                if (!paused && (a.WithdrawalReviewRequired ||
+                    a.PostWithdrawalRiskReviewRequired ||
+                    a.Status == AccountStatus.Failed ||
                     a.Status == AccountStatus.Closed ||
                     a.Status == AccountStatus.PassedReview ||
                     a.Status == AccountStatus.PayoutReview))
