@@ -486,6 +486,205 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static LocalSimulationSnapshot FundedCashSnapshot(
+            AccountRecord account, decimal cash, DateTime now)
+        {
+            return new LocalSimulationSnapshot {
+                AccountId=account.BrokerAccountId,AsOfUtc=now,
+                Connected=true,Complete=true,LocalSimulatorVerified=true,
+                Cash=cash,Equity=cash,Positions=0,WorkingOrders=0,
+                UnknownOrders=0,PositionSide=TradeSide.Flat
+            };
+        }
+
+        private static AccountRecord FundedWithdrawalTestAccount(
+            string id, DateTime now, decimal floor=25100m)
+        {
+            var a=Account(id,AccountStage.Funded,27000m,floor);
+            a.TradingDay=now.ToString("yyyy-MM-dd");
+            a.LastBrokerUpdateUtc=now.AddSeconds(-1);
+            a.LastObservedLocalSimCash=27000m;
+            a.LocalSimDayOpeningCash=27000m;
+            a.RealizedPnl=2000m;
+            a.PayoutCycleProfit=2000m;
+            a.WithdrawableProfit=1000m;
+            a.PayoutCycleQualifyingDays=5;
+            a.Status=AccountStatus.PayoutReview;
+            a.ManuallyEnabled=false;
+            a.LocalSimApproved=true;
+            a.BrokerConnected=true;
+            a.BrokerReconciled=true;
+            a.BrokerDataAuthoritative=true;
+            return a;
+        }
+
+        private static void TestBrokerCashWithdrawalReview()
+        {
+            DateTime now=DateTime.UtcNow;
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            var a=FundedWithdrawalTestAccount("BROKER-PAYOUT",now);
+            state.Accounts.Add(a);
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                // A previously reviewed payout is a modeled deduction, NOT
+                // proof that NinjaTrader has changed its broker CashValue.
+                decimal net=engine.RecordReviewedPayout(a.Id,1000m,now);
+                Assert(net==900m && engine.Snapshot().CompletedPayoutCycles==1,
+                    "reviewed SIM payout creates exactly one synthetic ledger entry");
+                engine.ReconcileLocalSim(FundedCashSnapshot(a,27000m,
+                    DateTime.UtcNow));
+                Assert(!engine.Snapshot().Accounts.Single().WithdrawalReviewRequired &&
+                    engine.Snapshot().Accounts.Single().Balance==27000m,
+                    "broker cash remains authoritative while the virtual payout has not posted");
+                engine.ReconcileLocalSim(FundedCashSnapshot(a,26000m,
+                    DateTime.UtcNow));
+                var pending=engine.Snapshot().Accounts.Single();
+                Assert(pending.WithdrawalReviewRequired &&
+                    pending.Status==AccountStatus.Paused &&
+                    !pending.ManuallyEnabled && !pending.BrokerReconciled &&
+                    pending.Balance==26000m &&
+                    pending.RealizedPnl==2000m && pending.DailyPnl==0m,
+                    "external cash drop quarantined without fake loss or premature FAILED outcome");
+                Assert(engine.Snapshot().CompletedPayoutCycles==1 &&
+                    engine.Snapshot().CompletedTrades==0,
+                    "cash change alone creates no trading execution or second payout");
+                decimal reconciled=engine.ConfirmObservedSimWithdrawal(a.Id,
+                    FundedCashSnapshot(a,26000m,DateTime.UtcNow),
+                    DateTime.UtcNow);
+                var after=engine.Snapshot().Accounts.Single();
+                Assert(reconciled==1000m && !after.WithdrawalReviewRequired &&
+                    !after.PostWithdrawalRiskReviewRequired &&
+                    after.ConfirmedBrokerWithdrawals==1000m &&
+                    after.RealizedPnl==2000m && after.DailyPnl==0m &&
+                    after.DayNetProfit==0m && after.Status==AccountStatus.Paused,
+                    "verified withdrawal offsets trading PnL and preserves past winning days");
+                Assert(after.WithdrawnTotal==1000m &&
+                    after.CompletedPayouts==1 &&
+                    engine.Snapshot().CompletedPayoutCycles==1 &&
+                    engine.Snapshot().TotalPayoutsNet==900m &&
+                    engine.Snapshot().SimPayoutLedger.Single()
+                        .BrokerWithdrawalConfirmed,
+                    "confirmed broker cash matches the approved payout exactly once");
+                engine.ReconcileLocalSim(FundedCashSnapshot(a,26000m,
+                    DateTime.UtcNow));
+                var persisted=engine.Snapshot().Accounts.Single();
+                Assert(persisted.RealizedPnl==2000m &&
+                    persisted.DailyPnl==0m &&
+                    !persisted.WithdrawalReviewRequired &&
+                    persisted.Balance==26000m,
+                    "ongoing broker polls do not reclassify or rebook the same withdrawal");
+                bool doubleBooked=false;
+                try
+                {
+                    engine.ConfirmObservedSimWithdrawal(a.Id,
+                        FundedCashSnapshot(a,26000m,DateTime.UtcNow),
+                        DateTime.UtcNow);
+                }
+                catch(InvalidOperationException) { doubleBooked=true; }
+                Assert(doubleBooked &&
+                    engine.Snapshot().CompletedPayoutCycles==1,
+                    "second confirmation is rejected and payout ledger is idempotent");
+            }
+        }
+
+        private static void TestUnreviewedBrokerCashAndRiskFloor()
+        {
+            DateTime now=DateTime.UtcNow;
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            var a=FundedWithdrawalTestAccount("BROKER-FRESH",now);
+            state.Accounts.Add(a);
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                engine.ReconcileLocalSim(FundedCashSnapshot(a,26000m,
+                    DateTime.UtcNow));
+                Assert(engine.Snapshot().Accounts.Single().WithdrawalReviewRequired,
+                    "unknown external withdrawal automatically quarantines funded account");
+                bool staleRefused=false;
+                try
+                {
+                    engine.ConfirmObservedSimWithdrawal(a.Id,
+                        FundedCashSnapshot(a,25900m,DateTime.UtcNow),
+                        DateTime.UtcNow);
+                }
+                catch(InvalidOperationException){staleRefused=true;}
+                Assert(staleRefused && engine.Snapshot().CompletedPayoutCycles==0,
+                    "mismatched fresh broker cash cannot confirm a withdrawal");
+                decimal confirmed=engine.ConfirmObservedSimWithdrawal(a.Id,
+                    FundedCashSnapshot(a,26000m,DateTime.UtcNow),
+                    DateTime.UtcNow);
+                var after=engine.Snapshot();
+                Assert(confirmed==1000m && after.CompletedPayoutCycles==1 &&
+                    after.SimPayoutLedger.Single().BrokerWithdrawalConfirmed &&
+                    after.TotalPayoutsNet==900m &&
+                    after.Accounts.Single().WithdrawnTotal==1000m,
+                    "qualified payout-ready external withdrawal is recorded once");
+                Assert(after.Accounts.Single().PayoutCycleProfit==0m &&
+                    after.Accounts.Single().PayoutCycleQualifyingDays==0 &&
+                    after.Accounts.Single().FrozenScalingMicroContracts==
+                        DefaultProfiles.LucidFlex25K().FundedStartingMicro,
+                    "post-payout cycle and contract tier reset only after verified withdrawal");
+            }
+
+            var unsafeState=DefaultProfiles.CreateSimulationDefaults();
+            var unqualified=FundedWithdrawalTestAccount("BROKER-UNQUALIFIED",now);
+            unqualified.Status=AccountStatus.Active;
+            unqualified.PayoutCycleQualifyingDays=0;
+            unqualified.PayoutCycleProfit=0m;
+            unqualified.WithdrawableProfit=0m;
+            unsafeState.Accounts.Add(unqualified);
+            using(var engine=new RotationEngine(new MemoryStore(unsafeState)))
+            {
+                engine.ReconcileLocalSim(FundedCashSnapshot(unqualified,
+                    26000m,DateTime.UtcNow));
+                bool refused=false;
+                try
+                {
+                    engine.ConfirmObservedSimWithdrawal(unqualified.Id,
+                        FundedCashSnapshot(unqualified,26000m,
+                            DateTime.UtcNow),DateTime.UtcNow);
+                }
+                catch(InvalidOperationException){refused=true;}
+                Assert(refused && engine.Snapshot().Accounts.Single().Status==
+                    AccountStatus.Paused &&
+                    engine.Snapshot().Accounts.Single().WithdrawalReviewRequired &&
+                    engine.Snapshot().CompletedPayoutCycles==0,
+                    "unqualified cash decrease is NOT fabricated into a payout");
+                bool resumed=false;
+                try { engine.SetManualPause(unqualified.Id,false); }
+                catch(InvalidOperationException){resumed=true;}
+                Assert(resumed,"pending external cash review cannot be bypassed by Resume");
+            }
+
+            var floorState=DefaultProfiles.CreateSimulationDefaults();
+            var nearFloor=FundedWithdrawalTestAccount(
+                "BROKER-LOCKED",now,26500m);
+            floorState.Accounts.Add(nearFloor);
+            using(var engine=new RotationEngine(new MemoryStore(floorState)))
+            {
+                engine.RecordReviewedPayout(nearFloor.Id,1000m,now);
+                engine.ReconcileLocalSim(FundedCashSnapshot(nearFloor,
+                    26000m,DateTime.UtcNow));
+                Assert(engine.Snapshot().Accounts.Single().Status==
+                    AccountStatus.Paused &&
+                    engine.Snapshot().Accounts.Single().WithdrawalReviewRequired,
+                    "external payout below modeled drawdown floor pauses rather than guessing a trade loss");
+                engine.ConfirmObservedSimWithdrawal(nearFloor.Id,
+                    FundedCashSnapshot(nearFloor,26000m,DateTime.UtcNow),
+                    DateTime.UtcNow);
+                var locked=engine.Snapshot().Accounts.Single();
+                Assert(locked.PostWithdrawalRiskReviewRequired &&
+                    locked.DrawdownFloor==26500m &&
+                    locked.Status==AccountStatus.Paused &&
+                    !locked.BrokerReconciled,
+                    "conservative original trailing floor survives payout and blocks rearming when breached");
+                engine.ReconcileLocalSim(FundedCashSnapshot(nearFloor,
+                    26000m,DateTime.UtcNow));
+                Assert(engine.Snapshot().Accounts.Single().Status==
+                    AccountStatus.Paused,
+                    "future snapshots cannot mislabel an external cash payout as a failed trade");
+            }
+        }
+
         private static void TestSimulationAndLimits()
         {
             var scenario = new Scenario { Accounts = 5, Days = 8,
@@ -1252,6 +1451,8 @@ namespace PropRotation.Simulation
             TestExplicitSameDayFlatRecovery();
             TestVerifiedLocalSimPassTimingAndPnl();
             TestFundedPayout();
+            TestBrokerCashWithdrawalReview();
+            TestUnreviewedBrokerCashAndRiskFloor();
             TestSimulationAndLimits();
             TestHistoricalCsvReplay();
             TestAccountRegistrationAndArchive();
