@@ -647,6 +647,11 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBlock status = new TextBlock();
         private readonly TextBlock actionNotice = new TextBlock();
         private readonly TextBlock accountsSummary = new TextBlock();
+        // Overview is read-only and never changes rotation or execution state.
+        private readonly TextBlock dashboardSummary = new TextBlock();
+        private readonly TextBlock dashboardHealth = new TextBlock();
+        private readonly TextBlock dashboardExecution = new TextBlock();
+        private readonly TextBlock dashboardMilestones = new TextBlock();
         private readonly TextBlock availableSummary = new TextBlock();
         private readonly DataGrid availableAccountsGrid = new DataGrid();
         private readonly TextBox availableSearch = Field("", 230);
@@ -876,6 +881,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             tabs.ItemContainerStyle = tabStyle;
             root.Children.Add(tabs);
             mainTabs = tabs;
+            tabs.Items.Add(PlainTab("Dashboard", BuildDashboard()));
             tabs.Items.Add(PlainTab("Accounts", BuildAccounts()));
             tabs.Items.Add(PlainTab("Add Accounts", BuildAvailableAccounts()));
             tabs.Items.Add(PlainTab("Strategy", BuildRotation()));
@@ -906,7 +912,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             StyleCombo(accountStage);
             StyleCombo(managedStrategyChoice);
             tabs.SelectionChanged += (sender,args) => {
-                if (args.Source == tabs && tabs.SelectedIndex == 1)
+                if (args.Source == tabs && tabs.SelectedIndex == 2)
                     RefreshAvailableAccounts();
             };
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -1881,6 +1887,53 @@ namespace NinjaTrader.NinjaScript.AddOns
                 Visibility = initiallyVisible
                     ? Visibility.Visible : Visibility.Collapsed
             });
+        }
+
+        private UIElement BuildDashboard()
+        {
+            var page = Page();
+            page.Children.Add(Note("F1 MANAGER  /  OPERATIONS OVERVIEW  /  LOCAL SIM ONLY"));
+            var cards = new WrapPanel { Margin = new Thickness(4, 6, 4, 12) };
+            foreach (var pair in new[] {
+                new { Title = "ACCOUNTS", Value = dashboardSummary },
+                new { Title = "HEALTH & ELIGIBILITY", Value = dashboardHealth },
+                new { Title = "EXECUTION", Value = dashboardExecution },
+                new { Title = "MILESTONES", Value = dashboardMilestones }
+            })
+            {
+                var card = new StackPanel {
+                    Width = 248, MinHeight = 152, Margin = new Thickness(6),
+                    Background = Palette("#282C31")
+                };
+                card.Children.Add(new TextBlock {
+                    Text = pair.Title, FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Palette("#B8C1CC"),
+                    Margin = new Thickness(15, 14, 15, 6)
+                });
+                pair.Value.Margin = new Thickness(15, 4, 15, 14);
+                pair.Value.FontSize = 16;
+                pair.Value.TextWrapping = TextWrapping.Wrap;
+                pair.Value.Foreground = Palette("#F8FAFC");
+                card.Children.Add(pair.Value);
+                cards.Children.Add(card);
+            }
+            page.Children.Add(cards);
+            page.Children.Add(Note("NAVIGATION  /  Use the full tables for authoritative details. "
+                + "Counts below are manager state, not broker-certified prop-firm milestones."));
+            var links = new WrapPanel { Margin = new Thickness(6, 3, 6, 10) };
+            links.Children.Add(ActionButton("Accounts", () => mainTabs.SelectedIndex = 1, false));
+            links.Children.Add(ActionButton("Add Accounts", () => mainTabs.SelectedIndex = 2, false));
+            links.Children.Add(ActionButton("Strategy", () => mainTabs.SelectedIndex = 3, false));
+            links.Children.Add(ActionButton("Activity", () => mainTabs.SelectedIndex = 4, false));
+            links.Children.Add(ActionButton("ROI Tracker", () => mainTabs.SelectedIndex = 5, false));
+            links.Children.Add(ActionButton("Risk", () => mainTabs.SelectedIndex = 6, false));
+            links.Children.Add(ActionButton("Templates", () => mainTabs.SelectedIndex = 7, false));
+            page.Children.Add(links);
+            page.Children.Add(Note("SAFETY  /  Stop Trading and Emergency Flatten SIM remain "
+                + "accessible at the top of the window. Unknown broker state, missing "
+                + "protection, or unreconciled cash adjustments must not be auto-cleared."));
+            return page;
         }
 
         private UIElement BuildAccounts()
@@ -3670,6 +3723,30 @@ namespace NinjaTrader.NinjaScript.AddOns
         private void Refresh()
         {
             EngineState s = engine.Snapshot();
+            var liveAccounts = s.Accounts.Where(a => a.Status != AccountStatus.Closed).ToArray();
+            int activeCount = liveAccounts.Count(a => a.Status == AccountStatus.Active);
+            int blockedCount = liveAccounts.Count(a => a.WatchdogIsolated
+                || a.WithdrawalReviewRequired || a.PostWithdrawalRiskReviewRequired
+                || !a.BrokerReconciled || !a.BrokerDataAuthoritative);
+            dashboardSummary.Text = liveAccounts.Length + " managed  /  "
+                + activeCount + " active\n"
+                + liveAccounts.Count(a => a.Stage == AccountStage.Evaluation)
+                + " eval  •  "
+                + liveAccounts.Count(a => a.Stage == AccountStage.Funded) + " funded";
+            dashboardHealth.Text = blockedCount + " require review / reconciliation\n"
+                + liveAccounts.Count(a => a.Status == AccountStatus.Paused)
+                + " paused";
+            dashboardExecution.Text = (s.AutoRunRequested ? "Auto-run requested" : "Stopped")
+                + "\n" + (s.GlobalKill ? "HARD STOP ACTIVE" : "No global kill")
+                + "\n" + s.Reservations.Count(r =>
+                    r.State == ReservationState.Uncertain) + " uncertain reservations";
+            dashboardMilestones.Text =
+                liveAccounts.Count(a => a.Status == AccountStatus.PassedReview)
+                + " passed review\n"
+                + liveAccounts.Count(a => a.Status == AccountStatus.PayoutReview)
+                + " payout review  •  "
+                + liveAccounts.Count(a => a.Status == AccountStatus.Failed)
+                + " failed";
             string source = managedSignals == null
                 ? "Signal engine unavailable" : managedSignals.Status;
             managedSourceStatus.Text = "Feed  /  " + source +
@@ -3695,7 +3772,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     managedContractLabel.Text = "AUTO CONTRACT  /  FEED UNAVAILABLE";
                 }
             }
-            if (mainTabs!=null && mainTabs.SelectedIndex==1)
+            if (mainTabs!=null && mainTabs.SelectedIndex==2)
                 RefreshAvailableAccounts();
             bool running = managedSignals != null &&
                 managedSignals.Running && simExecutor != null &&
