@@ -1779,7 +1779,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return "Failed · drawdown";
             if (a.WithdrawalReviewRequired)
                 return "CASH REVIEW · "+
-                    (a.WithdrawalCashBefore-a.WithdrawalCashAfter)
+                    (a.WithdrawalCashAfter-a.WithdrawalCashBefore)
                         .ToString("C0")+" unexplained";
             if (a.PostWithdrawalRiskReviewRequired)
                 return "Payout confirmed · drawdown review";
@@ -1896,6 +1896,10 @@ namespace NinjaTrader.NinjaScript.AddOns
                 ApproveSelectedSim,false));
             actions.Children.Add(ActionButton("Reconcile Withdrawal",
                 ReconcileSelectedWithdrawal,false));
+            actions.Children.Add(ActionButton("Reconcile Adjustment",
+                ReconcileSelectedAdjustment,false));
+            actions.Children.Add(ActionButton("Review Payout Risk",
+                ResolveSelectedPostPayoutRisk,false));
             actions.Children.Add(ActionButton("Remove Selected",
                 ArchiveSelected,true));
             panel.Children.Add(actions);
@@ -2983,6 +2987,63 @@ namespace NinjaTrader.NinjaScript.AddOns
                 " broker withdrawal; not a trading loss. "
                 +"Account remains PAUSED. Verify the firm's drawdown "
                 +"floor before resuming.");
+        }
+
+        private void ReconcileSelectedAdjustment()
+        {
+            string id=SelectedAccount();
+            AccountRecord a=engine.Snapshot().Accounts.FirstOrDefault(
+                x=>x.Id==id);
+            if(a==null || !a.WithdrawalReviewRequired)
+                throw new InvalidOperationException(
+                    "Select an account showing CASH REVIEW. "
+                    +"Only an observed external credit/debit may be classified.");
+            decimal delta=a.WithdrawalCashAfter-a.WithdrawalCashBefore;
+            if(delta==0m)
+                throw new InvalidOperationException(
+                    "No outstanding external cash movement.");
+            string message=a.BrokerAccountId+
+                "\nBefore: "+a.WithdrawalCashBefore.ToString("C2")+
+                "\nNow: "+a.WithdrawalCashAfter.ToString("C2")+
+                "\nNon-trading adjustment: "+delta.ToString("C2")+
+                "\n\nConfirm ONLY if provider/source records prove this "
+                +"cash movement was NOT a trade and NOT a payout. "
+                +"This is a manual LOCAL SIM classification, not bank "
+                +"or prop-firm verification. It changes neither the broker "
+                +"balance nor the strategy fills. The account stays PAUSED "
+                +"and its existing drawdown floor remains enforced.";
+            if(MessageBox.Show(message,"Confirm non-trade cash adjustment",
+                MessageBoxButton.YesNo,MessageBoxImage.Warning)!=
+                MessageBoxResult.Yes) return;
+            if(simExecutor==null)
+                throw new InvalidOperationException("LOCAL SIM executor unavailable.");
+            decimal verified=simExecutor.ConfirmReviewedNonTradeAdjustment(id);
+            Refresh();
+            ShowActionNotice("External cash adjustment "+
+                verified.ToString("C2")+" excluded from trade P&L. "
+                +"Account remains PAUSED.");
+        }
+
+        private void ResolveSelectedPostPayoutRisk()
+        {
+            string id=SelectedAccount();
+            AccountRecord a=engine.Snapshot().Accounts.FirstOrDefault(
+                x=>x.Id==id);
+            if(a==null || !a.PostWithdrawalRiskReviewRequired)
+                throw new InvalidOperationException(
+                    "Select a funded account with POST-PAYOUT RISK REVIEW.");
+            if(MessageBox.Show("This ONLY clears the LOCAL SIM modeled "
+                +"risk review if fresh broker equity is ABOVE the unchanged "
+                +"drawdown floor ("+a.DrawdownFloor.ToString("C2")+"). "
+                +"It cannot authorize live trading or overwrite an actual "
+                +"prop firm's trailing drawdown. Verify official firm rules "
+                +"separately. Continue?","Review post-payout risk",
+                MessageBoxButton.YesNo,MessageBoxImage.Warning)!=
+                MessageBoxResult.Yes) return;
+            simExecutor.ResolveReviewedPayoutFloor(id);
+            Refresh();
+            ShowActionNotice("Conservative drawdown floor is satisfied. "
+                +"Account remains PAUSED pending manual resume.");
         }
 
         private string SelectedAccount()
