@@ -372,6 +372,10 @@ namespace PropRotation.Core
         public List<SignalAuditEntry> SignalAudit { get; set; }
         public List<EntryProtectionRecord> ExecutionProtection { get; set; }
         public List<string> SeenSignalIds { get; set; }
+        // Dedupe is required within the broker trading day. Prior-day
+        // signal IDs are pruned ONLY during an explicit trading-day
+        // transition; historical reservations remain permanently stored.
+        public string SeenSignalDay { get; set; }
         public decimal SimulationBankroll { get; set; }
         public decimal TotalEvaluationFees { get; set; }
         public decimal TotalPayoutsNet { get; set; }
@@ -395,6 +399,7 @@ namespace PropRotation.Core
             SignalAudit = new List<SignalAuditEntry>();
             ExecutionProtection = new List<EntryProtectionRecord>();
             SeenSignalIds = new List<string>();
+            SeenSignalDay="";
         }
     }
 
