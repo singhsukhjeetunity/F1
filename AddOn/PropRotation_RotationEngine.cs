@@ -510,6 +510,8 @@ namespace PropRotation.Core
                     r.State!=ReservationState.RecoveredFlat);
                 bool flat = snap.Positions==0 && snap.WorkingOrders==0;
                 if (a.Stage==AccountStage.Funded &&
+                    a.Status!=AccountStatus.Failed &&
+                    a.Status!=AccountStatus.Closed &&
                     a.LastObservedLocalSimCash>0m &&
                     snap.Cash<a.LastObservedLocalSimCash-0.01m &&
                     noUnsettled && flat && !a.WithdrawalReviewRequired)
