@@ -1419,15 +1419,17 @@ namespace NinjaTrader.NinjaScript.AddOns
             // provider adapter; compare broker net cash against price-based
             // gross with a small bounded commission/rounding allowance.
             // A material unrelated cash adjustment is NEVER a trade.
-            decimal tolerance=Math.Max(5m,
-                (Math.Abs(session.Signal.RoundTripCommissionPerContract)+
-                    4m)*session.Reservation.Contracts);
-            if(Math.Abs(cashDelta-gross)>tolerance)
+            decimal maximumFees=Math.Max(3m,
+                Math.Abs(session.Signal.RoundTripCommissionPerContract)*
+                    session.Reservation.Contracts+2m);
+            // Routine commissions can DECREASE net cash P&L, never increase
+            // it above verified gross. Bound both sides independently.
+            if(cashDelta<gross-maximumFees || cashDelta>gross+2m)
             {
                 reason="Broker cash changed "+cashDelta.ToString("F2")+
                     " but verified MNQ entry/exit fills imply "+
-                    gross.ToString("F2")+" gross (allowance "+
-                    tolerance.ToString("F2")+"). Suspected external cash "
+                    gross.ToString("F2")+" gross (allowed fees up to "+
+                    maximumFees.ToString("F2")+"). Suspected external cash "
                     +"movement or another account fill; trade P&L UNKNOWN.";
                 return false;
             }
