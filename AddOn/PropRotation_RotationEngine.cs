@@ -1332,7 +1332,9 @@ namespace PropRotation.Core
                             CashRisk = pick.ExecutableRisk,
                             Budget = pick.Budget,
                             StopPoints = signal.StopPoints,
-                            TargetPoints = signal.TargetPoints
+                            TargetPoints = signal.TargetPoints,
+                            RoundTripCommissionPerContract =
+                                signal.RoundTripCommissionPerContract
                         };
                         pick.Account.ReservedWorstCaseLoss += pick.ExecutableRisk;
                         pick.Account.TodayTradeCount++;
