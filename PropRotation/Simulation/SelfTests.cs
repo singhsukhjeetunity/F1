@@ -98,7 +98,7 @@ namespace PropRotation.Simulation
                         !a.ManuallyEnabled && !a.LocalSimApproved && !a.BrokerReconciled &&
                         !a.BrokerDataAuthoritative && a.BrokerPermittedMicroContracts == 0),
                         "XML restart keeps all four external accounts disabled");
-                    var again = AccountDiscovery.Discover(keys.Reverse().Concat(keys), saved);
+                    var again = AccountDiscovery.Discover(Enumerable.Reverse(keys).Concat(keys), saved);
                     Assert(again.Count == 4 && again.All(x => x.Tracked && (x.Connection == "A"
                         ? x.ProfileId == eval && x.Stage == AccountStage.Evaluation
                         : x.Connection == "B" && x.ProfileId == funded && x.Stage == AccountStage.Funded)),
