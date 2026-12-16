@@ -591,6 +591,28 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        public string PromotePassedToSeparateFundedSim(
+            string passedEvaluationId,string newSimBrokerKey)
+        {
+            lock(gate)
+            {
+                if(disposed) throw new ObjectDisposedException("SimExecutor");
+                if(sessions.ContainsKey(passedEvaluationId))
+                    throw new InvalidOperationException(
+                        "Protected evaluation position still open.");
+                Account target=FindAccount(newSimBrokerKey);
+                if(!IsLocalSim(target))
+                    throw new InvalidOperationException(
+                        "Choose a different connected NinjaTrader LOCAL SIM.");
+                var snapshot=SnapshotFor(target);
+                string id=engine.LinkPassedEvaluationToFundedSim(
+                    passedEvaluationId,snapshot,DateTime.UtcNow);
+                LastMessage="New funded LOCAL SIM registered PAUSED; "
+                    +"original passed evaluation and history preserved.";
+                return id;
+            }
+        }
+
         public void Approve(string managerAccountId)
         {
             lock (gate)
