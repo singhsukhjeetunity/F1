@@ -600,6 +600,21 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if(sessions.ContainsKey(passedEvaluationId))
                     throw new InvalidOperationException(
                         "Protected evaluation position still open.");
+                AccountRecord source=engine.Snapshot().Accounts.FirstOrDefault(
+                    a=>a.Id==passedEvaluationId);
+                Account prior=source==null ? null :
+                    FindAccount(source.BrokerAccountId);
+                if(!IsLocalSim(prior))
+                    throw new InvalidOperationException(
+                        "Original passed evaluation is not connected "
+                        +"as a LOCAL SIM. Confirm it is flat before linking.");
+                LocalSimulationSnapshot original=SnapshotFor(prior);
+                if(!original.Complete || !original.LocalSimulatorVerified ||
+                    !original.Connected || original.Positions!=0 ||
+                    original.WorkingOrders!=0 || original.UnknownOrders!=0)
+                    throw new InvalidOperationException(
+                        "Original passed broker account has open or "
+                        +"unknown exposure. Reconcile it before promotion.");
                 Account target=FindAccount(newSimBrokerKey);
                 if(!IsLocalSim(target))
                     throw new InvalidOperationException(
