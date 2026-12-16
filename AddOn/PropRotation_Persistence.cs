@@ -8,10 +8,16 @@ namespace PropRotation.Core
 {
     public static class StateCodec
     {
+        // Recompiling an XmlSerializer on every simulated broker update is
+        // expensive with hundreds of managed accounts. Reuse per thread;
+        // no serializer instance is shared across concurrent NT8 callbacks.
+        [ThreadStatic] private static XmlSerializer cachedAccountSerializer;
+        [ThreadStatic] private static XmlSerializer cachedStateSerializer;
         public static AccountRecord CopyAccount(AccountRecord account)
         {
             if (account == null) throw new ArgumentNullException("account");
-            var serializer = new XmlSerializer(typeof(AccountRecord));
+            var serializer = cachedAccountSerializer ??
+                (cachedAccountSerializer=new XmlSerializer(typeof(AccountRecord)));
             using (var stream = new MemoryStream())
             {
                 serializer.Serialize(stream, account);
@@ -23,7 +29,8 @@ namespace PropRotation.Core
         public static EngineState Copy(EngineState state)
         {
             if (state == null) return new EngineState();
-            var serializer = new XmlSerializer(typeof(EngineState));
+            var serializer = cachedStateSerializer ??
+                (cachedStateSerializer=new XmlSerializer(typeof(EngineState)));
             using (var stream = new MemoryStream())
             {
                 serializer.Serialize(stream, state);
