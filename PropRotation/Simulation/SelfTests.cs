@@ -71,6 +71,43 @@ namespace PropRotation.Simulation
             };
         }
 
+        private static void TestReadOnlyMultiConnectionDiscovery()
+        {
+            string[] listed = {
+                "Login-A :: 25001", "Login-A :: 25002",
+                "Login-B :: 25003", "Login-B :: 25004"
+            };
+            var found=AccountDiscovery.Discover(listed,new AccountRecord[0]);
+            Assert(found.Count==4 &&
+                found.Count(x=>x.Connection=="Login-A")==2 &&
+                found.Count(x=>x.Connection=="Login-B")==2,
+                "discovery preserves two separate accounts per broker connection");
+            var planned=AccountDiscovery.PrepareDisabled(found,
+                DefaultProfiles.LucidFlex25K().Id,AccountStage.Evaluation);
+            Assert(planned.Count==4 &&
+                planned.All(x=>x.Status==AccountStatus.Paused &&
+                    !x.ManuallyEnabled && !x.LocalSimApproved &&
+                    !x.BrokerDataAuthoritative && !x.BrokerReconciled),
+                "bulk registration planner never authorizes execution");
+            var store=new MemoryStore(DefaultProfiles.CreateSimulationDefaults());
+            using(var engine=new RotationEngine(store))
+            {
+                foreach(var a in planned) engine.Register(a);
+                Assert(engine.Snapshot().Accounts.Count==4,
+                    "four distinct accounts register under the same firm plan");
+            }
+            using(var next=new RotationEngine(store))
+            {
+                var persisted=next.Snapshot().Accounts;
+                Assert(persisted.Count==4 &&
+                    AccountDiscovery.Discover(listed,persisted).All(x=>x.Tracked),
+                    "restart retains accounts and prevents discovery duplicates");
+            }
+            Assert(AccountDiscovery.ConnectionOf("Login A :: 123")=="Login A" &&
+                AccountDiscovery.AccountOf("Login A :: 123")=="123",
+                "discovery does not confuse connection names with broker IDs");
+        }
+
         private static void TestDuplicateAndRotation()
         {
             using (var engine = Setup(2))
@@ -1886,6 +1923,7 @@ namespace PropRotation.Simulation
         public static void RunAll()
         {
             count = 0;
+            TestReadOnlyMultiConnectionDiscovery();
             TestDuplicateAndRotation();
             TestRiskAndContractCap();
             TestHedgingAndStaleness();
