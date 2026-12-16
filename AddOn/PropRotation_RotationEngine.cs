@@ -138,6 +138,17 @@ namespace PropRotation.Core
                 if (draft.Accounts.Any(a => a.BrokerAccountId == account.BrokerAccountId
                     && a.Status != AccountStatus.Closed))
                     throw new InvalidOperationException("Broker account is already tracked");
+                // Archiving never erases one-trade/day history. A re-added
+                // broker identity must inherit today's consumed reservation
+                // slot; creating a new F1 record is NOT a new NT8 account.
+                var eastern=TimeZoneInfo.FindSystemTimeZoneById(
+                    "Eastern Standard Time");
+                string currentDay=TimeZoneInfo.ConvertTimeFromUtc(
+                    DateTime.UtcNow,eastern).ToString("yyyy-MM-dd");
+                bool sameBrokerTradedToday=draft.Reservations.Any(z=>
+                    z.TradingDay==currentDay &&
+                    draft.Accounts.Any(existing=>existing.Id==z.AccountId &&
+                        existing.BrokerAccountId==account.BrokerAccountId));
                 FirmProfile p = AccountRules.ProfileFor(draft, account);
                 if (p == null)
                     throw new InvalidOperationException("Firm profile missing");
@@ -161,6 +172,14 @@ namespace PropRotation.Core
                     copy.BeganAsEvaluation && draft.Settings!=null
                         ? Math.Max(0m,draft.Settings.SimulationEvalFee) : 0m;
                 copy.Status = AccountStatus.Paused; // always manually activate
+                if(sameBrokerTradedToday)
+                {
+                    copy.TradingDay=currentDay;
+                    copy.TodayTradeCount=Math.Max(1,
+                        draft.Reservations.Count(z=>z.TradingDay==currentDay &&
+                            draft.Accounts.Any(existing=>existing.Id==z.AccountId &&
+                                existing.BrokerAccountId==copy.BrokerAccountId)));
+                }
                 copy.ManuallyEnabled = false;
                 copy.BrokerReconciled = false; // never trust registration alone
                 copy.BrokerDataAuthoritative = false;
@@ -438,7 +457,9 @@ namespace PropRotation.Core
                     a.OpenSymbolGroup = "";
                     a.Balance = snap.Cash;
                     a.Equity = snap.Equity;
-                    a.RealizedPnl = snap.Cash-a.InitialBalance;
+                    a.RealizedPnl = snap.Cash-a.InitialBalance+
+                        a.ConfirmedBrokerWithdrawals-
+                        a.ConfirmedNonTradingCashMovement;
                     a.UnrealizedPnl = 0m;
                     // Do NOT add to DayNetProfit, CompletedTrades,
                     // PayoutCycleProfit or performance results.
@@ -1102,15 +1123,19 @@ namespace PropRotation.Core
             if (p.Drawdown == DrawdownKind.EndOfDayTrailing)
             {
                 a.PeakEndOfDayBalance = Math.Max(a.PeakEndOfDayBalance, a.Balance);
-                a.DrawdownFloor = Math.Min(a.InitialBalance + p.LockedFloorOffset,
-                    a.PeakEndOfDayBalance - p.MaxLoss);
+                a.DrawdownFloor = Math.Max(a.DrawdownFloor,
+                    Math.Min(a.InitialBalance + p.LockedFloorOffset,
+                        a.PeakEndOfDayBalance - p.MaxLoss));
             }
             // Funded scaling uses PREVIOUS COMPLETED EOD profit only.
             if (a.Stage == AccountStage.Funded)
             {
+                // Withdrawal cash is not trading profit. Funded sizing
+                // restarts from the payout-cycle profit instead of lifetime
+                // account cash (which falls when a payout is withdrawn).
                 a.FrozenScalingMicroContracts =
                     AccountRules.FundedTierForCompletedDay(p,
-                        a.Balance - a.InitialBalance);
+                        Math.Max(0m,a.PayoutCycleProfit));
                 // Synthetic broker mirror ONLY. A future LIVE adapter must
                 // read the actual confirmed limit; never invent upgrades.
                 a.BrokerPermittedMicroContracts = a.FrozenScalingMicroContracts;
@@ -1250,6 +1275,13 @@ namespace PropRotation.Core
                 {
                     List<Candidate> choices = draft.Accounts
                         .Where(a => !approvedLocalSimOnly || a.LocalSimApproved)
+                        // Daily cap attaches to the underlying broker identity,
+                        // not the lifecycle of a removable F1 UI row.
+                        .Where(a => !draft.Reservations.Any(z=>
+                            z.TradingDay==signal.TradingDay &&
+                            draft.Accounts.Any(other=>other.Id==z.AccountId &&
+                                other.Id!=a.Id &&
+                                other.BrokerAccountId==a.BrokerAccountId)))
                         .Select(a => DynamicRisk.Evaluate(draft, a,
                             signal, signal.CreatedUtc))
                         .Where(x => x.Eligible && x.Queue != RiskQueue.Parked)
@@ -1361,8 +1393,9 @@ namespace PropRotation.Core
                 a.PeakIntradayEquity = Math.Max(a.PeakIntradayEquity, a.Equity);
                 FirmProfile profile = AccountRules.ProfileFor(draft, a);
                 if (profile != null && profile.Drawdown == DrawdownKind.IntradayTrailing)
-                    a.DrawdownFloor = Math.Min(a.InitialBalance + profile.LockedFloorOffset,
-                        a.PeakIntradayEquity - profile.MaxLoss);
+                    a.DrawdownFloor = Math.Max(a.DrawdownFloor,
+                        Math.Min(a.InitialBalance + profile.LockedFloorOffset,
+                            a.PeakIntradayEquity - profile.MaxLoss));
                 if (a.Equity <= a.DrawdownFloor ||
                     (a.DailyLossLimit > 0 && a.DailyPnl <= -a.DailyLossLimit))
                 {
