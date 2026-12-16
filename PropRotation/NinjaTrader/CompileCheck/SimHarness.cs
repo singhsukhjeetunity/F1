@@ -265,6 +265,106 @@ namespace PropRotation.CompileCheck
             }
         }
 
+        private static void TestConnectionGroupedBulkDiscovery()
+        {
+            Account.All.Clear();
+            var alpha=CreateSim("EVAL-001");
+            var beta=CreateSim("EVAL-002");
+            var gamma=CreateSim("EVAL-003");
+            var delta=CreateSim("EVAL-004");
+            foreach(var a in new[]{alpha,beta,gamma,delta})
+                a.Provider=Provider.Broker; // never submit orders to these
+            alpha.Connection.Options.Name="Prop Login A";
+            beta.Connection.Options.Name="Prop Login A";
+            gamma.Connection.Options.Name="Prop Login B";
+            delta.Connection.Options.Name="Prop Login B";
+            Account.All.Add(alpha);Account.All.Add(beta);
+            Account.All.Add(gamma);Account.All.Add(delta);
+            var store=new MemoryStore(DefaultProfiles.CreateSimulationDefaults());
+            string[] expected={
+                "Prop Login A :: EVAL-001", "Prop Login A :: EVAL-002",
+                "Prop Login B :: EVAL-003", "Prop Login B :: EVAL-004"
+            };
+            var listed=AccountDiscovery.Discover(expected,new AccountRecord[0]);
+            Verify(listed.Count==4 &&
+                listed.Count(x=>x.Connection=="Prop Login A")==2 &&
+                listed.Count(x=>x.Connection=="Prop Login B")==2,
+                "two under one login and two on another connection group separately");
+            using(var engine=new RotationEngine(store))
+            using(var sim=new PropRotationSimExecutor(engine))
+            {
+                var window=new PropRotationManagerWindow(engine,sim);
+                try
+                {
+                    var flags=BindingFlags.NonPublic|BindingFlags.Instance;
+                    var chooser=(ComboBox)typeof(PropRotationManagerWindow)
+                        .GetField("availableConnectionChoice",flags).GetValue(window);
+                    var grid=(DataGrid)typeof(PropRotationManagerWindow)
+                        .GetField("availableAccountsGrid",flags).GetValue(window);
+                    var tabs=(window.Content as DockPanel).Children
+                        .OfType<TabControl>().Single();
+                    tabs.SelectedIndex=2;
+                    Verify(chooser.Items.Contains("Prop Login A") &&
+                        chooser.Items.Contains("Prop Login B"),
+                        "native account directory exposes each NinjaTrader connection");
+                    chooser.SelectedItem="Prop Login A";
+                    var rows=grid.Items.OfType<
+                        PropRotationManagerWindow.AvailableAccountRow>().ToArray();
+                    Verify(rows.Length==2 &&
+                        rows.All(x=>x.ConnectionGroup=="Prop Login A"),
+                        "connection filter scopes bulk selection without other logins");
+                    grid.SelectedItems.Clear();
+                    foreach(var row in rows) grid.SelectedItems.Add(row);
+                    typeof(PropRotationManagerWindow)
+                        .GetMethod("RegisterDisabledAccounts",flags)
+                        .Invoke(window,null);
+                    var state=engine.Snapshot();
+                    Verify(state.Accounts.Count==2 &&
+                        state.Accounts.All(x=>x.Status==AccountStatus.Paused &&
+                            !x.ManuallyEnabled && !x.LocalSimApproved &&
+                            !x.BrokerReconciled && !x.BrokerDataAuthoritative &&
+                            x.Stage==AccountStage.Evaluation),
+                        "bulk registration persists firm/stage and always disables prop accounts");
+                    Verify(state.Accounts.All(x=>x.ProfileId==state.Accounts[0].ProfileId),
+                        "firm plan is assigned per account, not inferred from login");
+                    Verify(alpha.Orders.Count==0 && beta.Orders.Count==0,
+                        "bulk discovery submits no orders to either broker account");
+                    chooser.SelectedItem="Prop Login B";
+                    grid.SelectedItems.Clear();
+                    foreach(var row in grid.Items.OfType<
+                        PropRotationManagerWindow.AvailableAccountRow>().ToArray())
+                        grid.SelectedItems.Add(row);
+                    var stage=(ComboBox)typeof(PropRotationManagerWindow)
+                        .GetField("accountStage",flags).GetValue(window);
+                    stage.SelectedIndex=1;
+                    typeof(PropRotationManagerWindow)
+                        .GetMethod("RegisterDisabledAccounts",flags)
+                        .Invoke(window,null);
+                    state=engine.Snapshot();
+                    Verify(state.Accounts.Count==4 &&
+                        state.Accounts.Count(x=>x.Stage==AccountStage.Funded)==2 &&
+                        state.Accounts.All(x=>!x.ManuallyEnabled && !x.LocalSimApproved),
+                        "second connection can bulk assign different stage disabled");
+                    Verify(gamma.Orders.Count==0 && delta.Orders.Count==0,
+                        "no prop order transmission on second connection");
+                }
+                finally {window.Close();}
+            }
+            using(var reopened=new RotationEngine(store))
+            {
+                var saved=reopened.Snapshot();
+                Verify(saved.Accounts.Count==4 &&
+                    saved.Accounts.Select(x=>x.BrokerAccountId).Distinct().Count()==4 &&
+                    saved.Accounts.All(x=>x.Status==AccountStatus.Paused),
+                    "all four discovered broker identities survive engine restart");
+                var rediscovered=AccountDiscovery.Discover(expected,saved.Accounts);
+                Verify(rediscovered.All(x=>x.Tracked) &&
+                    rediscovered.Count(x=>x.Stage==AccountStage.Funded)==2,
+                    "reconnect discovers same accounts without duplicate registration");
+            }
+            Account.All.Clear();
+        }
+
         private static void CheckTemplatePicker()
         {
             Account.All.Clear();
@@ -2229,6 +2329,7 @@ namespace PropRotation.CompileCheck
             try
             {
                 CheckButtonContrast();
+                TestConnectionGroupedBulkDiscovery();
                 TestAccountGridLayoutPersistence();
                 TestPersistentGridSorting();
                 CheckTemplatePicker();
