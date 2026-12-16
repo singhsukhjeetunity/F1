@@ -3725,7 +3725,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             EngineState s = engine.Snapshot();
             var liveAccounts = s.Accounts.Where(a => a.Status != AccountStatus.Closed).ToArray();
             int activeCount = liveAccounts.Count(a => a.Status == AccountStatus.Active);
-            int blockedCount = liveAccounts.Count(a => a.WatchdogIsolated
+            int dashboardReviewCount = liveAccounts.Count(a => a.WatchdogIsolated
                 || a.WithdrawalReviewRequired || a.PostWithdrawalRiskReviewRequired
                 || !a.BrokerReconciled || !a.BrokerDataAuthoritative);
             dashboardSummary.Text = liveAccounts.Length + " managed  /  "
@@ -3733,7 +3733,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 + liveAccounts.Count(a => a.Stage == AccountStage.Evaluation)
                 + " eval  •  "
                 + liveAccounts.Count(a => a.Stage == AccountStage.Funded) + " funded";
-            dashboardHealth.Text = blockedCount + " require review / reconciliation\n"
+            dashboardHealth.Text = dashboardReviewCount + " require review / reconciliation\n"
                 + liveAccounts.Count(a => a.Status == AccountStatus.Paused)
                 + " paused";
             dashboardExecution.Text = (s.AutoRunRequested ? "Auto-run requested" : "Stopped")
