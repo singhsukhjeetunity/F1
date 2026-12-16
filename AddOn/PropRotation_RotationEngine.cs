@@ -344,6 +344,12 @@ namespace PropRotation.Core
                     a.BrokerDataAuthoritative = false;
                     changed = true;
                 }
+                if (draft.SeenSignalDay!=day)
+                {
+                    draft.SeenSignalDay=day;
+                    draft.SeenSignalIds.Clear();
+                    changed=true;
+                }
                 if (changed) Commit(draft);
             }
         }
@@ -1051,6 +1057,11 @@ namespace PropRotation.Core
                 if (state.Mode != ExecutionMode.Simulation)
                     throw new InvalidOperationException("Live broker calendar adapter missing");
                 var draft = StateCodec.Copy(state);
+                if(draft.SeenSignalDay!=day)
+                {
+                    draft.SeenSignalDay=day;
+                    draft.SeenSignalIds.Clear();
+                }
                 foreach (AccountRecord a in draft.Accounts)
                 {
                     if (a.TradingDay == day)
@@ -1265,6 +1276,14 @@ namespace PropRotation.Core
                     result.Reason = "Duplicate signal ignored";
                     return result;
                 }
+                if(draft.SeenSignalIds.Count>=50000)
+                {
+                    result.Reason="Daily dedupe capacity reached; no "
+                        +"further entries before safe day rollover";
+                    return result;
+                }
+                if(String.IsNullOrWhiteSpace(draft.SeenSignalDay))
+                    draft.SeenSignalDay=signal.TradingDay;
                 draft.SeenSignalIds.Add(signal.Id);
                 draft.ReceivedSignals++;
                 if (signal.CreatedUtc.Kind != DateTimeKind.Utc)
