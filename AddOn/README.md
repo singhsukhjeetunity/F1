@@ -1,3 +1,13 @@
+## TradeHopper-inspired F1 interface (2026-12-16)
+
+The entire manager presentation has been reorganized, not merely augmented with a new tab. A dark left navigation rail and compact operations header replace the previous large horizontal tabs. Primary destinations are **Dashboard, Accounts, Add Accounts, Strategies, Trades & Activity, Performance, Risk & Sizing, Firm Templates**.
+
+Dashboard now includes F1's read-only verified local-SIM daily cash P&L, account/health/milestone cards, an account-rotation table, strategy/risk summary and recent-trade table. It never invents open P&L, claims broker-confirmed prop-firm milestones, or changes signal routing. The header retains the operator's Start, Stop and emergency SIM flatten controls.
+
+Design reference: only TradeHopper's publicly illustrated marketing interface; this is NOT a pixel-exact reproduction of any authenticated product. Account lists, firm-template editing, account retirement, ROI views and safety log remain functional, even when they are not part of the public TradeHopper illustration.
+
+**Acceptance:** Compile in native NinjaTrader 8, open every navigation destination, verify Dashboard data refreshes, Accounts and Add Accounts column layouts/selection persist, test at 1060px and 1440px widths, and run feed-interruption/open-position safety checks before further SIM use. CI WPF stubs are not a native runtime acceptance test.
+
 # AddOn — NinjaTrader 8
 
 Copy the **12 `.cs` files** into:
