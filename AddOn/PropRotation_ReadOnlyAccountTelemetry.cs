@@ -40,14 +40,64 @@ namespace NinjaTrader.NinjaScript.AddOns
             return connection + " :: " + account.Name;
         }
 
+        // The NT8 data connection display name can change independently
+        // of the local simulator account. Never allow that to create a
+        // fresh daily-trade identity or lose a persisted Sim### mapping.
+        // Non-SIM names remain strict, exact broker keys.
+        private static string LocalSimName(string key)
+        {
+            if(String.IsNullOrWhiteSpace(key)) return "";
+            int split=key.LastIndexOf(" :: ",StringComparison.Ordinal);
+            if(split<0) return "";
+            string name=key.Substring(split+4).Trim();
+            if(name.Length<6 || name.Length>40 ||
+                !name.StartsWith("Sim",StringComparison.OrdinalIgnoreCase) ||
+                !name.Substring(3).All(c=>c>='0' && c<='9'))
+                return "";
+            return name;
+        }
+
+        public static string CanonicalAccountIdentity(string brokerKey)
+        {
+            string local=LocalSimName(brokerKey);
+            return local.Length>0 ? "LOCAL-SIM::"+
+                local.ToUpperInvariant() : brokerKey;
+        }
+
+        public static bool SameAccountIdentity(string first,string second)
+        {
+            return String.Equals(first,second,StringComparison.Ordinal) ||
+                (!String.IsNullOrWhiteSpace(first) &&
+                 !String.IsNullOrWhiteSpace(second) &&
+                 String.Equals(CanonicalAccountIdentity(first),
+                    CanonicalAccountIdentity(second),
+                    StringComparison.OrdinalIgnoreCase));
+        }
+
+        public static Account ResolveAccount(string requestedKey)
+        {
+            lock(Account.All)
+            {
+                Account exact=Account.All.FirstOrDefault(x=>
+                    Key(x)==requestedKey);
+                if(exact!=null) return exact;
+                string sim=LocalSimName(requestedKey);
+                if(sim.Length==0) return null;
+                var matching=Account.All.Where(x=>
+                    x.Provider==Provider.Simulator &&
+                    String.Equals(x.Name,sim,
+                        StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                // Ambiguous same-number accounts FAIL CLOSED.
+                return matching.Length==1 ? matching[0] : null;
+            }
+        }
+
         public static ObservedAccount Snapshot(string accountKey)
         {
             var result = new ObservedAccount { Key = accountKey };
             try
             {
-                Account account;
-                lock (Account.All)
-                    account = Account.All.FirstOrDefault(x => Key(x) == accountKey);
+                Account account=ResolveAccount(accountKey);
                 if (account == null)
                 {
                     result.Error = "Account not listed by NinjaTrader";
