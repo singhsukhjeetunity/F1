@@ -1717,6 +1717,47 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestLegacyDedupeMigrationAndArchivedRisk()
+        {
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            state.SeenSignalIds.Add("legacy-current-day-processed");
+            // Legacy state has no SeenSignalDay attribute. Initial startup
+            // MUST keep dedupe keys even if the account is already day-set.
+            var old=Account("LEGACY-DEDUP");
+            old.TradingDay="2026-06-01";
+            old.Status=AccountStatus.Paused;
+            state.Accounts.Add(old);
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                engine.BeginLocalSimulationDay("2026-06-01",Day1);
+                Assert(engine.Snapshot().SeenSignalIds.Contains(
+                    "legacy-current-day-processed"),
+                    "upgrade preserves same-day dedupe IDs from older XML");
+                engine.BeginLocalSimulationDay("2026-06-02",Day1.AddDays(1));
+                Assert(!engine.Snapshot().SeenSignalIds.Contains(
+                    "legacy-current-day-processed"),
+                    "only a subsequent verified trading-day boundary "
+                    +"prunes a pre-upgrade signal key");
+            }
+            var archivedState=DefaultProfiles.CreateSimulationDefaults();
+            var blocked=Account("ARCHIVED-CASH-REVIEW");
+            blocked.BrokerAccountId="SIM-UNRESOLVED";
+            blocked.Status=AccountStatus.Closed;
+            blocked.WithdrawalReviewRequired=true;
+            archivedState.Accounts.Add(blocked);
+            using(var engine=new RotationEngine(new MemoryStore(archivedState)))
+            {
+                var again=Account("NEW-PAID-EVAL");
+                again.BrokerAccountId=blocked.BrokerAccountId;
+                bool refused=false;
+                try { engine.Register(again); }
+                catch(InvalidOperationException){refused=true;}
+                Assert(refused && engine.Snapshot().Accounts.Count==1,
+                    "remove/re-add cannot erase unresolved cash review "
+                    +"and silently rebaseline the same broker identity");
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -1740,6 +1781,7 @@ namespace PropRotation.Simulation
             TestDrawdownFloorAndFundedCycleAfterPayout();
             TestDistinctFundedPromotionAndRoiLink();
             TestPersistedDailyDedupeCompactionAndScale();
+            TestLegacyDedupeMigrationAndArchivedRisk();
             TestSimulationAndLimits();
             TestHistoricalCsvReplay();
             TestAccountRegistrationAndArchive();
