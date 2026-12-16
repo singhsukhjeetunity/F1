@@ -892,7 +892,6 @@ namespace NinjaTrader.NinjaScript.AddOns
             var strip = new FrameworkElementFactory(typeof(TabPanel));
             strip.Name = "HeaderPanel";
             strip.SetValue(Panel.IsItemsHostProperty, true);
-            strip.SetValue(KeyboardNavigation.TabIndexProperty, 1);
             navStack.AppendChild(strip);
             navPanel.AppendChild(navStack);
             dock.AppendChild(navPanel);
