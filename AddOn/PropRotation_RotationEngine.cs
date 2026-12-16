@@ -1412,6 +1412,97 @@ namespace PropRotation.Core
             }
         }
 
+        // A real evaluation→funded transition is a DIFFERENT broker
+        // account. Never mutate the passed evaluation's identity or reuse
+        // its consumed daily trade slot. This is LOCAL SIM only; no external
+        // firm approval, account creation or funded entitlement is inferred.
+        public string LinkPassedEvaluationToFundedSim(string passedId,
+            LocalSimulationSnapshot fundedBroker, DateTime nowUtc)
+        {
+            if(fundedBroker==null || nowUtc.Kind!=DateTimeKind.Utc ||
+                fundedBroker.AsOfUtc.Kind!=DateTimeKind.Utc ||
+                (nowUtc-fundedBroker.AsOfUtc).TotalSeconds>10 ||
+                fundedBroker.AsOfUtc>nowUtc.AddSeconds(5))
+                throw new InvalidOperationException(
+                    "Fresh verified funded LOCAL SIM broker snapshot required.");
+            lock(sync)
+            {
+                if(state.Mode!=ExecutionMode.Simulation)
+                    throw new InvalidOperationException(
+                        "Live funded promotion is NOT connected.");
+                var draft=StateCodec.Copy(state);
+                AccountRecord source=Find(draft,passedId);
+                FirmProfile p=AccountRules.ProfileFor(draft,source);
+                if(source.Stage!=AccountStage.Evaluation ||
+                    source.Status!=AccountStatus.PassedReview ||
+                    !source.EverPassedEvaluation || p==null ||
+                    source.OpenPositions!=0 || source.WorkingOrders!=0 ||
+                    source.ReservedWorstCaseLoss!=0m ||
+                    draft.Reservations.Any(z=>z.AccountId==passedId &&
+                        z.State!=ReservationState.Completed &&
+                        z.State!=ReservationState.Cancelled &&
+                        z.State!=ReservationState.RecoveredFlat) ||
+                    draft.Accounts.Any(a=>
+                        a.OriginEvaluationAccountId==passedId))
+                    throw new InvalidOperationException(
+                        "A passed, flat, unlinked evaluation is required. "
+                        +"Check previous funded links and broker orders.");
+                if(!fundedBroker.LocalSimulatorVerified ||
+                    !fundedBroker.Connected || !fundedBroker.Complete ||
+                    fundedBroker.Positions!=0 || fundedBroker.WorkingOrders!=0 ||
+                    fundedBroker.UnknownOrders!=0 || fundedBroker.Cash<=0m ||
+                    fundedBroker.Equity<=0m ||
+                    fundedBroker.AccountId==source.BrokerAccountId ||
+                    draft.Accounts.Any(a=>a.BrokerAccountId==
+                        fundedBroker.AccountId && a.Status!=AccountStatus.Closed))
+                    throw new InvalidOperationException(
+                        "Choose a DIFFERENT, untracked, flat Sim### account "
+                        +"as the funded identity. The original passed "
+                        +"evaluation must remain archived for ROI.");
+                if(draft.Accounts.Count(a=>
+                    a.Stage==AccountStage.Funded &&
+                    a.Status!=AccountStatus.Closed &&
+                    a.Status!=AccountStatus.Failed &&
+                    draft.Firms.Any(fp=>fp.Id==a.ProfileId &&
+                        fp.Firm==p.Firm))>=p.MaxFundedAccounts)
+                    throw new InvalidOperationException(
+                        "Funded firm capacity reached.");
+                if(draft.Accounts.Count(a=>
+                    a.Status!=AccountStatus.Closed &&
+                    a.Status!=AccountStatus.Failed &&
+                    draft.Firms.Any(fp=>fp.Id==a.ProfileId &&
+                        fp.Firm==p.Firm))>=p.MaxFirmAccounts)
+                    throw new InvalidOperationException(
+                        "Firm total account capacity reached.");
+                var aNew=new AccountRecord {
+                    Id="FUNDED-"+Guid.NewGuid().ToString("N"),
+                    BrokerAccountId=fundedBroker.AccountId,
+                    ProfileId=source.ProfileId,
+                    OriginEvaluationAccountId=source.Id,
+                    Stage=AccountStage.Funded,
+                    Status=AccountStatus.Paused,
+                    RegisteredUtc=nowUtc,
+                    InitialBalance=fundedBroker.Cash,
+                    Balance=fundedBroker.Cash,
+                    Equity=fundedBroker.Equity,
+                    LastObservedLocalSimCash=fundedBroker.Cash,
+                    LocalSimDayOpeningCash=fundedBroker.Cash,
+                    DrawdownFloor=fundedBroker.Cash-p.MaxLoss,
+                    PeakIntradayEquity=fundedBroker.Equity,
+                    PeakEndOfDayBalance=fundedBroker.Cash,
+                    FrozenScalingMicroContracts=p.FundedStartingMicro,
+                    BrokerPermittedMicroContracts=p.FundedStartingMicro,
+                    LocalSimApproved=false,
+                    LocalSimAssumptionsAccepted=false,
+                    ManuallyEnabled=false,
+                    TradingDay=""
+                };
+                draft.Accounts.Add(aNew);
+                Commit(draft);
+                return aNew.Id;
+            }
+        }
+
         public void PromotePassedEvaluation(string accountId, DateTime nowUtc)
         {
             lock (sync)
