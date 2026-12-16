@@ -200,6 +200,7 @@ namespace PropRotation.Core
         public decimal WithdrawalCashBefore { get; set; }
         public decimal WithdrawalCashAfter { get; set; }
         public DateTime WithdrawalDetectedUtc { get; set; }
+        public string WithdrawalDetectedDay { get; set; }
         public AccountStatus StatusBeforeWithdrawalReview { get; set; }
         public decimal ConfirmedBrokerWithdrawals { get; set; }
         public string WithdrawalReviewNote { get; set; }
