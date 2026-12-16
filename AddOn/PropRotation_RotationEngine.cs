@@ -1420,7 +1420,11 @@ namespace PropRotation.Core
                 a.PayoutCycleProfit = 0m;
                 a.WithdrawableProfit = 0m;
                 a.PayoutCycleQualifyingDays = 0;
-                a.DrawdownFloor = a.InitialBalance + p.LockedFloorOffset;
+                // Never lower an already-higher trailing floor simply
+                // because a payout was reviewed. A real firm's post-payout
+                // floor still requires separate verification.
+                a.DrawdownFloor = Math.Max(a.DrawdownFloor,
+                    a.InitialBalance + p.LockedFloorOffset);
                 a.FrozenScalingMicroContracts = p.FundedStartingMicro;
                 a.BrokerPermittedMicroContracts = p.FundedStartingMicro;
                 a.Status = AccountStatus.Paused;
