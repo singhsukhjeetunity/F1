@@ -135,11 +135,11 @@ namespace PropRotation.Core
                     throw new InvalidOperationException("Account already exists");
                 if (String.IsNullOrWhiteSpace(account.BrokerAccountId))
                     throw new ArgumentException("Broker account identifier required");
-                if (draft.Accounts.Any(a => a.BrokerAccountId == account.BrokerAccountId
+                if (draft.Accounts.Any(a => BrokerIdentity.Same(a.BrokerAccountId,account.BrokerAccountId)
                     && a.Status != AccountStatus.Closed))
                     throw new InvalidOperationException("Broker account is already tracked");
-                if(draft.Accounts.Any(a=>a.BrokerAccountId==
-                    account.BrokerAccountId && a.Status==AccountStatus.Closed &&
+                if(draft.Accounts.Any(a=>BrokerIdentity.Same(a.BrokerAccountId,
+                    account.BrokerAccountId) && a.Status==AccountStatus.Closed &&
                     (a.WithdrawalReviewRequired ||
                      a.PostWithdrawalRiskReviewRequired)))
                     throw new InvalidOperationException(
@@ -157,7 +157,8 @@ namespace PropRotation.Core
                 bool sameBrokerTradedToday=draft.Reservations.Any(z=>
                     z.TradingDay==currentDay &&
                     draft.Accounts.Any(existing=>existing.Id==z.AccountId &&
-                        existing.BrokerAccountId==account.BrokerAccountId));
+                        BrokerIdentity.Same(existing.BrokerAccountId,
+                        account.BrokerAccountId)));
                 FirmProfile p = AccountRules.ProfileFor(draft, account);
                 if (p == null)
                     throw new InvalidOperationException("Firm profile missing");
@@ -187,7 +188,8 @@ namespace PropRotation.Core
                     copy.TodayTradeCount=Math.Max(1,
                         draft.Reservations.Count(z=>z.TradingDay==currentDay &&
                             draft.Accounts.Any(existing=>existing.Id==z.AccountId &&
-                                existing.BrokerAccountId==copy.BrokerAccountId)));
+                                BrokerIdentity.Same(existing.BrokerAccountId,
+                                copy.BrokerAccountId))));
                 }
                 copy.ManuallyEnabled = false;
                 copy.BrokerReconciled = false; // never trust registration alone
@@ -523,7 +525,8 @@ namespace PropRotation.Core
                     throw new InvalidOperationException("Cannot reconcile live account as SIM");
                 var draft = StateCodec.Copy(state);
                 AccountRecord a = draft.Accounts.FirstOrDefault(
-                    x => x.BrokerAccountId == snap.AccountId
+                    x => BrokerIdentity.Same(x.BrokerAccountId,
+                        snap.AccountId)
                         && x.Status != AccountStatus.Closed);
                 if (a == null) throw new InvalidOperationException("Unknown local SIM mapping");
                 FirmProfile profile = AccountRules.ProfileFor(draft, a);
@@ -1318,7 +1321,8 @@ namespace PropRotation.Core
                             z.TradingDay==signal.TradingDay &&
                             draft.Accounts.Any(other=>other.Id==z.AccountId &&
                                 other.Id!=a.Id &&
-                                other.BrokerAccountId==a.BrokerAccountId)))
+                                BrokerIdentity.Same(other.BrokerAccountId,
+                                    a.BrokerAccountId))))
                         .Select(a => DynamicRisk.Evaluate(draft, a,
                             signal, signal.CreatedUtc))
                         .Where(x => x.Eligible && x.Queue != RiskQueue.Parked)
@@ -1488,9 +1492,10 @@ namespace PropRotation.Core
                     fundedBroker.Positions!=0 || fundedBroker.WorkingOrders!=0 ||
                     fundedBroker.UnknownOrders!=0 || fundedBroker.Cash<=0m ||
                     fundedBroker.Equity<=0m ||
-                    fundedBroker.AccountId==source.BrokerAccountId ||
-                    draft.Accounts.Any(a=>a.BrokerAccountId==
-                        fundedBroker.AccountId &&
+                    BrokerIdentity.Same(fundedBroker.AccountId,
+                        source.BrokerAccountId) ||
+                    draft.Accounts.Any(a=>BrokerIdentity.Same(a.BrokerAccountId,
+                        fundedBroker.AccountId) &&
                         (a.Status!=AccountStatus.Closed ||
                          a.WithdrawalReviewRequired ||
                          a.PostWithdrawalRiskReviewRequired)))
@@ -1682,7 +1687,8 @@ namespace PropRotation.Core
                 if (a.Stage!=AccountStage.Funded || p==null ||
                     !a.WithdrawalReviewRequired ||
                     a.Status!=AccountStatus.Paused ||
-                    broker.AccountId!=a.BrokerAccountId ||
+                    !BrokerIdentity.Same(broker.AccountId,
+                        a.BrokerAccountId) ||
                     !broker.LocalSimulatorVerified || !broker.Connected ||
                     !broker.Complete || broker.UnknownOrders!=0 ||
                     broker.Positions!=0 || broker.WorkingOrders!=0 ||
@@ -1820,7 +1826,8 @@ namespace PropRotation.Core
                     a.Status!=AccountStatus.Paused ||
                     !broker.LocalSimulatorVerified || !broker.Connected ||
                     !broker.Complete || broker.UnknownOrders!=0 ||
-                    broker.AccountId!=a.BrokerAccountId ||
+                    !BrokerIdentity.Same(broker.AccountId,
+                        a.BrokerAccountId) ||
                     broker.Positions!=0 || broker.WorkingOrders!=0 ||
                     broker.Cash!=a.WithdrawalCashAfter ||
                     a.Balance!=broker.Cash || broker.Cash<=0m ||
@@ -1880,7 +1887,8 @@ namespace PropRotation.Core
                     a.Stage!=AccountStage.Funded ||
                     !a.PostWithdrawalRiskReviewRequired ||
                     a.WithdrawalReviewRequired ||
-                    broker.AccountId!=a.BrokerAccountId ||
+                    !BrokerIdentity.Same(broker.AccountId,
+                        a.BrokerAccountId) ||
                     !broker.LocalSimulatorVerified || !broker.Connected ||
                     !broker.Complete || broker.Positions!=0 ||
                     broker.WorkingOrders!=0 || broker.UnknownOrders!=0 ||
