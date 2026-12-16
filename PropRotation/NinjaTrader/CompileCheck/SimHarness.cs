@@ -745,6 +745,65 @@ namespace PropRotation.CompileCheck
             }
         }
 
+        private static void TestLocalSimIdentitySurvivesConnectionRename()
+        {
+            Account.All.Clear();
+            Account broker=CreateSim("Sim194");
+            Account.All.Add(broker);
+            string before=ReadOnlyAccountTelemetry.Key(broker);
+            using(var engine=new RotationEngine(new MemoryStore(
+                DefaultProfiles.CreateSimulationDefaults())))
+            using(var sim=new PropRotationSimExecutor(engine))
+            {
+                var managed=Register(engine,broker);
+                sim.RefreshBrokerStates();
+                sim.Approve(managed.Id);
+                broker.Connection.Options.Name="Changed Market Data Feed";
+                string after=ReadOnlyAccountTelemetry.Key(broker);
+                Verify(before!=after &&
+                    BrokerIdentity.Same(before,after) &&
+                    Object.ReferenceEquals(
+                        ReadOnlyAccountTelemetry.ResolveAccount(before),broker),
+                    "Sim### identity survives harmless data-connection label changes");
+                sim.RefreshBrokerStates();
+                var state=engine.Snapshot();
+                Verify(state.Accounts.Count==1 &&
+                    state.Accounts.Single().BrokerAccountId==before &&
+                    state.Accounts.Single().BrokerReconciled &&
+                    !state.GlobalKill,
+                    "existing managed SIM stays broker-reconciled despite data source rename");
+                var newRow=new AccountRecord {
+                    Id="duplicate-connection-alias",
+                    BrokerAccountId=after,
+                    ProfileId=DefaultProfiles.LucidFlex25K().Id,
+                    Stage=AccountStage.Evaluation
+                };
+                bool duplicate=false;
+                try { engine.Register(newRow); }
+                catch(InvalidOperationException){duplicate=true;}
+                Verify(duplicate && engine.Snapshot().Accounts.Count==1,
+                    "renaming a data connection cannot register same Sim account twice");
+                var window=new PropRotationManagerWindow(engine,sim);
+                try
+                {
+                    var tabs=(window.Content as DockPanel).Children
+                        .OfType<TabControl>().Single();
+                    tabs.SelectedIndex=1;
+                    var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+                    var available=(DataGrid)typeof(PropRotationManagerWindow)
+                        .GetField("availableAccountsGrid",flags).GetValue(window);
+                    var rows=available.Items.OfType<
+                        PropRotationManagerWindow.AvailableAccountRow>().ToArray();
+                    Verify(rows.Length==1 &&
+                        rows[0].AddedLabel=="YES" &&
+                        rows[0].Key==after,
+                        "Add Accounts shows one managed Sim account after connection rename");
+                }
+                finally{window.Close();}
+            }
+            Account.All.Clear();
+        }
+
         private static void TestFundedLinkUsesSeparateVerifiedBroker()
         {
             Account.All.Clear();
@@ -2182,6 +2241,7 @@ namespace PropRotation.CompileCheck
                 TestDrawdownAndFundedDaysColumns();
                 TestFundedWithdrawalViaBrokerStub();
                 TestFundedLinkUsesSeparateVerifiedBroker();
+                TestLocalSimIdentitySurvivesConnectionRename();
                 TestCashInjectionDuringTradeCannotCountAsPnL();
                 TestReferenceSim103AndTemplateEdit();
                 TestHistoricalFlatRecovery();
