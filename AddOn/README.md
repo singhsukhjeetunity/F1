@@ -353,12 +353,15 @@ receipt, provider cash transfer, commission schedule or actual funded status.
 - **One-trade-per-broker-account-per-day** survives removing and re-adding
   an account row: old reservation history still consumes that broker's
   day slot. An archived identity with outstanding cash or post-payout
-  risk review cannot be silently registered anew.
+  risk review cannot be silently registered anew. A change in NinjaTrader's
+  DATA CONNECTION display name also cannot create a new LOCAL Sim###
+  identity: F1 resolves only a unique simulator account name, or fails
+  closed if identical simulator names make the identity ambiguous.
 - **Audit scalability:** old day signal IDs are pruned only on an
   explicitly verified SIM trading-day rollover, retaining same-day
   dedupe across upgrades and restarts. The XML serializer is cached per
-  thread, and regression tests exercise 250 accounts plus thousands of
-  signal IDs. Completed reservations and payout/audit evidence stay
+  thread, and regression tests exercise 250 accounts, 2,000 completed trades
+  and 4,000 prior-day signal IDs. Completed reservations and payout/audit evidence stay
   durable for ROI; the state format is still a full-snapshot XML store,
   **not** a mature event-sourced database. Large multi-year histories
   need ongoing latency, storage and crash-recovery measurements; no
