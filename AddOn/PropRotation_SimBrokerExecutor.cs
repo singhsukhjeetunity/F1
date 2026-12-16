@@ -544,6 +544,53 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        public decimal ConfirmReviewedNonTradeAdjustment(
+            string managerAccountId)
+        {
+            lock(gate)
+            {
+                if(disposed) throw new ObjectDisposedException("SimExecutor");
+                AccountRecord a=engine.Snapshot().Accounts.FirstOrDefault(x=>
+                    x.Id==managerAccountId && x.WithdrawalReviewRequired);
+                if(a==null || sessions.ContainsKey(managerAccountId))
+                    throw new InvalidOperationException(
+                        "Select a CASH REVIEW account with no open F1 trade.");
+                Account broker=FindAccount(a.BrokerAccountId);
+                if(!IsLocalSim(broker))
+                    throw new InvalidOperationException(
+                        "LOCAL SIM provider and connected order feed required.");
+                decimal delta=engine.ConfirmNonTradingCashAdjustment(
+                    a.Id,SnapshotFor(broker),DateTime.UtcNow);
+                LastMessage="Non-trading cash movement reviewed: "+
+                    delta.ToString("C2")+"; account remains PAUSED.";
+                return delta;
+            }
+        }
+
+        public void ResolveReviewedPayoutFloor(string managerAccountId)
+        {
+            lock(gate)
+            {
+                if(disposed) throw new ObjectDisposedException("SimExecutor");
+                AccountRecord a=engine.Snapshot().Accounts.FirstOrDefault(x=>
+                    x.Id==managerAccountId &&
+                    x.PostWithdrawalRiskReviewRequired);
+                if(a==null || sessions.ContainsKey(managerAccountId))
+                    throw new InvalidOperationException(
+                        "Select a post-payout risk-review funded SIM "
+                        +"with no open manager trade.");
+                Account broker=FindAccount(a.BrokerAccountId);
+                if(!IsLocalSim(broker))
+                    throw new InvalidOperationException(
+                        "LOCAL SIM provider required; real drawdown rules "
+                        +"must be separately checked.");
+                engine.ResolvePostPayoutRiskReview(
+                    a.Id,SnapshotFor(broker),DateTime.UtcNow);
+                LastMessage="Modeled drawdown check cleared against "
+                    +"unchanged floor; account remains PAUSED.";
+            }
+        }
+
         public void Approve(string managerAccountId)
         {
             lock (gate)
