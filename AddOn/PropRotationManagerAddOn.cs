@@ -2998,8 +2998,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             AccountRecord source=state.Accounts.FirstOrDefault(a=>a.Id==id);
             if(source==null ||
                 source.Stage!=AccountStage.Evaluation ||
-                source.Status!=AccountStatus.PassedReview ||
-                !source.EverPassedEvaluation)
+                source.Status!=AccountStatus.PassedReview)
                 throw new InvalidOperationException(
                     "Select exactly one PASSED evaluation in Accounts.");
             if(state.Accounts.Any(a=>a.OriginEvaluationAccountId==id))
