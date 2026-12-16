@@ -1100,8 +1100,16 @@ namespace NinjaTrader.NinjaScript.AddOns
                         string executionId = fill.ExecutionId;
                         if (fill.Order == session.Entry)
                         {
+                            bool freshEntry=!session.Protection.ExecutionIds
+                                .Contains(executionId);
+                            if(e.Quantity<1 || e.Price<=0d)
+                                throw new InvalidOperationException(
+                                    "Unpriced or invalid broker entry fill");
                             ExecutionSafety.EntryFill(session.Protection,
                                 executionId, e.Quantity, DateTime.UtcNow);
+                            if(!freshEntry) return;
+                            session.Protection.EntryFillNotional+=
+                                Convert.ToDecimal(e.Price)*e.Quantity;
                             session.Protection.BrokerEntryId = session.Entry.OrderId;
                             engine.PersistProtection(session.Protection);
                             engine.SetReservationState(session.Reservation.Id,
@@ -1122,9 +1130,21 @@ namespace NinjaTrader.NinjaScript.AddOns
                         if (session.ExitExecutionIds.Contains(executionId))
                             return; // duplicate broker execution, no double count
                         if (e.Quantity > session.Protection.FilledContracts -
-                            session.ExitedContracts)
-                            throw new InvalidOperationException("SIM exit overfilled");
+                            session.ExitedContracts || e.Price<=0d)
+                            throw new InvalidOperationException(
+                                "SIM exit overfilled or unpriced");
                         session.ExitExecutionIds.Add(executionId);
+                        if(session.Protection.ExitExecutionIds==null)
+                            session.Protection.ExitExecutionIds=
+                                new List<string>();
+                        if(!session.Protection.ExitExecutionIds.Contains(executionId))
+                        {
+                            session.Protection.ExitExecutionIds.Add(executionId);
+                            session.Protection.ExitFilledContracts+=e.Quantity;
+                            session.Protection.ExitFillNotional+=
+                                Convert.ToDecimal(e.Price)*e.Quantity;
+                            engine.PersistProtection(session.Protection);
+                        }
                         if (flattenClose && fill.Order != null)
                             session.FlattenCloseOrders.Add(fill.Order);
                         session.ExitedContracts += e.Quantity;
@@ -1288,6 +1308,65 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
         }
 
+        private static bool VerifyExecutionCashPnl(TradeSession session,
+            decimal brokerCash, out string reason)
+        {
+            EntryProtectionRecord p=session.Protection;
+            decimal cashDelta=brokerCash-session.StartingCash;
+            reason="";
+            if(p==null || p.StartingCash<=0m ||
+                p.EntryFillNotional<=0m || p.ExitFillNotional<=0m ||
+                p.ExitFilledContracts!=p.FilledContracts ||
+                p.FilledContracts!=session.Reservation.Contracts ||
+                session.ExitedContracts!=session.Reservation.Contracts ||
+                session.Instrument==null ||
+                session.Instrument.MasterInstrument==null)
+            {
+                reason="Missing durable priced execution evidence. "
+                    +"Broker cash alone cannot certify net trading P&L.";
+                return false;
+            }
+            decimal signedPoints=p.ExitFillNotional-p.EntryFillNotional;
+            if(session.Signal.Direction==TradeSide.Short)
+                signedPoints=-signedPoints;
+            decimal gross=signedPoints*Convert.ToDecimal(
+                session.Instrument.MasterInstrument.PointValue);
+            // F1 cannot read reliable per-fill commissions in every NT8
+            // provider adapter; compare broker net cash against price-based
+            // gross with a small bounded commission/rounding allowance.
+            // A material unrelated cash adjustment is NEVER a trade.
+            decimal tolerance=Math.Max(5m,
+                (Math.Abs(session.Signal.RoundTripCommissionPerContract)+
+                    4m)*session.Reservation.Contracts);
+            if(Math.Abs(cashDelta-gross)>tolerance)
+            {
+                reason="Broker cash changed "+cashDelta.ToString("F2")+
+                    " but verified MNQ entry/exit fills imply "+
+                    gross.ToString("F2")+" gross (allowance "+
+                    tolerance.ToString("F2")+"). Suspected external cash "
+                    +"movement or another account fill; trade P&L UNKNOWN.";
+                return false;
+            }
+            return true;
+        }
+
+        private void QuarantineCashSettlement(TradeSession session,
+            string explanation)
+        {
+            armed=false;
+            engine.SuspendSimulation();
+            LastMessage="HARD STOP: "+session.Account.Name+" "+explanation+
+                " Broker is flat and original orders terminal, but settlement "
+                +"cash cannot be attributed solely to this trade. Keep payout, "
+                +"pass and performance counts blocked; review broker "
+                +"executions and cash adjustments before manual recovery.";
+            try { engine.SetReservationState(session.Reservation.Id,
+                ReservationState.Uncertain,null); }
+            catch(InvalidOperationException) { }
+            engine.SetGlobalKill(true,LastMessage);
+            sessions.Remove(session.LocalAccountId);
+        }
+
         private void ReconcileTrade(TradeSession session)
         {
             if (session.FeedPaused) return; // preserve existing broker OCO
@@ -1389,8 +1468,16 @@ namespace NinjaTrader.NinjaScript.AddOns
                 {
                     try
                     {
-                        // Verified flat order/position + broker cash:
-                        // never infer P&L from hypothetical stop/target.
+                        // Broker CashValue includes unrelated credits and
+                        // withdrawals. Require durable, priced entry/exit
+                        // executions consistent with the cash change.
+                        string cashRisk;
+                        if(!VerifyExecutionCashPnl(session,snap.Cash,
+                            out cashRisk))
+                        {
+                            QuarantineCashSettlement(session,cashRisk);
+                            return;
+                        }
                         ExecutionSafety.ConfirmFullyClosed(session.Protection,
                             true, true, DateTime.UtcNow);
                         engine.PersistProtection(session.Protection);
