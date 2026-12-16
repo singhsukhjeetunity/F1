@@ -25,6 +25,12 @@ namespace PropRotation.Core
         // Durable cash before entry submission. Required for verified settlement
         // after an AddOn/process restart; older records lack this evidence.
         public decimal StartingCash { get; set; }
+        // Durable, priced broker executions. CashValue deltas alone can
+        // include deposits, withdrawals, fees and unrelated manual fills.
+        public decimal EntryFillNotional { get; set; }
+        public decimal ExitFillNotional { get; set; }
+        public int ExitFilledContracts { get; set; }
+        public List<string> ExitExecutionIds { get; set; }
         public int RequestedContracts { get; set; }
         public int FilledContracts { get; set; }
         public int StopCoveredContracts { get; set; }
@@ -42,6 +48,7 @@ namespace PropRotation.Core
             ReservationId = ""; AccountId = ""; Instrument = "";
             BrokerEntryId = ""; StopOrderId = ""; TargetOrderId = "";
             ExecutionIds = new List<string>();
+            ExitExecutionIds = new List<string>();
             ReconciliationRequired = true;
             Lifecycle = EntryLifecycle.Reserved;
         }
