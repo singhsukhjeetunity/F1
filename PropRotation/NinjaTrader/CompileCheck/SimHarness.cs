@@ -354,8 +354,11 @@ namespace PropRotation.CompileCheck
                     Verify(!hasAction(managedPage,"Apply Template") &&
                         hasAction(addPage,"Apply Template"),
                         "Apply Template appears ONLY in Add Accounts beside its firm picker");
-                    Verify(hasAction(managedPage,"Reconcile Withdrawal"),
-                        "funded broker cash adjustment is reviewable from Accounts without state file edits");
+                    Verify(hasAction(managedPage,"Reconcile Withdrawal") &&
+                        hasAction(managedPage,"Reconcile Adjustment") &&
+                        hasAction(managedPage,"Review Payout Risk") &&
+                        hasAction(managedPage,"Promote Passed → Funded SIM"),
+                        "cash credit/debit, post-payout risk and linked funded SIM workflows are native Accounts actions");
                     var addHeader=available.ColumnHeaderStyle.Setters
                         .OfType<Setter>().FirstOrDefault(x=>
                             x.Property==FrameworkElement.ContextMenuProperty);
@@ -739,6 +742,76 @@ namespace PropRotation.CompileCheck
                     "cash mismatch does not invent a replacement order "
                     +"or clear its uncertain reservation");
             }
+            }
+        }
+
+        private static void TestFundedLinkUsesSeparateVerifiedBroker()
+        {
+            Account.All.Clear();
+            Account eval=CreateSim("Sim189");
+            Account funded=CreateSim("Sim190");
+            eval.Cash=26500;
+            funded.Cash=25000;
+            Account.All.Add(eval);Account.All.Add(funded);
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            var passed=new AccountRecord {
+                Id="passed-eval-189",
+                BrokerAccountId=ReadOnlyAccountTelemetry.Key(eval),
+                ProfileId=DefaultProfiles.LucidFlex25K().Id,
+                Stage=AccountStage.Evaluation,
+                Status=PropRotation.Core.AccountStatus.PassedReview,
+                BeganAsEvaluation=true,EverPassedEvaluation=true,
+                InitialBalance=25000m,Balance=26500m,Equity=26500m,
+                DrawdownFloor=24000m,TradingDays=5,
+                PeakEndOfDayBalance=26500m,PeakIntradayEquity=26500m
+            };
+            state.Accounts.Add(passed);
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            using(var sim=new PropRotationSimExecutor(engine))
+            {
+                var trade=new Position {
+                    Instrument=Instrument.GetInstrument("MNQ 03-27"),
+                    Quantity=1,MarketPosition=MarketPosition.Long
+                };
+                eval.Positions.Add(trade);
+                bool blocked=false;
+                try { sim.PromotePassedToSeparateFundedSim(
+                    passed.Id,ReadOnlyAccountTelemetry.Key(funded)); }
+                catch(InvalidOperationException){blocked=true;}
+                Verify(blocked && engine.Snapshot().Accounts.Count==1,
+                    "source evaluation cannot be promoted with broker position");
+                eval.Positions.Clear();
+                var foreign=new Order {
+                    Instrument=Instrument.GetInstrument("MNQ 03-27"),
+                    OrderState=OrderState.Working,Name="FOREIGN"
+                };
+                funded.Orders.Add(foreign);
+                blocked=false;
+                try { sim.PromotePassedToSeparateFundedSim(
+                    passed.Id,ReadOnlyAccountTelemetry.Key(funded)); }
+                catch(InvalidOperationException){blocked=true;}
+                Verify(blocked && engine.Snapshot().Accounts.Count==1,
+                    "new funded broker identity must have no unknown working orders");
+                funded.Orders.Clear();
+                string id=sim.PromotePassedToSeparateFundedSim(
+                    passed.Id,ReadOnlyAccountTelemetry.Key(funded));
+                EngineState after=engine.Snapshot();
+                Verify(after.Accounts.Count==2 &&
+                    after.Accounts.Single(a=>a.Id==id).Stage==AccountStage.Funded &&
+                    after.Accounts.Single(a=>a.Id==id).Status==
+                        PropRotation.Core.AccountStatus.Paused &&
+                    after.Accounts.Single(a=>a.Id==id).OriginEvaluationAccountId==
+                        passed.Id &&
+                    after.Accounts.Single(a=>a.Id==passed.Id).Status==
+                        PropRotation.Core.AccountStatus.PassedReview &&
+                    !after.Accounts.Single(a=>a.Id==id).LocalSimApproved,
+                    "funded link requires two distinct broker-flat SIM accounts and starts paused");
+                bool duplicate=false;
+                try { sim.PromotePassedToSeparateFundedSim(
+                    passed.Id,ReadOnlyAccountTelemetry.Key(funded)); }
+                catch(InvalidOperationException){duplicate=true;}
+                Verify(duplicate && engine.Snapshot().Accounts.Count==2,
+                    "funded promotion is one-time and cannot duplicate evaluation economics");
             }
         }
 
@@ -2108,6 +2181,7 @@ namespace PropRotation.CompileCheck
                 TestIndependentLifecycleBadges();
                 TestDrawdownAndFundedDaysColumns();
                 TestFundedWithdrawalViaBrokerStub();
+                TestFundedLinkUsesSeparateVerifiedBroker();
                 TestCashInjectionDuringTradeCannotCountAsPnL();
                 TestReferenceSim103AndTemplateEdit();
                 TestHistoricalFlatRecovery();
