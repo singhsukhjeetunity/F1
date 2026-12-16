@@ -309,62 +309,75 @@ pending.
 - Deterministic tests: `TestSim102ProtectedFeedInterruption`, `TestSim102BrokenOcoAfterReconnect`, `TestUnexpectedStopLossWhileConnected`, `TestBrokenOcoDisconnectedCannotSubmit`, `TestUnsafeOcoInventoryNeverBlindlyFlattens`, `TestOpenSessionCrashAdoption` and `TestScheduledFlattenRollover`. API-stub tests **cannot** verify real broker transport, actual cancellation behavior or VPS uptime; run native NinjaTrader SIM acceptance before unattended use.
 - Action refusals now appear in a compact inline explanation with a **NEXT** resolution step. High-risk actions (flatten, recovery, archive) retain explicit confirmation. This removes repetitive modal popup friction without bypassing approval.
 
-### Funded SIM: external payout cash and drawdown reconciliation
+### F1 lifecycle hardening: SIM accounting, payouts, replay and account reuse
 
-F1 can observe LOCAL SIM account cash/equity but NinjaTrader's generic
-`CashValue` snapshot does **not** identify why cash changed. A cash reduction
-could be a payout, manual trade, commission, or an account adjustment.
-Therefore F1 **does not automatically call any cash drop a payout**.
+**All functions remain LOCAL SIM only; there is NO live prop-firm payment
+or execution adapter.** F1 can observe NinjaTrader broker `CashValue`
+and priced order executions, but those feeds do NOT authenticate a payout
+receipt, provider cash transfer, commission schedule or actual funded status.
 
-- On a **funded** account with **no open position, working/unknown orders,
-  or unresolved F1 reservation**, a broker cash decrease from the last
-  authoritative broker cash is detected. The account becomes **PAUSED /
-  CASH REVIEW**, retains the actual broker cash/equity and blocks new entries.
-  The drop is not added to trade losses, daily trade P&L or the verified
-  strategy statistics; no pass/fail/payout is invented.
-- Verify the withdrawal in the provider's transaction or payout statement.
-  In **Accounts**, select exactly one affected account and click
-  **Reconcile Withdrawal**. F1 displays broker cash before/after and the
-  exact decrease for confirmation. It obtains a NEW connected LOCAL SIM
-  broker snapshot and requires the **same amount**, **zero broker positions**,
-  **zero working/unknown orders**, and **no unresolved reservations**.
-- Only a withdrawal matching an existing reviewed payout's **gross amount
-  and pre-withdrawal broker cash**, or a qualified payout-ready cycle under
-  the saved SIM firm template, can be accepted. Ambiguous adjustments stay
-  paused. Previously recorded reviewed payouts are matched **without a
-  second payout/ROI ledger entry**; otherwise a newly confirmed qualifying
-  SIM payout is added once. These are still **internal SIM records, not
-  authenticated bank receipts**.
-- Once reviewed, the withdrawal adjusts realized and daily trading-P&L
-  baselines to exclude cash paid out, resets payout-cycle profit and
-  qualifying funded winning days, and resets funded contract scaling.
-  It uses the **lower actual broker cash** and **retains the more
-  conservative modeled trailing drawdown floor** (or locked floor). It
-  does NOT raise usable risk or assume firm-specific post-payout rule
-  changes. The account stays PAUSED until deliberately resumed.
-- If the actual post-payout cash/equity is at/below the modeled floor,
-  **POST-PAYOUT RISK REVIEW** stays latched and broker reconciliation is
-  blocked. Confirm the actual prop-firm drawdown/floor separately. The
-  LOCAL SIM template cannot verify real firm drawdown after payout.
-- If the withdrawal was taken while an F1 trade or order was still open,
-  or before a trusted initial broker cash observation, attribution from
-  CashValue alone is not possible. Never overwrite account-state files,
-  manually change the baseline, or infer a payout from an unknown trade
-  settlement. No live funded-account adapter is implemented.
+- **Any unexpected cash debit OR credit on a broker-flat evaluation or funded
+  Sim###** with no unresolved manager order now triggers **CASH REVIEW** and
+  pauses that account. It cannot count toward a trading win, evaluation
+  pass, payout eligibility, strategy PF or qualified day. On Accounts use
+  **Reconcile Withdrawal** only for a qualifying, provider-documented
+  funded payout; use **Reconcile Adjustment** for a separately documented
+  non-trading cash transfer, fee, reset or credit. Both require a new flat
+  connected broker snapshot and a deliberate operator confirmation.
+  Neither action changes actual broker cash. A review does NOT constitute
+  external payment verification.
+- **External cash movement while a trade is OPEN** is checked at settlement
+  against durable, priced entry/exit executions and a bounded commission
+  allowance. If the broker cash delta disagrees materially with those
+  executions, F1 marks that trade **P&L UNVERIFIED**, hard-stops entries
+  and requires manual broker review; it NEVER attributes the unexplained
+  cash to an earned signal, strategy PF or evaluation pass. Older pre-change
+  sessions missing priced fill evidence also fail closed.
+- **Payout review no longer pretends the broker cash already moved.**
+  The actual balance/equity remains authoritative until NinjaTrader
+  reports a withdrawal. Matching an earlier internal SIM payout to a
+  new observed cash decrease is idempotent. Funded cycle profit, qualifying
+  days and contract scaling reset, while the current/highest conservative
+  drawdown floor is preserved across daily rollover. A flat account at
+  or below that floor stays in **POST-PAYOUT RISK REVIEW**; Accounts →
+  **Review Payout Risk** can only clear the LOCAL SIM lock after fresh
+  broker equity is strictly ABOVE the UNCHANGED floor. It cannot waive
+  or rewrite a real firm's payout/drawdown conditions.
+- **Evaluations and funded accounts are distinct identities.** In Accounts
+  select one passed evaluation → **Promote Passed → Funded SIM**, choose a
+  DIFFERENT fresh, flat Sim### account and confirm. The old evaluation
+  remains PASSED and the new funded record starts PAUSED until separately
+  reviewed/approved. The funded record references its originating eval
+  so ROI eval→payout conversion is counted once. No real funded account
+  is created or activated by this local SIM operation.
+- **One-trade-per-broker-account-per-day** survives removing and re-adding
+  an account row: old reservation history still consumes that broker's
+  day slot. An archived identity with outstanding cash or post-payout
+  risk review cannot be silently registered anew.
+- **Audit scalability:** old day signal IDs are pruned only on an
+  explicitly verified SIM trading-day rollover, retaining same-day
+  dedupe across upgrades and restarts. The XML serializer is cached per
+  thread, and regression tests exercise 250 accounts plus thousands of
+  signal IDs. Completed reservations and payout/audit evidence stay
+  durable for ROI; the state format is still a full-snapshot XML store,
+  **not** a mature event-sourced database. Large multi-year histories
+  need ongoing latency, storage and crash-recovery measurements; no
+  arbitrary data is dropped to improve test performance.
 
-**Native VPS acceptance:** Using a FLAT funded Sim### account, test
-(1) a genuine broker cash decrease, (2) review / confirmation, (3) restart
-without duplicate payout ledger entries, (4) a non-payout cash decrease that
-must stay paused, and (5) post-payout cash at/below locked floor. Confirm
-the one-trade/day limit and actual broker protections remain unchanged.
-API-stub and synthetic tests are NOT native NinjaTrader validation.
+**Native acceptance:** Test a deposit, a debit/fee, a genuine reviewed payout,
+cash movement during a protected trade, EOD after payout, removal/re-add
+on the same broker day, old-identity vs funded-identity transition,
+broker disconnect, and restart. Check that no unknown trade is credited
+and no unsafe account resumes automatically. Synthetic .NET and
+API-stub Windows CI are NOT native NT8 or provider acceptance.
+
 
 ### ROI Tracker / performance (automatic, no manual entries)
 
 The redesigned **ROI Tracker** tab recalculates from F1's saved accounts, verified SIM executions and the payout-review ledger. It contains 16 compact KPIs: **total evaluations**, **evaluations passed**, **payout count**, **net payout cash recorded**, **assumed evaluation spend**, **model net ROI**, **model net dollars**, **number of prop firms**, **pass rate**, **payout rate**, **evaluation→payout rate**, **funded accounts**, **verified strategy net profit factor**, **total completed trades**, **verified win rate**, and **verified wins/losses**. It explicitly shows the equation **pass rate × payout rate = eval→payout rate**.
 
 - **Pass rate** = distinct passed evaluation accounts ÷ tracked evaluation accounts. A funded account originally registered as an evaluation remains counted. A directly added funded account is NOT invented as an evaluation.
-- **Payout rate** = distinct passed evaluation accounts with at least one recorded reviewed payout ÷ distinct passed evaluations. Repeated payouts from the same account increase payout count/cash, but not the conversion numerator.
+- **Payout rate** = distinct passed evaluation accounts (including their separately linked funded SIM records) with at least one internally recorded reviewed payout ÷ distinct passed evaluations. Repeated payouts from the same account increase payout count/cash, but not the conversion numerator.
 - **Eval→payout rate** = distinct paid evaluation accounts ÷ total evaluations. No denominators = **—**, not an invented zero percentage.
 - **Strategy net PF** = gross positive verified closed trade P&L ÷ absolute gross negative verified closed trade P&L. **Win rate** = verified profitable trades ÷ all verified closed trades (including breakevens). Profit factor is **—** until a verified loss exists. Old completed trades without stored P&L remain in the **total trades** count but are excluded from PF and win rate.
 - **Evaluation spend** is a SIM estimate: one configured fee per registered evaluation (captured on registration for new accounts; current default used for undated legacy evaluations). Real fees, resets, activation costs and actual deposits are unavailable automatically.
