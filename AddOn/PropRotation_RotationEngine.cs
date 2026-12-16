@@ -258,7 +258,34 @@ namespace PropRotation.Core
                             r.AccountId == a.Id &&
                             r.TradingDay == a.TradingDay &&
                             r.State == ReservationState.RecoveredFlat);
-                        if (recoveredUnknownPnl)
+                        if (a.WithdrawalReviewRequired ||
+                            a.PostWithdrawalRiskReviewRequired)
+                        {
+                            // A flat broker cash adjustment is neither an
+                            // executed loss nor a verified payout. Existing
+                            // verified trades may still earn their completed
+                            // trading day, but do not apply the normal
+                            // balance-triggered FAILED/payout transition.
+                            FirmProfile p=AccountRules.ProfileFor(draft,a);
+                            a.TodayCompletedTrades=Math.Max(
+                                a.TodayCompletedTrades,
+                                draft.Reservations.Count(r=>
+                                    r.AccountId==a.Id &&
+                                    r.TradingDay==a.TradingDay &&
+                                    r.State==ReservationState.Completed));
+                            if (p!=null && a.TodayCompletedTrades>0)
+                            {
+                                a.TradingDays++;
+                                a.LargestProfitDay=Math.Max(
+                                    a.LargestProfitDay,a.DayNetProfit);
+                                if(a.DayNetProfit>=p.QualifyingDayProfit)
+                                    a.QualifyingProfitableDays++;
+                            }
+                            a.Status=AccountStatus.Paused;
+                            a.ManuallyEnabled=false;
+                            a.WatchdogIsolated=true;
+                        }
+                        else if (recoveredUnknownPnl)
                         {
                             // An old trade has UNKNOWN realized trade P&L.
                             // Apply only conservative drawdown tracking.
@@ -520,6 +547,7 @@ namespace PropRotation.Core
                     a.WithdrawalCashBefore=a.LastObservedLocalSimCash;
                     a.WithdrawalCashAfter=snap.Cash;
                     a.WithdrawalDetectedUtc=snap.AsOfUtc;
+                    a.WithdrawalDetectedDay=a.TradingDay;
                     a.StatusBeforeWithdrawalReview=a.Status;
                     a.WithdrawalReviewNote="Unexplained flat-account cash "
                         +"reduction. Verify the processed payout in the "
@@ -564,7 +592,11 @@ namespace PropRotation.Core
                     a.FrozenScalingMicroContracts = baseMicro;
                 a.BrokerPermittedMicroContracts =
                     a.FrozenScalingMicroContracts;
-                a.WatchdogIsolated = false;
+                // Isolate the verified-FLAT reviewing account, NOT every
+                // other healthy account in the portfolio. Global hedging
+                // still fails closed if any unknown reservation appears.
+                a.WatchdogIsolated=a.WithdrawalReviewRequired ||
+                    a.PostWithdrawalRiskReviewRequired;
                 a.BrokerConnected = true;
                 a.BrokerDataAuthoritative = true;
                 a.BrokerReconciled = !a.WithdrawalReviewRequired &&
@@ -1540,7 +1572,8 @@ namespace PropRotation.Core
                 a.ConfirmedBrokerWithdrawals+=gross;
                 // Move the TODAY cash-opening baseline down by the payout.
                 // Earnings are unchanged: the withdrawal is not a loss.
-                a.LocalSimDayOpeningCash-=gross;
+                if (a.WithdrawalDetectedDay==a.TradingDay)
+                    a.LocalSimDayOpeningCash-=gross;
                 a.RealizedPnl=broker.Cash-a.InitialBalance+
                     a.ConfirmedBrokerWithdrawals;
                 a.DailyPnl=broker.Equity-a.LocalSimDayOpeningCash;
@@ -1570,6 +1603,7 @@ namespace PropRotation.Core
                 a.BrokerDataAuthoritative=true;
                 a.BrokerReconciled=
                     !a.PostWithdrawalRiskReviewRequired;
+                a.WatchdogIsolated=a.PostWithdrawalRiskReviewRequired;
                 a.LastBrokerUpdateUtc=broker.AsOfUtc;
                 a.Status=AccountStatus.Paused;
                 a.ManuallyEnabled=false;
