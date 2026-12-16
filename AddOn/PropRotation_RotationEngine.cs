@@ -346,8 +346,13 @@ namespace PropRotation.Core
                 }
                 if (draft.SeenSignalDay!=day)
                 {
+                    // Pre-upgrade records have no day tag. Preserve their
+                    // unknown/same-day IDs through the FIRST upgrade day;
+                    // otherwise a restart can replay an already processed
+                    // signal into a second account.
+                    if(!String.IsNullOrWhiteSpace(draft.SeenSignalDay))
+                        draft.SeenSignalIds.Clear();
                     draft.SeenSignalDay=day;
-                    draft.SeenSignalIds.Clear();
                     changed=true;
                 }
                 if (changed) Commit(draft);
@@ -1059,8 +1064,9 @@ namespace PropRotation.Core
                 var draft = StateCodec.Copy(state);
                 if(draft.SeenSignalDay!=day)
                 {
+                    if(!String.IsNullOrWhiteSpace(draft.SeenSignalDay))
+                        draft.SeenSignalIds.Clear();
                     draft.SeenSignalDay=day;
-                    draft.SeenSignalIds.Clear();
                 }
                 foreach (AccountRecord a in draft.Accounts)
                 {
