@@ -155,6 +155,21 @@ namespace PropRotation.Core
                 StringComparer.Ordinal);
             foreach(SimPayoutLedgerEntry e in payouts)
                 paidAccounts.Add(e.AccountId);
+            // A passed evaluation and its funded brokerage identity are
+            // distinct records. Credit eval→payout conversion to the
+            // ORIGINAL evaluation, not a second invented purchase.
+            foreach(AccountRecord funded in accounts.Where(a=>
+                a.CompletedPayouts>0 &&
+                !String.IsNullOrWhiteSpace(a.OriginEvaluationAccountId)))
+                paidAccounts.Add(funded.OriginEvaluationAccountId);
+            foreach(SimPayoutLedgerEntry payment in payouts)
+            {
+                AccountRecord funded=accounts.FirstOrDefault(a=>
+                    a.Id==payment.AccountId);
+                if(funded!=null &&
+                    !String.IsNullOrWhiteSpace(funded.OriginEvaluationAccountId))
+                    paidAccounts.Add(funded.OriginEvaluationAccountId);
+            }
             decimal projected=0m;
             foreach(AccountRecord a in accounts.Where(a=>
                 a.Status==AccountStatus.PayoutReview &&
