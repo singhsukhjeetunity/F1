@@ -1808,6 +1808,76 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestFlatFailedAccountDoesNotStopHealthyRotation()
+        {
+            DateTime now=DateTime.UtcNow;
+            string day=TimeZoneInfo.ConvertTimeFromUtc(now,
+                TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"))
+                .ToString("yyyy-MM-dd");
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            var failed=Account("BREACHED",balance:24400m,floor:24500m);
+            failed.Status=AccountStatus.Active;
+            failed.ManuallyEnabled=true;
+            failed.TradingDay=day;
+            failed.LastBrokerUpdateUtc=now.AddSeconds(-1);
+            failed.LastObservedLocalSimCash=24400m;
+            failed.LocalSimDayOpeningCash=24400m;
+            var good=Account("HEALTHY");
+            good.Status=AccountStatus.Active;
+            good.ManuallyEnabled=true;
+            good.TradingDay=day;
+            good.LastBrokerUpdateUtc=now.AddSeconds(-1);
+            good.BrokerConnected=true;
+            good.BrokerReconciled=true;
+            good.BrokerDataAuthoritative=true;
+            good.PermissionsConfirmed=true;
+            good.RuleSettingsConfirmed=true;
+            good.NewsPermissionConfirmed=true;
+            good.TradingHoursConfirmed=true;
+            good.DailyLossLimitSettingConfirmed=true;
+            state.Accounts.Add(failed);
+            state.Accounts.Add(good);
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                engine.ArmSimulation();
+                engine.ReconcileLocalSim(FundedCashSnapshot(failed,
+                    24400m,DateTime.UtcNow));
+                EngineState after=engine.Snapshot();
+                Assert(after.Accounts.Single(a=>a.Id==failed.Id).Status==
+                    AccountStatus.Failed && !after.GlobalKill,
+                    "verified-flat failed evaluation is isolated, not "
+                    +"a global safety-stop on healthy accounts");
+                TradeSignal signal=Signal("healthy-after-fail",now);
+                signal.TradingDay=day;
+                RouteDecision routed=engine.Route(signal);
+                Assert(routed.Accepted && routed.AccountId==good.Id,
+                    "healthy account can receive next signal after "
+                    +"another broker-flat account fails evaluation");
+            }
+            var unresolved=DefaultProfiles.CreateSimulationDefaults();
+            failed=Account("OPEN-BREACHED",balance:24400m,floor:24500m);
+            failed.Status=AccountStatus.Active;
+            failed.ManuallyEnabled=true;
+            failed.TradingDay=day;
+            failed.LastBrokerUpdateUtc=now.AddSeconds(-1);
+            failed.LastObservedLocalSimCash=24400m;
+            failed.OpenPositions=1;
+            unresolved.Accounts.Add(failed);
+            using(var engine=new RotationEngine(new MemoryStore(unresolved)))
+            {
+                var snap=FundedCashSnapshot(failed,24400m,
+                    DateTime.UtcNow);
+                snap.Positions=1;
+                snap.PositionSide=TradeSide.Long;
+                snap.PositionExposureGroup="NQ";
+                engine.ReconcileLocalSim(snap);
+                Assert(engine.Snapshot().GlobalKill &&
+                    engine.Snapshot().LastStopReason.Contains("unresolved"),
+                    "account failing drawdown WITH exposure latches "
+                    +"portfolio HARD STOP, rather than silently rotating");
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -1833,6 +1903,7 @@ namespace PropRotation.Simulation
             TestPersistedDailyDedupeCompactionAndScale();
             TestLegacyDedupeMigrationAndArchivedRisk();
             TestManualPostPayoutRiskReviewGuard();
+            TestFlatFailedAccountDoesNotStopHealthyRotation();
             TestSimulationAndLimits();
             TestHistoricalCsvReplay();
             TestAccountRegistrationAndArchive();
