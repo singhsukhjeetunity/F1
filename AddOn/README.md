@@ -309,6 +309,56 @@ pending.
 - Deterministic tests: `TestSim102ProtectedFeedInterruption`, `TestSim102BrokenOcoAfterReconnect`, `TestUnexpectedStopLossWhileConnected`, `TestBrokenOcoDisconnectedCannotSubmit`, `TestUnsafeOcoInventoryNeverBlindlyFlattens`, `TestOpenSessionCrashAdoption` and `TestScheduledFlattenRollover`. API-stub tests **cannot** verify real broker transport, actual cancellation behavior or VPS uptime; run native NinjaTrader SIM acceptance before unattended use.
 - Action refusals now appear in a compact inline explanation with a **NEXT** resolution step. High-risk actions (flatten, recovery, archive) retain explicit confirmation. This removes repetitive modal popup friction without bypassing approval.
 
+### Funded SIM: external payout cash and drawdown reconciliation
+
+F1 can observe LOCAL SIM account cash/equity but NinjaTrader's generic
+`CashValue` snapshot does **not** identify why cash changed. A cash reduction
+could be a payout, manual trade, commission, or an account adjustment.
+Therefore F1 **does not automatically call any cash drop a payout**.
+
+- On a **funded** account with **no open position, working/unknown orders,
+  or unresolved F1 reservation**, a broker cash decrease from the last
+  authoritative broker cash is detected. The account becomes **PAUSED /
+  CASH REVIEW**, retains the actual broker cash/equity and blocks new entries.
+  The drop is not added to trade losses, daily trade P&L or the verified
+  strategy statistics; no pass/fail/payout is invented.
+- Verify the withdrawal in the provider's transaction or payout statement.
+  In **Accounts**, select exactly one affected account and click
+  **Reconcile Withdrawal**. F1 displays broker cash before/after and the
+  exact decrease for confirmation. It obtains a NEW connected LOCAL SIM
+  broker snapshot and requires the **same amount**, **zero broker positions**,
+  **zero working/unknown orders**, and **no unresolved reservations**.
+- Only a withdrawal matching an existing reviewed payout's **gross amount
+  and pre-withdrawal broker cash**, or a qualified payout-ready cycle under
+  the saved SIM firm template, can be accepted. Ambiguous adjustments stay
+  paused. Previously recorded reviewed payouts are matched **without a
+  second payout/ROI ledger entry**; otherwise a newly confirmed qualifying
+  SIM payout is added once. These are still **internal SIM records, not
+  authenticated bank receipts**.
+- Once reviewed, the withdrawal adjusts realized and daily trading-P&L
+  baselines to exclude cash paid out, resets payout-cycle profit and
+  qualifying funded winning days, and resets funded contract scaling.
+  It uses the **lower actual broker cash** and **retains the more
+  conservative modeled trailing drawdown floor** (or locked floor). It
+  does NOT raise usable risk or assume firm-specific post-payout rule
+  changes. The account stays PAUSED until deliberately resumed.
+- If the actual post-payout cash/equity is at/below the modeled floor,
+  **POST-PAYOUT RISK REVIEW** stays latched and broker reconciliation is
+  blocked. Confirm the actual prop-firm drawdown/floor separately. The
+  LOCAL SIM template cannot verify real firm drawdown after payout.
+- If the withdrawal was taken while an F1 trade or order was still open,
+  or before a trusted initial broker cash observation, attribution from
+  CashValue alone is not possible. Never overwrite account-state files,
+  manually change the baseline, or infer a payout from an unknown trade
+  settlement. No live funded-account adapter is implemented.
+
+**Native VPS acceptance:** Using a FLAT funded Sim### account, test
+(1) a genuine broker cash decrease, (2) review / confirmation, (3) restart
+without duplicate payout ledger entries, (4) a non-payout cash decrease that
+must stay paused, and (5) post-payout cash at/below locked floor. Confirm
+the one-trade/day limit and actual broker protections remain unchanged.
+API-stub and synthetic tests are NOT native NinjaTrader validation.
+
 ### ROI Tracker / performance (automatic, no manual entries)
 
 The redesigned **ROI Tracker** tab recalculates from F1's saved accounts, verified SIM executions and the payout-review ledger. It contains 16 compact KPIs: **total evaluations**, **evaluations passed**, **payout count**, **net payout cash recorded**, **assumed evaluation spend**, **model net ROI**, **model net dollars**, **number of prop firms**, **pass rate**, **payout rate**, **evaluation→payout rate**, **funded accounts**, **verified strategy net profit factor**, **total completed trades**, **verified win rate**, and **verified wins/losses**. It explicitly shows the equation **pass rate × payout rate = eval→payout rate**.
