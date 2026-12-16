@@ -213,6 +213,10 @@ namespace PropRotation.Core
                 a.PeakEndOfDayBalance=broker.Cash;
                 a.PeakIntradayEquity=broker.Equity;
                 a.LocalSimDayOpeningCash=broker.Cash;
+                a.LastObservedLocalSimCash=broker.Cash;
+                a.WithdrawalReviewRequired=false;
+                a.PostWithdrawalRiskReviewRequired=false;
+                a.ConfirmedBrokerWithdrawals=0m;
                 a.BrokerReconciled=false;
                 a.BrokerDataAuthoritative=false;
                 a.LastBrokerUpdateUtc=default(DateTime);
@@ -494,16 +498,57 @@ namespace PropRotation.Core
                     throw new InvalidOperationException("Begin SIM trading day before reconciliation");
                 if (a.LastBrokerUpdateUtc == default(DateTime))
                     a.LocalSimDayOpeningCash = snap.Cash;
+                // Funded accounts can have cash taken OUTSIDE F1. Broker
+                // CashValue alone cannot distinguish a payout from a manual
+                // trade or account adjustment. Quarantine any unexplained
+                // broker cash reduction while flat and free of F1 reservations.
+                // Never infer a payout, a loss, or a qualifying winning day.
+                bool noUnsettled = !draft.Reservations.Any(r=>
+                    r.AccountId==a.Id &&
+                    r.State!=ReservationState.Completed &&
+                    r.State!=ReservationState.Cancelled &&
+                    r.State!=ReservationState.RecoveredFlat);
+                bool flat = snap.Positions==0 && snap.WorkingOrders==0;
+                if (a.Stage==AccountStage.Funded &&
+                    a.LastObservedLocalSimCash>0m &&
+                    snap.Cash<a.LastObservedLocalSimCash-0.01m &&
+                    noUnsettled && flat && !a.WithdrawalReviewRequired)
+                {
+                    a.WithdrawalReviewRequired=true;
+                    a.WithdrawalCashBefore=a.LastObservedLocalSimCash;
+                    a.WithdrawalCashAfter=snap.Cash;
+                    a.WithdrawalDetectedUtc=snap.AsOfUtc;
+                    a.StatusBeforeWithdrawalReview=a.Status;
+                    a.WithdrawalReviewNote="Unexplained flat-account cash "
+                        +"reduction. Verify the processed payout in the "
+                        +"provider's records, then use Reconcile Withdrawal "
+                        +"in F1 Manager. Do not treat it as trade P&L.";
+                    a.Status=AccountStatus.Paused;
+                    a.ManuallyEnabled=false;
+                }
+                if (a.WithdrawalReviewRequired)
+                {
+                    // A second account movement invalidates any old approval
+                    // amount; the user must confirm the LATEST broker cash.
+                    a.WithdrawalCashAfter=snap.Cash;
+                    a.BrokerReconciled=false;
+                }
+                a.LastObservedLocalSimCash=snap.Cash;
                 a.Balance = snap.Cash;
                 a.Equity = snap.Equity;
-                a.RealizedPnl = snap.Cash - a.InitialBalance;
+                // Only previously REVIEWED broker withdrawals offset cash
+                // when calculating trading performance.
+                if (!a.WithdrawalReviewRequired)
+                    a.RealizedPnl=snap.Cash-a.InitialBalance+
+                        a.ConfirmedBrokerWithdrawals;
                 a.UnrealizedPnl = snap.Equity - snap.Cash;
                 a.PeakIntradayEquity = Math.Max(a.PeakIntradayEquity, snap.Equity);
                 if (profile.Drawdown == DrawdownKind.IntradayTrailing)
                     a.DrawdownFloor = Math.Max(a.DrawdownFloor,
                         Math.Min(a.InitialBalance + profile.LockedFloorOffset,
                             a.PeakIntradayEquity - profile.MaxLoss));
-                a.DailyPnl = snap.Equity - a.LocalSimDayOpeningCash;
+                if (!a.WithdrawalReviewRequired)
+                    a.DailyPnl = snap.Equity - a.LocalSimDayOpeningCash;
                 a.OpenPositions = snap.Positions;
                 a.WorkingOrders = snap.WorkingOrders;
                 a.OpenSide = snap.PositionSide;
@@ -520,14 +565,25 @@ namespace PropRotation.Core
                 a.WatchdogIsolated = false;
                 a.BrokerConnected = true;
                 a.BrokerDataAuthoritative = true;
-                a.BrokerReconciled = true;
+                a.BrokerReconciled = !a.WithdrawalReviewRequired &&
+                    !a.PostWithdrawalRiskReviewRequired;
                 a.LastBrokerUpdateUtc = snap.AsOfUtc;
                 a.PermissionsConfirmed = true; // ONLY local SIM, never live
                 a.RuleSettingsConfirmed = true; // virtual firm model
                 a.DailyLossLimitSettingConfirmed = true;
                 a.TradingHoursConfirmed = true;
                 a.NewsPermissionConfirmed = true; // SIM TEST ignores news
-                if (a.Equity <= a.DrawdownFloor)
+                if (a.WithdrawalReviewRequired ||
+                    a.PostWithdrawalRiskReviewRequired)
+                {
+                    // Keep actual broker equity for sizing/risk display, but
+                    // do not classify an unexplained cash reduction as a
+                    // FAILED trade, or permit new entries.
+                    a.Status=AccountStatus.Paused;
+                    a.ManuallyEnabled=false;
+                    a.BrokerReconciled=false;
+                }
+                else if (a.Equity <= a.DrawdownFloor)
                 {
                     a.Status = AccountStatus.Failed;
                     a.ManuallyEnabled = false;
@@ -637,7 +693,9 @@ namespace PropRotation.Core
                 a.OpenSymbolGroup = "";
                 a.Balance = verifiedCash;
                 a.Equity = verifiedCash;
-                a.RealizedPnl = verifiedCash-a.InitialBalance;
+                a.LastObservedLocalSimCash = verifiedCash;
+                a.RealizedPnl = verifiedCash-a.InitialBalance+
+                    a.ConfirmedBrokerWithdrawals;
                 a.UnrealizedPnl = 0m;
                 a.DailyPnl = verifiedCash-a.LocalSimDayOpeningCash;
                 a.DayNetProfit += netCashPnl;
@@ -1319,6 +1377,10 @@ namespace PropRotation.Core
                 a.DayNetProfit = 0;
                 a.DailyPnl = 0;
                 a.BrokerReconciled = false; // new funded account identity
+                a.LastObservedLocalSimCash=0m;
+                a.ConfirmedBrokerWithdrawals=0m;
+                a.WithdrawalReviewRequired=false;
+                a.PostWithdrawalRiskReviewRequired=false;
                 a.FrozenScalingMicroContracts = p.FundedStartingMicro;
                 a.BrokerPermittedMicroContracts = p.FundedStartingMicro;
                 a.LastBrokerUpdateUtc = nowUtc;
@@ -1337,7 +1399,9 @@ namespace PropRotation.Core
                 var draft = StateCodec.Copy(state);
                 AccountRecord a = Find(draft, accountId);
                 FirmProfile p = AccountRules.ProfileFor(draft, a);
-                if (p == null || a.Status != AccountStatus.PayoutReview ||
+                if (p == null || a.WithdrawalReviewRequired ||
+                    a.PostWithdrawalRiskReviewRequired ||
+                    a.Status != AccountStatus.PayoutReview ||
                     !AccountRules.CanRequestPayout(a, p) ||
                     requested < p.MinimumPayout ||
                     requested > AccountRules.AvailablePayout(a, p))
@@ -1361,13 +1425,145 @@ namespace PropRotation.Core
                     draft.SimPayoutLedger=new List<SimPayoutLedgerEntry>();
                 draft.SimPayoutLedger.Add(new SimPayoutLedgerEntry {
                     AccountId=a.Id, RecordedUtc=nowUtc,
-                    GrossAmount=requested,NetAmount=net
+                    GrossAmount=requested,NetAmount=net,
+                    BrokerCashBefore=a.LastObservedLocalSimCash>0m ?
+                        a.LastObservedLocalSimCash : 0m
                 });
                 draft.TotalPayoutsNet += net;
                 draft.SimulationBankroll += net;
                 draft.CompletedPayoutCycles++;
                 Commit(draft);
                 return net;
+            }
+        }
+
+        // Explicit operator confirmation against a fresh LOCAL SIM broker
+        // snapshot. There is no authenticated cash-withdrawal transaction API
+        // in NinjaTrader's generic account CashValue field. Never auto-credit
+        // an unexplained decrease, and never use a user-entered guessed P&L.
+        public decimal ConfirmObservedSimWithdrawal(string accountId,
+            LocalSimulationSnapshot broker, DateTime nowUtc)
+        {
+            if (broker==null || nowUtc.Kind!=DateTimeKind.Utc ||
+                broker.AsOfUtc.Kind!=DateTimeKind.Utc ||
+                broker.AsOfUtc>nowUtc.AddSeconds(5) ||
+                (nowUtc-broker.AsOfUtc).TotalSeconds>10)
+                throw new InvalidOperationException(
+                    "Fresh UTC broker evidence required. Reconnect NinjaTrader "
+                    +"and retry with no working positions or orders.");
+            lock(sync)
+            {
+                if(state.Mode!=ExecutionMode.Simulation)
+                    throw new InvalidOperationException(
+                        "Withdrawal reconciliation is LOCAL SIM only. "
+                        +"No live payout routing is connected.");
+                var draft=StateCodec.Copy(state);
+                AccountRecord a=Find(draft,accountId);
+                FirmProfile p=AccountRules.ProfileFor(draft,a);
+                if (a.Stage!=AccountStage.Funded || p==null ||
+                    !a.WithdrawalReviewRequired ||
+                    a.Status!=AccountStatus.Paused ||
+                    broker.AccountId!=a.BrokerAccountId ||
+                    !broker.LocalSimulatorVerified || !broker.Connected ||
+                    !broker.Complete || broker.UnknownOrders!=0 ||
+                    broker.Positions!=0 || broker.WorkingOrders!=0 ||
+                    broker.Cash!=a.WithdrawalCashAfter ||
+                    a.Balance!=broker.Cash || broker.Equity<=0m ||
+                    draft.Reservations.Any(r=>r.AccountId==a.Id &&
+                        r.State!=ReservationState.Completed &&
+                        r.State!=ReservationState.Cancelled &&
+                        r.State!=ReservationState.RecoveredFlat))
+                    throw new InvalidOperationException(
+                        "Withdrawal evidence no longer matches this PAUSED "
+                        +"funded LOCAL SIM account. Check broker Positions "
+                        +"and Orders; refresh the account and retry.");
+                decimal gross=a.WithdrawalCashBefore-broker.Cash;
+                if(gross<=0m || gross>a.WithdrawalCashBefore)
+                    throw new InvalidOperationException(
+                        "No valid broker cash withdrawal to reconcile.");
+                // Match a previously reviewed SIM payout by its EXACT
+                // pre-withdrawal cash and gross. No guessing or double count.
+                SimPayoutLedgerEntry recorded=(draft.SimPayoutLedger ??
+                    new List<SimPayoutLedgerEntry>())
+                    .LastOrDefault(e=>e.AccountId==a.Id &&
+                        !e.BrokerWithdrawalConfirmed &&
+                        e.BrokerCashBefore==a.WithdrawalCashBefore &&
+                        e.GrossAmount==gross &&
+                        e.RecordedUtc!=default(DateTime) &&
+                        e.RecordedUtc<=nowUtc &&
+                        (nowUtc-e.RecordedUtc).TotalDays<=45);
+                bool priorPayout=recorded!=null;
+                if (!priorPayout &&
+                    (a.StatusBeforeWithdrawalReview!=
+                        AccountStatus.PayoutReview ||
+                     !AccountRules.CanRequestPayout(a,p) ||
+                     gross<p.MinimumPayout ||
+                     gross>AccountRules.AvailablePayout(a,p)))
+                    throw new InvalidOperationException(
+                        "Cash decrease is NOT matched to a reviewed payout "
+                        +"or a qualifying payout-ready cycle. It could be a "
+                        +"loss, fee or adjustment. Leave the account PAUSED "
+                        +"and check the provider's withdrawal record.");
+                if (!priorPayout)
+                {
+                    decimal net=gross*p.TraderSplit;
+                    if(draft.SimPayoutLedger==null)
+                        draft.SimPayoutLedger=
+                            new List<SimPayoutLedgerEntry>();
+                    recorded=new SimPayoutLedgerEntry {
+                        AccountId=a.Id,RecordedUtc=nowUtc,
+                        GrossAmount=gross,NetAmount=net,
+                        BrokerCashBefore=a.WithdrawalCashBefore
+                    };
+                    draft.SimPayoutLedger.Add(recorded);
+                    draft.TotalPayoutsNet+=net;
+                    draft.SimulationBankroll+=net;
+                    draft.CompletedPayoutCycles++;
+                    a.WithdrawnTotal+=gross;
+                    a.CompletedPayouts++;
+                }
+                recorded.BrokerWithdrawalConfirmed=true;
+                recorded.BrokerWithdrawalConfirmedUtc=nowUtc;
+                recorded.BrokerWithdrawalReviewReference=
+                    "Operator reviewed exact broker CashValue reduction";
+                a.ConfirmedBrokerWithdrawals+=gross;
+                // Move the TODAY cash-opening baseline down by the payout.
+                // Earnings are unchanged: the withdrawal is not a loss.
+                a.LocalSimDayOpeningCash-=gross;
+                a.RealizedPnl=broker.Cash-a.InitialBalance+
+                    a.ConfirmedBrokerWithdrawals;
+                a.DailyPnl=broker.Equity-a.LocalSimDayOpeningCash;
+                a.PayoutCycleProfit=0m;
+                a.WithdrawableProfit=0m;
+                a.PayoutCycleQualifyingDays=0;
+                // Retain the more conservative modeled trailing floor:
+                // actual provider rules are not certified by this AddOn.
+                a.DrawdownFloor=Math.Max(a.DrawdownFloor,
+                    a.InitialBalance+p.LockedFloorOffset);
+                a.FrozenScalingMicroContracts=p.FundedStartingMicro;
+                a.BrokerPermittedMicroContracts=p.FundedStartingMicro;
+                a.WithdrawalReviewRequired=false;
+                a.PostWithdrawalRiskReviewRequired=
+                    Math.Min(broker.Cash,broker.Equity)<=a.DrawdownFloor;
+                a.WithdrawalReviewNote=a.PostWithdrawalRiskReviewRequired ?
+                    "Withdrawal confirmed; broker equity at/below modeled "
+                    +"drawdown floor. Remain PAUSED. Verify firm-specific "
+                    +"post-payout risk rules before any trading." :
+                    "Withdrawal confirmed from broker CashValue by operator; "
+                    +"not trading P&L. Account remains paused for review.";
+                a.Balance=broker.Cash;
+                a.Equity=broker.Equity;
+                a.UnrealizedPnl=broker.Equity-broker.Cash;
+                a.LastObservedLocalSimCash=broker.Cash;
+                a.BrokerConnected=true;
+                a.BrokerDataAuthoritative=true;
+                a.BrokerReconciled=
+                    !a.PostWithdrawalRiskReviewRequired;
+                a.LastBrokerUpdateUtc=broker.AsOfUtc;
+                a.Status=AccountStatus.Paused;
+                a.ManuallyEnabled=false;
+                Commit(draft);
+                return gross;
             }
         }
 
