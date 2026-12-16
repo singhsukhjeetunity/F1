@@ -1654,6 +1654,10 @@ namespace NinjaTrader.NinjaScript.AddOns
             else if(a.Status==AccountStatus.PassedReview ||
                 a.Status==AccountStatus.PayoutReview)
             { condition="Milestone";detail="SIM milestone reached; review required, no new trades"; }
+            else if(a.WithdrawalReviewRequired ||
+                a.PostWithdrawalRiskReviewRequired)
+            { condition="Blocked";detail="Broker cash changed outside F1. "
+                +"Reconcile Withdrawal; account remains paused."; }
             else if(broker==null || !broker.SnapshotRead)
             { condition="Blocked";detail="Broker snapshot unavailable / disconnected"; }
             else if(broker.UnknownOrders!=0)
@@ -1726,6 +1730,12 @@ namespace NinjaTrader.NinjaScript.AddOns
             }
             label = "●  IN PROGRESS";
             color = Palette("#B8C2CC");
+            if (a.WithdrawalReviewRequired ||
+                a.PostWithdrawalRiskReviewRequired)
+            {
+                reason = a.WithdrawalReviewNote;
+                return;
+            }
             if (a.RecoveryPnlUnverified)
             {
                 reason = "An operator-verified FLAT recovery lost execution-level "
@@ -1767,6 +1777,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                 return "Payout review";
             if (a.Status == AccountStatus.Failed)
                 return "Failed · drawdown";
+            if (a.WithdrawalReviewRequired)
+                return "CASH REVIEW · "+
+                    (a.WithdrawalCashBefore-a.WithdrawalCashAfter)
+                        .ToString("C0")+" unexplained";
+            if (a.PostWithdrawalRiskReviewRequired)
+                return "Payout confirmed · drawdown review";
             if (a.RecoveryPnlUnverified)
                 return "Flat recovered · P&L unverified";
             if (a.Stage == AccountStage.Evaluation && p != null &&
@@ -1878,6 +1894,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 ()=>PauseSelected(true),false));
             actions.Children.Add(ActionButton("Resume Selected",
                 ApproveSelectedSim,false));
+            actions.Children.Add(ActionButton("Reconcile Withdrawal",
+                ReconcileSelectedWithdrawal,false));
             actions.Children.Add(ActionButton("Remove Selected",
                 ArchiveSelected,true));
             panel.Children.Add(actions);
@@ -2920,6 +2938,51 @@ namespace NinjaTrader.NinjaScript.AddOns
             if (simExecutor != null) simExecutor.ResetStop();
             else engine.SetGlobalKill(false);
             Refresh();
+        }
+
+        private void ReconcileSelectedWithdrawal()
+        {
+            string id=SelectedAccount();
+            AccountRecord a=engine.Snapshot().Accounts
+                .FirstOrDefault(x=>x.Id==id);
+            if(a==null || a.Stage!=AccountStage.Funded ||
+                !a.WithdrawalReviewRequired)
+                throw new InvalidOperationException(
+                    "Select one funded account marked CASH REVIEW. "
+                    +"Its broker cash must have decreased while flat, "
+                    +"and its payout must be documented. Other accounts "
+                    +"cannot use this action.");
+            decimal amount=a.WithdrawalCashBefore-a.WithdrawalCashAfter;
+            if(amount<=0m)
+                throw new InvalidOperationException(
+                    "No valid cash decrease. Keep the account paused "
+                    +"and inspect its transaction history.");
+            string message="Funded LOCAL SIM: "+
+                a.BrokerAccountId.Split(':').Last().Trim()+
+                "\nCash before: "+a.WithdrawalCashBefore.ToString("C2")+
+                "\nCash now: "+a.WithdrawalCashAfter.ToString("C2")+
+                "\nDifference: "+amount.ToString("C2")+
+                "\n\nConfirm only after checking your broker/provider "
+                +"statement that this ENTIRE cash reduction was an "
+                +"actual payout, NOT a trading loss, fee or adjustment. "
+                +"F1 will re-read the live LOCAL SIM cash and require "
+                +"zero positions or working orders. It will preserve "
+                +"trade P&L, reset the payout cycle and keep the "
+                +"account PAUSED. Unknown firm drawdown rules are NOT "
+                +"automatically verified.\n\nConfirm withdrawal?";
+            if(MessageBox.Show(message,"Confirm SIM cash withdrawal",
+                MessageBoxButton.YesNo,MessageBoxImage.Warning)!=
+                MessageBoxResult.Yes)
+                return;
+            if(simExecutor==null)
+                throw new InvalidOperationException(
+                    "LOCAL SIM executor unavailable. Reconnect NinjaTrader.");
+            decimal reconciled=simExecutor.ConfirmReviewedSimWithdrawal(id);
+            Refresh();
+            ShowActionNotice("Reviewed "+reconciled.ToString("C2")+
+                " broker withdrawal; not a trading loss. "
+                +"Account remains PAUSED. Verify the firm's drawdown "
+                +"floor before resuming.");
         }
 
         private string SelectedAccount()
