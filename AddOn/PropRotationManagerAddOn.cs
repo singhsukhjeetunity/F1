@@ -2829,7 +2829,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     +"and Saved template above and click Apply Template.");
             EngineState snapshot=engine.Snapshot();
             AccountRecord mapped=snapshot.Accounts.FirstOrDefault(a=>
-                a.BrokerAccountId==selected[0].Key &&
+                BrokerIdentity.Same(a.BrokerAccountId,selected[0].Key) &&
                 a.Status!=AccountStatus.Closed);
             if(mapped==null)
                 throw new InvalidOperationException(
@@ -3005,9 +3005,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                 throw new InvalidOperationException(
                     "This evaluation already has a linked funded account.");
             string[] candidates=AvailableAccountKeys().Where(key=>
-                !String.Equals(key,source.BrokerAccountId,
-                    StringComparison.Ordinal) &&
-                !state.Accounts.Any(a=>a.BrokerAccountId==key &&
+                !BrokerIdentity.Same(key,source.BrokerAccountId) &&
+                !state.Accounts.Any(a=>BrokerIdentity.Same(
+                    a.BrokerAccountId,key) &&
                     a.Status!=AccountStatus.Closed))
                 .Where(key=>{
                     ObservedAccount b=ReadOnlyAccountTelemetry.Snapshot(key);
@@ -3340,16 +3340,20 @@ namespace NinjaTrader.NinjaScript.AddOns
                 .Where(a=>a.Status!=AccountStatus.Closed)
                 .Select(a=>a.BrokerAccountId))
                 .Where(x=>!String.IsNullOrWhiteSpace(x))
-                .Distinct(StringComparer.Ordinal)
+                .GroupBy(x=>BrokerIdentity.Canonical(x),
+                    StringComparer.OrdinalIgnoreCase)
+                .Select(group=>group.FirstOrDefault(x=>listed.Contains(x))
+                    ??group.First())
                 .OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray();
             var rows=new List<AvailableAccountRow>(keys.Length);
             int addedCount=0,archivedCount=0,availableCount=0;
             foreach(string key in keys)
             {
                 AccountRecord managed=snapshot.Accounts.FirstOrDefault(a=>
-                    a.BrokerAccountId==key && a.Status!=AccountStatus.Closed);
+                    BrokerIdentity.Same(a.BrokerAccountId,key) &&
+                    a.Status!=AccountStatus.Closed);
                 AccountRecord archived=managed==null ? snapshot.Accounts
-                    .LastOrDefault(a=>a.BrokerAccountId==key &&
+                    .LastOrDefault(a=>BrokerIdentity.Same(a.BrokerAccountId,key) &&
                         a.Status==AccountStatus.Closed) : null;
                 FirmProfile p=managed==null && archived==null ? null :
                     AccountRules.ProfileFor(snapshot,managed??archived);
@@ -3463,7 +3467,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     continue;
                 }
                 AccountRecord existing = engine.Snapshot().Accounts.FirstOrDefault(
-                    a => a.BrokerAccountId == key &&
+                    a => BrokerIdentity.Same(a.BrokerAccountId,key) &&
                         a.Status != AccountStatus.Closed);
                 // Existing accounts retain their original chosen firm
                 // template and stage. Re-adding can safely resume a
