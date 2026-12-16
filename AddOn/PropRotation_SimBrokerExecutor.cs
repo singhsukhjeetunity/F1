@@ -94,9 +94,7 @@ namespace NinjaTrader.NinjaScript.AddOns
 
         private static Account FindAccount(string key)
         {
-            lock (Account.All)
-                return Account.All.FirstOrDefault(a =>
-                    ReadOnlyAccountTelemetry.Key(a) == key);
+            return ReadOnlyAccountTelemetry.ResolveAccount(key);
         }
 
         // NinjaTrader local Sim101/Sim102 accounts can follow a market-data
@@ -339,6 +337,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                     try
                     {
                         LocalSimulationSnapshot snapshot = SnapshotFor(acc);
+                        if(ReadOnlyAccountTelemetry.SameAccountIdentity(
+                            snapshot.AccountId,a.BrokerAccountId))
+                            snapshot.AccountId=a.BrokerAccountId;
                         engine.ReconcileLocalSim(snapshot);
                     }
                     catch (Exception ex)
@@ -535,6 +536,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                         "LOCAL NinjaTrader SIM accounts only; live "
                         +"prop payout verification is not supported.");
                 LocalSimulationSnapshot fresh=SnapshotFor(broker);
+                if(ReadOnlyAccountTelemetry.SameAccountIdentity(
+                    fresh.AccountId,a.BrokerAccountId))
+                    fresh.AccountId=a.BrokerAccountId;
                 decimal gross=engine.ConfirmObservedSimWithdrawal(
                     managerAccountId,fresh,DateTime.UtcNow);
                 LastMessage="SIM withdrawal reconciled: "+
@@ -559,8 +563,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if(!IsLocalSim(broker))
                     throw new InvalidOperationException(
                         "LOCAL SIM provider and connected order feed required.");
+                LocalSimulationSnapshot evidence=SnapshotFor(broker);
+                if(ReadOnlyAccountTelemetry.SameAccountIdentity(
+                    evidence.AccountId,a.BrokerAccountId))
+                    evidence.AccountId=a.BrokerAccountId;
                 decimal delta=engine.ConfirmNonTradingCashAdjustment(
-                    a.Id,SnapshotFor(broker),DateTime.UtcNow);
+                    a.Id,evidence,DateTime.UtcNow);
                 LastMessage="Non-trading cash movement reviewed: "+
                     delta.ToString("C2")+"; account remains PAUSED.";
                 return delta;
@@ -584,8 +592,12 @@ namespace NinjaTrader.NinjaScript.AddOns
                     throw new InvalidOperationException(
                         "LOCAL SIM provider required; real drawdown rules "
                         +"must be separately checked.");
+                LocalSimulationSnapshot evidence=SnapshotFor(broker);
+                if(ReadOnlyAccountTelemetry.SameAccountIdentity(
+                    evidence.AccountId,a.BrokerAccountId))
+                    evidence.AccountId=a.BrokerAccountId;
                 engine.ResolvePostPayoutRiskReview(
-                    a.Id,SnapshotFor(broker),DateTime.UtcNow);
+                    a.Id,evidence,DateTime.UtcNow);
                 LastMessage="Modeled drawdown check cleared against "
                     +"unchanged floor; account remains PAUSED.";
             }
@@ -643,7 +655,11 @@ namespace NinjaTrader.NinjaScript.AddOns
                 if (!status.SnapshotRead || status.Positions > 0 || status.WorkingOrders > 0)
                     throw new InvalidOperationException(
                         "Account must be flat with zero working orders before SIM approval");
-                engine.ReconcileLocalSim(SnapshotFor(acc));
+                LocalSimulationSnapshot fresh=SnapshotFor(acc);
+                if(ReadOnlyAccountTelemetry.SameAccountIdentity(
+                    fresh.AccountId,a.BrokerAccountId))
+                    fresh.AccountId=a.BrokerAccountId;
+                engine.ReconcileLocalSim(fresh);
                 engine.ApproveLocalSimAccount(managerAccountId, true);
                 LastMessage = "Approved LOCAL SIM only: " + a.BrokerAccountId;
             }
