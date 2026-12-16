@@ -1839,6 +1839,10 @@ namespace PropRotation.Simulation
             state.Accounts.Add(good);
             using(var engine=new RotationEngine(new MemoryStore(state)))
             {
+                // Every persisted broker confirmation deliberately expires
+                // at engine restart. Reconcile the healthy sibling first,
+                // exactly as the LOCAL SIM executor does at startup.
+                engine.ConfirmSimulatedAccount(good.Id,now);
                 engine.ArmSimulation();
                 engine.ReconcileLocalSim(FundedCashSnapshot(failed,
                     24400m,DateTime.UtcNow));
