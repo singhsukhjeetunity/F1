@@ -1877,6 +1877,7 @@ namespace PropRotation.Core
         {
             if(broker==null || nowUtc.Kind!=DateTimeKind.Utc ||
                 broker.AsOfUtc.Kind!=DateTimeKind.Utc ||
+                broker.AsOfUtc>nowUtc.AddSeconds(5) ||
                 (nowUtc-broker.AsOfUtc).TotalSeconds>10)
                 throw new InvalidOperationException("Fresh UTC broker snapshot required.");
             lock(sync)
