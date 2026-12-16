@@ -203,6 +203,10 @@ namespace PropRotation.Core
         public string WithdrawalDetectedDay { get; set; }
         public AccountStatus StatusBeforeWithdrawalReview { get; set; }
         public decimal ConfirmedBrokerWithdrawals { get; set; }
+        // Signed, explicitly reviewed NON-PAYOUT cash movements. Positive
+        // credits and negative debits are both removed from trading P&L.
+        public decimal ConfirmedNonTradingCashMovement { get; set; }
+        public int ReviewedNonTradingAdjustments { get; set; }
         public string WithdrawalReviewNote { get; set; }
         public bool PostWithdrawalRiskReviewRequired { get; set; }
         public bool PermissionsConfirmed { get; set; }
