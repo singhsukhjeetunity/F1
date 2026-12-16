@@ -1503,6 +1503,179 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestCrossLifecycleBrokerDailyCap()
+        {
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            string day=TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,
+                TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"))
+                .ToString("yyyy-MM-dd");
+            var previous=Account("PREVIOUS");
+            previous.BrokerAccountId="SIM-REUSED-ACCOUNT";
+            previous.Status=AccountStatus.Closed;
+            previous.TradingDay=day;
+            previous.TodayTradeCount=1;
+            state.Accounts.Add(previous);
+            state.Reservations.Add(new Reservation {
+                Id="legacy-res",AccountId=previous.Id,
+                TradingDay=day,State=ReservationState.Completed,
+                Contracts=1
+            });
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                var again=Account("NEW-RECORD");
+                again.BrokerAccountId=previous.BrokerAccountId;
+                engine.Register(again);
+                var copy=engine.Snapshot().Accounts.Single(x=>
+                    x.Id=="NEW-RECORD");
+                Assert(copy.TodayTradeCount>=1 && copy.TradingDay==day,
+                    "readding an archived SIM inherits consumed broker-day slot");
+                DateTime now=DateTime.UtcNow;
+                engine.ConfirmSimulatedAccount(again.Id,now);
+                engine.SetManualPause(again.Id,false);
+                engine.BeginTradingDay(day,now);
+                engine.ArmSimulation();
+                TradeSignal sig=Signal("new-record-same-day",now);
+                sig.TradingDay=day;
+                Assert(!engine.Route(sig).Accepted,
+                    "new lifecycle ID cannot evade one trade per broker per day");
+            }
+        }
+
+        private static void TestCashCreditsCannotBuyEvaluationPass()
+        {
+            DateTime now=DateTime.UtcNow;
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            var eval=Account("CREDIT-EVAL");
+            eval.TradingDay=now.ToString("yyyy-MM-dd");
+            eval.LastObservedLocalSimCash=25000m;
+            eval.LastBrokerUpdateUtc=now.AddSeconds(-1);
+            eval.LocalSimDayOpeningCash=25000m;
+            eval.Status=AccountStatus.Active;
+            eval.ManuallyEnabled=true;
+            eval.TradingDays=10;
+            state.Accounts.Add(eval);
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                engine.ReconcileLocalSim(FundedCashSnapshot(eval,27000m,
+                    DateTime.UtcNow));
+                var pending=engine.Snapshot().Accounts.Single();
+                Assert(pending.WithdrawalReviewRequired &&
+                    pending.Status==AccountStatus.Paused &&
+                    pending.RealizedPnl==0m &&
+                    !AccountRules.CanPassEvaluation(pending,
+                        DefaultProfiles.LucidFlex25K()),
+                    "outside cash CREDIT quarantined; never an eval pass");
+                decimal adjustment=engine.ConfirmNonTradingCashAdjustment(
+                    eval.Id,FundedCashSnapshot(eval,27000m,
+                        DateTime.UtcNow),DateTime.UtcNow);
+                var reviewed=engine.Snapshot().Accounts.Single();
+                Assert(adjustment==2000m &&
+                    reviewed.ConfirmedNonTradingCashMovement==2000m &&
+                    reviewed.RealizedPnl==0m && reviewed.DailyPnl==0m &&
+                    AccountRules.EvalProfit(reviewed)==0m &&
+                    reviewed.Status==AccountStatus.Paused,
+                    "manual credit classification removes unearned profit "
+                    +"from evaluation progress, PnL and daily figures");
+                Assert(engine.Snapshot().CompletedPayoutCycles==0 &&
+                    !engine.Snapshot().Accounts.Single()
+                        .WithdrawalReviewRequired,
+                    "credit does not create a payout or persistent cash loop");
+                engine.ReconcileLocalSim(FundedCashSnapshot(eval,27000m,
+                    DateTime.UtcNow));
+                Assert(!engine.Snapshot().Accounts.Single()
+                    .WithdrawalReviewRequired,
+                    "unchanged broker cash never reopens the same credit review");
+                bool repeatDenied=false;
+                try
+                {
+                    engine.ConfirmNonTradingCashAdjustment(eval.Id,
+                        FundedCashSnapshot(eval,27000m,DateTime.UtcNow),
+                        DateTime.UtcNow);
+                }
+                catch(InvalidOperationException){repeatDenied=true;}
+                Assert(repeatDenied,
+                    "external cash adjustment cannot be confirmed twice");
+            }
+        }
+
+        private static void TestDrawdownFloorAndFundedCycleAfterPayout()
+        {
+            DateTime now=DateTime.UtcNow;
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            var funded=FundedWithdrawalTestAccount("FLOOR-EOD",now,26500m);
+            funded.PeakEndOfDayBalance=27000m;
+            state.Accounts.Add(funded);
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                engine.RecordReviewedPayout(funded.Id,1000m,now);
+                var paid=engine.Snapshot().Accounts.Single();
+                Assert(paid.DrawdownFloor==26500m &&
+                    paid.PayoutCycleProfit==0m,
+                    "reviewed payout cannot lower prior locked drawdown");
+                engine.BeginLocalSimulationDay("2099-09-08",DateTime.UtcNow);
+                var later=engine.Snapshot().Accounts.Single();
+                Assert(later.DrawdownFloor>=26500m,
+                    "EOD drawdown routine cannot reduce the conservative post-payout floor");
+                Assert(later.FrozenScalingMicroContracts==
+                    DefaultProfiles.LucidFlex25K().FundedStartingMicro,
+                    "contract scale uses new payout-cycle profit, not cash "
+                    +"or profits earned before payout");
+            }
+        }
+
+        private static void TestDistinctFundedPromotionAndRoiLink()
+        {
+            DateTime now=DateTime.UtcNow;
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            var passed=Account("PASSED-PARENT",balance:26500m);
+            passed.Status=AccountStatus.PassedReview;
+            passed.EverPassedEvaluation=true;
+            passed.BeganAsEvaluation=true;
+            passed.TradingDays=6;
+            passed.LargestProfitDay=450m;
+            passed.BrokerAccountId="LOCAL-SIM::Sim177";
+            state.Accounts.Add(passed);
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                var target=FundedCashSnapshot(passed,25000m,now);
+                target.AccountId="LOCAL-SIM::Sim178";
+                string id=engine.LinkPassedEvaluationToFundedSim(
+                    passed.Id,target,now);
+                var snap=engine.Snapshot();
+                var source=snap.Accounts.Single(a=>a.Id==passed.Id);
+                var funded=snap.Accounts.Single(a=>a.Id==id);
+                Assert(snap.Accounts.Count==2 &&
+                    source.Status==AccountStatus.PassedReview &&
+                    source.Stage==AccountStage.Evaluation &&
+                    funded.Status==AccountStatus.Paused &&
+                    funded.Stage==AccountStage.Funded &&
+                    funded.OriginEvaluationAccountId==source.Id &&
+                    funded.BrokerAccountId!=source.BrokerAccountId &&
+                    funded.InitialBalance==25000m &&
+                    !funded.ManuallyEnabled && !funded.LocalSimApproved,
+                    "promotion retains passed evaluation and registers "
+                    +"different, flat, paused funded broker identity");
+                Assert(SimRoiCalculator.FromState(snap).Evaluations==1 &&
+                    SimRoiCalculator.FromState(snap).PassedEvaluations==1 &&
+                    SimRoiCalculator.FromState(snap).AssumedEvaluationFees==
+                        state.Settings.SimulationEvalFee,
+                    "promotion does not create another evaluation purchase");
+                bool duplicate=false;
+                try { engine.LinkPassedEvaluationToFundedSim(
+                    passed.Id,target,now); }
+                catch(InvalidOperationException){duplicate=true;}
+                Assert(duplicate,"one passed evaluation cannot be linked twice");
+                var paid=engine.Snapshot();
+                paid.Accounts.Single(a=>a.Id==id).CompletedPayouts=1;
+                paid.Accounts.Single(a=>a.Id==id).Status=AccountStatus.Closed;
+                var roi=SimRoiCalculator.FromState(paid);
+                Assert(roi.PayingEvaluationAccounts==1 &&
+                    roi.EvalToPayoutRate==1m &&
+                    roi.Evaluations==1,
+                    "linked funded payout flows back to exactly one eval-to-payout conversion");
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -1521,6 +1694,10 @@ namespace PropRotation.Simulation
             TestBrokerCashWithdrawalReview();
             TestUnreviewedBrokerCashAndRiskFloor();
             TestWithdrawalRolloverAndPortfolioIsolation();
+            TestCashCreditsCannotBuyEvaluationPass();
+            TestCrossLifecycleBrokerDailyCap();
+            TestDrawdownFloorAndFundedCycleAfterPayout();
+            TestDistinctFundedPromotionAndRoiLink();
             TestSimulationAndLimits();
             TestHistoricalCsvReplay();
             TestAccountRegistrationAndArchive();
