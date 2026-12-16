@@ -1021,6 +1021,9 @@ namespace NinjaTrader.NinjaScript.AddOns
                     Id=r.SignalId, Instrument=p.Instrument, ExposureGroup=r.ExposureGroup,
                     TradingDay=r.TradingDay, Direction=r.Direction,
                     StopPoints=r.StopPoints, TargetPoints=r.TargetPoints,
+                    RoundTripCommissionPerContract=
+                        r.RoundTripCommissionPerContract>0m ?
+                        r.RoundTripCommissionPerContract : 1.50m,
                     CreatedUtc=DateTime.UtcNow
                 },
                 Brackets=new List<Bracket> {
