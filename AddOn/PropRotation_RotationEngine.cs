@@ -1573,8 +1573,11 @@ namespace PropRotation.Core
                     requested < p.MinimumPayout ||
                     requested > AccountRules.AvailablePayout(a, p))
                     throw new InvalidOperationException("Payout not eligible");
-                a.Balance -= requested;
-                a.Equity = a.Balance;
+                // A human-reviewed payout request is NOT broker evidence
+                // that cash was withdrawn. Keep CashValue and NetLiquidation
+                // authoritative until an observed withdrawal matches the
+                // ledger, otherwise an overnight rollover can falsely
+                // classify the hypothetical cash deduction as a loss.
                 a.WithdrawnTotal += requested;
                 a.CompletedPayouts++;
                 a.PayoutCycleProfit = 0m;
