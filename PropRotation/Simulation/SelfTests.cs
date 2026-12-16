@@ -1676,6 +1676,47 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestPersistedDailyDedupeCompactionAndScale()
+        {
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            state.SeenSignalDay="2026-06-01";
+            for(int i=0;i<4000;i++)
+                state.SeenSignalIds.Add("OLD-DAY-"+i);
+            for(int i=0;i<250;i++)
+            {
+                var a=Account("SCALE-"+i);
+                a.Status=AccountStatus.Paused;
+                a.TradingDay="2026-06-01";
+                state.Accounts.Add(a);
+            }
+            state.Reservations.Add(new Reservation {
+                Id="historical-retained",
+                AccountId="SCALE-0",TradingDay="2026-06-01",
+                State=ReservationState.Completed,VerifiedLocalSimPnl=true,
+                VerifiedLocalSimNetPnl=25m
+            });
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                engine.BeginLocalSimulationDay("2026-06-02",Day1.AddDays(1));
+                var next=engine.Snapshot();
+                Assert(next.SeenSignalIds.Count==0 &&
+                    next.SeenSignalDay=="2026-06-02" &&
+                    next.Accounts.Count==250 &&
+                    next.Reservations.Count==1 &&
+                    next.Reservations.Single().VerifiedLocalSimNetPnl==25m,
+                    "250-account day rollover compacts 4k obsolete dedupe "
+                    +"IDs without losing any reservation or ROI history");
+                for(int i=0;i<3;i++)
+                {
+                    var copy=StateCodec.Copy(engine.Snapshot());
+                    Assert(copy.Accounts.Count==250 &&
+                        copy.Reservations.Count==1 &&
+                        copy.SeenSignalDay=="2026-06-02",
+                        "large durable account snapshot deep-copy stays consistent");
+                }
+            }
+        }
+
         public static void RunAll()
         {
             count = 0;
@@ -1698,6 +1739,7 @@ namespace PropRotation.Simulation
             TestCrossLifecycleBrokerDailyCap();
             TestDrawdownFloorAndFundedCycleAfterPayout();
             TestDistinctFundedPromotionAndRoiLink();
+            TestPersistedDailyDedupeCompactionAndScale();
             TestSimulationAndLimits();
             TestHistoricalCsvReplay();
             TestAccountRegistrationAndArchive();
