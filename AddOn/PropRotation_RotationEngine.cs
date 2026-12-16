@@ -138,6 +138,15 @@ namespace PropRotation.Core
                 if (draft.Accounts.Any(a => a.BrokerAccountId == account.BrokerAccountId
                     && a.Status != AccountStatus.Closed))
                     throw new InvalidOperationException("Broker account is already tracked");
+                if(draft.Accounts.Any(a=>a.BrokerAccountId==
+                    account.BrokerAccountId && a.Status==AccountStatus.Closed &&
+                    (a.WithdrawalReviewRequired ||
+                     a.PostWithdrawalRiskReviewRequired)))
+                    throw new InvalidOperationException(
+                        "This removed broker identity has an unresolved "
+                        +"cash adjustment or post-payout floor. Do not "
+                        +"reset F1 accounting by re-registering it; "
+                        +"use a NEW simulator account identity.");
                 // Archiving never erases one-trade/day history. A re-added
                 // broker identity must inherit today's consumed reservation
                 // slot; creating a new F1 record is NOT a new NT8 account.
@@ -1481,7 +1490,10 @@ namespace PropRotation.Core
                     fundedBroker.Equity<=0m ||
                     fundedBroker.AccountId==source.BrokerAccountId ||
                     draft.Accounts.Any(a=>a.BrokerAccountId==
-                        fundedBroker.AccountId && a.Status!=AccountStatus.Closed))
+                        fundedBroker.AccountId &&
+                        (a.Status!=AccountStatus.Closed ||
+                         a.WithdrawalReviewRequired ||
+                         a.PostWithdrawalRiskReviewRequired)))
                     throw new InvalidOperationException(
                         "Choose a DIFFERENT, untracked, flat Sim### account "
                         +"as the funded identity. The original passed "
