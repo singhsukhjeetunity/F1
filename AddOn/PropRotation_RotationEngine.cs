@@ -1664,12 +1664,19 @@ namespace PropRotation.Core
                         e.RecordedUtc<=nowUtc &&
                         (nowUtc-e.RecordedUtc).TotalDays<=45);
                 bool priorPayout=recorded!=null;
+                // The review latch intentionally makes normal payout
+                // eligibility FALSE. Check the PRE-REVIEW snapshot without
+                // clearing the real account's safety latch or trading state.
+                AccountRecord preReview=StateCodec.CopyAccount(a);
+                preReview.WithdrawalReviewRequired=false;
+                preReview.PostWithdrawalRiskReviewRequired=false;
+                preReview.Status=a.StatusBeforeWithdrawalReview;
                 if (!priorPayout &&
                     (a.StatusBeforeWithdrawalReview!=
                         AccountStatus.PayoutReview ||
-                     !AccountRules.CanRequestPayout(a,p) ||
+                     !AccountRules.CanRequestPayout(preReview,p) ||
                      gross<p.MinimumPayout ||
-                     gross>AccountRules.AvailablePayout(a,p)))
+                     gross>AccountRules.AvailablePayout(preReview,p)))
                     throw new InvalidOperationException(
                         "Cash decrease is NOT matched to a reviewed payout "
                         +"or a qualifying payout-ready cycle. It could be a "
