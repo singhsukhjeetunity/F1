@@ -660,6 +660,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         private readonly TextBlock availableSummary = new TextBlock();
         private readonly DataGrid availableAccountsGrid = new DataGrid();
         private readonly TextBox availableSearch = Field("", 230);
+        private readonly ComboBox availableConnectionChoice = new ComboBox();
         private readonly CheckBox availableUnaddedOnly = new CheckBox();
         private TabControl mainTabs;
         private readonly TextBlock rotationSummary = new TextBlock();
@@ -2173,6 +2174,13 @@ namespace NinjaTrader.NinjaScript.AddOns
 
             var tools=new WrapPanel { Margin=new Thickness(5,3,5,5) };
             Add(tools,"Search",availableSearch);
+            availableConnectionChoice.Width = 205;
+            availableConnectionChoice.Margin = new Thickness(4);
+            availableConnectionChoice.ToolTip = "Only NinjaTrader-listed accounts; no additional login required.";
+            StyleCombo(availableConnectionChoice);
+            availableConnectionChoice.SelectionChanged += (sender,args) =>
+                RefreshAvailableAccounts();
+            Add(tools,"Connection",availableConnectionChoice);
             availableSearch.ToolTip="Filter by account, broker connection, "
                 +"added status, firm or lifecycle.";
             availableSearch.TextChanged+=(sender,args)=>
@@ -2191,14 +2199,16 @@ namespace NinjaTrader.NinjaScript.AddOns
                 RefreshAvailableAccounts,false));
             panel.Children.Add(tools);
             var actions=new WrapPanel { Margin=new Thickness(4) };
-            actions.Children.Add(ActionButton("Select eligible SIMs",
-                SelectLocalSims,false));
-            actions.Children.Add(ActionButton("Add / Resume Selected",
-                RegisterAccount,false));
+            actions.Children.Add(ActionButton("Select untracked (view)", 
+                SelectUntrackedAccounts,false));
+            actions.Children.Add(ActionButton("Add Selected (Disabled)",
+                RegisterDisabledAccounts,false));
             actions.Children.Add(ActionButton("Apply Template",
                 ApplySelectedTemplateToPaused,false));
             panel.Children.Add(actions);
-            panel.Children.Add(Note("Ctrl/Shift+click for bulk adding. "
+            panel.Children.Add(Note("Choose connection or All connections, select rows, then bulk assign firm, plan and stage. New accounts stay DISABLED. "
+// old text preserved below
+                +"Ctrl/Shift+click for bulk adding. "
                 +"For Apply Template, select one PAUSED existing account "
                 +"and choose its new template above. "
                 +"Green/blue status identifies managed and completed accounts. "
@@ -2222,6 +2232,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             availableAccountsGrid.CanUserSortColumns=true;
             // Fixed height is essential: nested tab ScrollViewer otherwise
             // expands the entire grid, preventing account-list scrolling.
+            AddAvailableColumn(availableAccountsGrid,
+                "Connection group","ConnectionGroup",160);
             AddAvailableColumn(availableAccountsGrid,
                 "NT8 Account","AccountName",175);
             AddAvailableColumn(availableAccountsGrid,
@@ -3336,6 +3348,7 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             public string Key { get; set; }
             public string AccountName { get; set; }
+            public string ConnectionGroup { get; set; }
             public string AddedLabel { get; set; }
             public string StatusLabel { get; set; }
             public string StageLabel { get; set; }
@@ -3378,7 +3391,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 removed ? "Removed" : "Not added";
             var row=new AvailableAccountRow {
                 Key=key,
-                AccountName=key.Split(':').Last().Trim(),
+                AccountName=AccountDiscovery.AccountOf(key),
+                ConnectionGroup=AccountDiscovery.ConnectionOf(key),
                 AddedLabel=added ? "YES" : removed ? "REMOVED" : "NO",
                 IsAdded=added,
                 StatusLabel=state,
@@ -3490,7 +3504,25 @@ namespace NinjaTrader.NinjaScript.AddOns
                 StringComparer.Ordinal);
             string filter=(availableSearch.Text??"").Trim();
             bool notAdded=availableUnaddedOnly.IsChecked==true;
-            string effectiveFilter=filter+"|"+notAdded;
+            string[] availableConnections=listed
+                .Select(AccountDiscovery.ConnectionOf)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray();
+            string keepConnection=availableConnectionChoice.SelectedItem as string;
+            var availableChoices=new List<string>{"All connections"};
+            availableChoices.AddRange(availableConnections);
+            if(availableConnectionChoice.ItemsSource == null ||
+                !availableChoices.SequenceEqual(
+                    availableConnectionChoice.Items.Cast<object>()
+                        .Select(x=>Convert.ToString(x))))
+            {
+                availableConnectionChoice.ItemsSource=availableChoices;
+                availableConnectionChoice.SelectedItem=
+                    availableChoices.Contains(keepConnection) ?
+                    keepConnection : "All connections";
+            }
+            string connectionFilter=availableConnectionChoice.SelectedItem as string;
+            string effectiveFilter=filter+"|"+notAdded+"|"+connectionFilter;
             string[] selected=availableAccountsGrid.SelectedItems
                 .OfType<AvailableAccountRow>()
                 .Select(r=>r.Key).ToArray();
@@ -3531,10 +3563,15 @@ namespace NinjaTrader.NinjaScript.AddOns
                 else if (archived!=null) archivedCount++;
                 else availableCount++;
                 if (notAdded && row.IsAdded) continue;
+                if(!String.IsNullOrWhiteSpace(connectionFilter) &&
+                    connectionFilter!="All connections" &&
+                    !String.Equals(row.ConnectionGroup,connectionFilter,
+                        StringComparison.OrdinalIgnoreCase))
+                    continue;
                 if (filter.Length>0)
                 {
                     string haystack=String.Join(" ",new[]{
-                        row.Key,row.AddedLabel,row.StatusLabel,
+                        row.Key,row.ConnectionGroup,row.AddedLabel,row.StatusLabel,
                         row.StageLabel,row.TemplateLabel,row.ConnectionLabel,
                         row.Detail
                     });
@@ -3550,7 +3587,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 "  •  Previously removed: "+archivedCount+
                 "  •  Displaying: "+rows.Count;
             string signature=String.Join("\n",rows.Select(r=>
-                r.Key+"|"+r.AddedLabel+"|"+r.StatusLabel+"|"+
+                r.Key+"|"+r.ConnectionGroup+"|"+r.AddedLabel+"|"+r.StatusLabel+"|"+
                 r.StageLabel+"|"+r.TemplateLabel+"|"+
                 r.ConnectionLabel+"|"+r.ProviderLabel+"|"+r.CashLabel+"|"+
                 r.EquityLabel+"|"+r.PositionLabel+"|"+r.OrderLabel+"|"+
@@ -3562,6 +3599,14 @@ namespace NinjaTrader.NinjaScript.AddOns
             availableRowsSignature=signature;
             availableLastFilter=effectiveFilter;
             availableAccountsGrid.ItemsSource=rows;
+            var grouped=System.Windows.Data.CollectionViewSource.GetDefaultView(rows);
+            if(grouped!=null)
+            {
+                grouped.GroupDescriptions.Clear();
+                grouped.GroupDescriptions.Add(
+                    new System.ComponentModel.PropertyGroupDescription(
+                        "ConnectionGroup"));
+            }
             ApplyGridSort(availableAccountsGrid,availableSort);
             foreach(AvailableAccountRow row in rows.Where(r=>
                 selected.Contains(r.Key,StringComparer.Ordinal)))
@@ -3574,6 +3619,72 @@ namespace NinjaTrader.NinjaScript.AddOns
                     if (current!=null)
                         current.ScrollToVerticalOffset(restoreOffset);
                 }));
+        }
+
+        private void SelectUntrackedAccounts()
+        {
+            // Visible rows only: a user-selected connection is never widened.
+            availableAccountsGrid.SelectedItems.Clear();
+            foreach(AvailableAccountRow row in availableAccountsGrid.Items
+                .OfType<AvailableAccountRow>())
+                if(!row.IsAdded && row.AddedLabel=="NO")
+                    availableAccountsGrid.SelectedItems.Add(row);
+            if(availableAccountsGrid.SelectedItems.Count==0)
+                ShowActionNotice("No untracked accounts in the selected connection.");
+        }
+
+        private void RegisterDisabledAccounts()
+        {
+            var selected=availableAccountsGrid.SelectedItems
+                .OfType<AvailableAccountRow>().ToArray();
+            if(selected.Length==0)
+                throw new InvalidOperationException(
+                    "Select accounts in the directory (or Select untracked).");
+            TemplateChoice choice=profileId.SelectedItem as TemplateChoice;
+            FirmProfile profile=choice==null ? null :
+                AvailableTemplates().FirstOrDefault(x=>x.Id==choice.Id);
+            if(profile==null)
+                throw new InvalidOperationException("Choose a firm plan.");
+            if(!engine.Snapshot().Firms.Any(x=>x.Id==profile.Id))
+            {
+                if(profile.Reviewed)
+                    throw new InvalidOperationException(
+                        "Reviewed firm template missing from saved state.");
+                engine.AddUnverifiedFirmProfile(profile);
+            }
+            var listed=AccountDiscovery.Discover(
+                AvailableAccountKeys(), engine.Snapshot().Accounts);
+            var selectedKeys=new HashSet<string>(
+                selected.Where(x=>!x.IsAdded && x.AddedLabel=="NO")
+                    .Select(x=>x.Key), StringComparer.Ordinal);
+            var stage=accountStage.SelectedIndex==1 ?
+                AccountStage.Funded : AccountStage.Evaluation;
+            var plans=AccountDiscovery.PrepareDisabled(
+                listed.Where(x=>selectedKeys.Contains(x.BrokerKey)),
+                profile.Id,stage);
+            int added=0;
+            var errors=new List<string>();
+            foreach(var account in plans)
+            {
+                try
+                {
+                    // Register enforces persisted identity and PAUSED;
+                    // no SIM approval and no prop order submission here.
+                    engine.Register(account);
+                    added++;
+                }
+                catch(Exception ex)
+                {
+                    errors.Add(AccountDiscovery.AccountOf(account.BrokerAccountId)
+                        + ": " + ex.Message);
+                }
+            }
+            Refresh();
+            string message="Added "+added+" account(s), DISABLED, with "+
+                profile.Firm+" / "+FirmTemplateCatalog.Display(profile)+
+                " / "+stage+". Existing accounts unchanged.";
+            if(errors.Count>0) message+="\\n"+String.Join("\\n",errors.Take(8).ToArray());
+            ShowActionNotice(message);
         }
 
         private void SelectLocalSims()
