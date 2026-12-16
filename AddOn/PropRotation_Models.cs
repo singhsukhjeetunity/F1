@@ -192,6 +192,18 @@ namespace PropRotation.Core
         // NOT verified prop eligibility, automation permission, or payout.
         public bool LocalSimAssumptionsAccepted { get; set; }
         public decimal LocalSimDayOpeningCash { get; set; }
+        // Cash movement is NOT proven trading P&L. The LOCAL SIM provider
+        // does not expose a trusted payout-transaction feed, so an unexplained
+        // flat-account cash drop is quarantined until explicit review.
+        public decimal LastObservedLocalSimCash { get; set; }
+        public bool WithdrawalReviewRequired { get; set; }
+        public decimal WithdrawalCashBefore { get; set; }
+        public decimal WithdrawalCashAfter { get; set; }
+        public DateTime WithdrawalDetectedUtc { get; set; }
+        public AccountStatus StatusBeforeWithdrawalReview { get; set; }
+        public decimal ConfirmedBrokerWithdrawals { get; set; }
+        public string WithdrawalReviewNote { get; set; }
+        public bool PostWithdrawalRiskReviewRequired { get; set; }
         public bool PermissionsConfirmed { get; set; }
         public bool RuleSettingsConfirmed { get; set; }
         public bool NewsPermissionConfirmed { get; set; }
@@ -241,6 +253,7 @@ namespace PropRotation.Core
         {
             Id = ""; BrokerAccountId = ""; ProfileId = "";
             TradingDay = ""; OpenSymbolGroup = "";
+            WithdrawalReviewNote = "";
             Stage = AccountStage.Evaluation;
             Status = AccountStatus.Paused;
         }
@@ -317,7 +330,16 @@ namespace PropRotation.Core
         public DateTime RecordedUtc { get; set; }
         public decimal NetAmount { get; set; }
         public decimal GrossAmount { get; set; }
-        public SimPayoutLedgerEntry() { AccountId=""; }
+        // Distinguish an internal reviewed SIM payout from a broker-observed
+        // matching cash withdrawal; never double-count the same payout.
+        public decimal BrokerCashBefore { get; set; }
+        public bool BrokerWithdrawalConfirmed { get; set; }
+        public DateTime BrokerWithdrawalConfirmedUtc { get; set; }
+        public string BrokerWithdrawalReviewReference { get; set; }
+        public SimPayoutLedgerEntry()
+        {
+            AccountId=""; BrokerWithdrawalReviewReference="";
+        }
     }
 
     public sealed class EngineState
