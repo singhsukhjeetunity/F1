@@ -1900,6 +1900,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                 ReconcileSelectedAdjustment,false));
             actions.Children.Add(ActionButton("Review Payout Risk",
                 ResolveSelectedPostPayoutRisk,false));
+            actions.Children.Add(ActionButton("Promote Passed → Funded SIM",
+                PromoteSelectedPassedSim,false));
             actions.Children.Add(ActionButton("Remove Selected",
                 ArchiveSelected,true));
             panel.Children.Add(actions);
@@ -2987,6 +2989,89 @@ namespace NinjaTrader.NinjaScript.AddOns
                 " broker withdrawal; not a trading loss. "
                 +"Account remains PAUSED. Verify the firm's drawdown "
                 +"floor before resuming.");
+        }
+
+        private void PromoteSelectedPassedSim()
+        {
+            string id=SelectedAccount();
+            EngineState state=engine.Snapshot();
+            AccountRecord source=state.Accounts.FirstOrDefault(a=>a.Id==id);
+            if(source==null ||
+                source.Stage!=AccountStage.Evaluation ||
+                source.Status!=AccountStatus.PassedReview ||
+                !source.EverPassedEvaluation)
+                throw new InvalidOperationException(
+                    "Select exactly one PASSED evaluation in Accounts.");
+            if(state.Accounts.Any(a=>a.OriginEvaluationAccountId==id))
+                throw new InvalidOperationException(
+                    "This evaluation already has a linked funded account.");
+            string[] candidates=AvailableAccountKeys().Where(key=>
+                !String.Equals(key,source.BrokerAccountId,
+                    StringComparison.Ordinal) &&
+                !state.Accounts.Any(a=>a.BrokerAccountId==key &&
+                    a.Status!=AccountStatus.Closed))
+                .Where(key=>{
+                    ObservedAccount b=ReadOnlyAccountTelemetry.Snapshot(key);
+                    return b.CandidateLocalSim && b.SnapshotRead &&
+                        b.OrderFeedConnected && b.PriceFeedConnected &&
+                        b.Positions==0 && b.WorkingOrders==0 &&
+                        b.UnknownOrders==0 && b.Cash>0m;
+                }).OrderBy(x=>x,StringComparer.Ordinal).ToArray();
+            if(candidates.Length==0)
+                throw new InvalidOperationException(
+                    "No DIFFERENT, untracked, broker-flat LOCAL SIM account "
+                    +"is available. Create a new Sim### in NinjaTrader first.");
+            var dialog=new Window {
+                Owner=this,Title="Link passed evaluation to funded LOCAL SIM",
+                Width=500,Height=275,MinWidth=420,
+                Background=Palette("#1C1E21"),
+                Foreground=Palette("#F8FAFC"),
+                FontFamily=new FontFamily("Segoe UI"),
+                FontSize=14,ShowInTaskbar=false,
+                WindowStartupLocation=WindowStartupLocation.CenterOwner
+            };
+            var panel=new StackPanel {
+                Margin=new Thickness(16)
+            };
+            dialog.Content=panel;
+            panel.Children.Add(Note("Original passed evaluation stays "
+                +"recorded. Select a DIFFERENT verified, FLAT Sim### "
+                +"account for the funded phase. This does NOT create or "
+                +"approve a real prop funded account."));
+            var chooser=new ComboBox {
+                ItemsSource=candidates,
+                SelectedIndex=0,
+                MinWidth=355,Margin=new Thickness(4,10,4,12)
+            };
+            StyleCombo(chooser);
+            panel.Children.Add(chooser);
+            var actions=new WrapPanel {
+                HorizontalAlignment=HorizontalAlignment.Right
+            };
+            actions.Children.Add(ActionButton("Cancel",()=>dialog.Close(),false));
+            actions.Children.Add(ActionButton("Link Funded SIM",()=>{
+                string target=chooser.SelectedItem as string;
+                if(String.IsNullOrWhiteSpace(target))
+                    throw new InvalidOperationException(
+                        "Select a new LOCAL SIM funded identity.");
+                if(MessageBox.Show("Link the PASSED evaluation to "+
+                    target+" as a NEW funded SIM record?\n\nThe "
+                    +"evaluation stays passed, and the funded account "
+                    +"starts PAUSED with its actual broker balance. "
+                    +"There is NO live prop account activation.",
+                    "Confirm funded SIM link",MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning)!=MessageBoxResult.Yes)
+                    return;
+                string newId=simExecutor.PromotePassedToSeparateFundedSim(
+                    id,target);
+                dialog.Close();
+                Refresh();
+                ShowActionNotice("Linked new funded LOCAL SIM "+
+                    newId+". Its original passed evaluation remains "
+                    +"counted once in ROI. Approve separately.");
+            },false));
+            panel.Children.Add(actions);
+            dialog.ShowDialog();
         }
 
         private void ReconcileSelectedAdjustment()
