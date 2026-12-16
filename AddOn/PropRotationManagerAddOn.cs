@@ -3604,7 +3604,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             {
                 grouped.GroupDescriptions.Clear();
                 grouped.GroupDescriptions.Add(
-                    new System.ComponentModel.PropertyGroupDescription(
+                    new System.Windows.Data.PropertyGroupDescription(
                         "ConnectionGroup"));
             }
             ApplyGridSort(availableAccountsGrid,availableSort);
