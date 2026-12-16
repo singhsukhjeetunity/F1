@@ -320,7 +320,7 @@ namespace PropRotation.CompileCheck
                         .Invoke(window,null);
                     var state=engine.Snapshot();
                     Verify(state.Accounts.Count==2 &&
-                        state.Accounts.All(x=>x.Status==AccountStatus.Paused &&
+                        state.Accounts.All(x=>x.Status==PropRotation.Core.AccountStatus.Paused &&
                             !x.ManuallyEnabled && !x.LocalSimApproved &&
                             !x.BrokerReconciled && !x.BrokerDataAuthoritative &&
                             x.Stage==AccountStage.Evaluation),
@@ -355,7 +355,7 @@ namespace PropRotation.CompileCheck
                 var saved=reopened.Snapshot();
                 Verify(saved.Accounts.Count==4 &&
                     saved.Accounts.Select(x=>x.BrokerAccountId).Distinct().Count()==4 &&
-                    saved.Accounts.All(x=>x.Status==AccountStatus.Paused),
+                    saved.Accounts.All(x=>x.Status==PropRotation.Core.AccountStatus.Paused),
                     "all four discovered broker identities survive engine restart");
                 var rediscovered=AccountDiscovery.Discover(expected,saved.Accounts);
                 Verify(rediscovered.All(x=>x.Tracked) &&
