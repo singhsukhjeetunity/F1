@@ -320,7 +320,11 @@ namespace PropRotation.Core
 
         public static decimal EvalProfit(AccountRecord a)
         {
-            return a.Balance - a.InitialBalance;
+            // Cash paid out is not a trade loss and an outside credit
+            // is never earned evaluation profit.
+            return a.Balance-a.InitialBalance+
+                a.ConfirmedBrokerWithdrawals-
+                a.ConfirmedNonTradingCashMovement;
         }
 
         public static decimal EvaluationProgress(AccountRecord a, FirmProfile p)
@@ -354,7 +358,9 @@ namespace PropRotation.Core
             bool includeCurrentCompletedDay = false)
         {
             return p != null && a.Stage == AccountStage.Evaluation
-                && !a.RecoveryPnlUnverified
+                && !a.RecoveryPnlUnverified &&
+                !a.WithdrawalReviewRequired &&
+                !a.PostWithdrawalRiskReviewRequired
                 && EvalProfit(a) >= p.EvaluationProfitTarget
                 && EvaluationDayCount(a, includeCurrentCompletedDay)
                     >= p.MinimumTradingDays
@@ -376,7 +382,9 @@ namespace PropRotation.Core
         public static bool CanRequestPayout(AccountRecord a, FirmProfile p)
         {
             return a.Stage == AccountStage.Funded
-                && !a.RecoveryPnlUnverified
+                && !a.RecoveryPnlUnverified &&
+                !a.WithdrawalReviewRequired &&
+                !a.PostWithdrawalRiskReviewRequired
                 && a.PayoutCycleQualifyingDays >= p.ProfitableDaysForPayout
                 && a.PayoutCycleProfit > 0
                 && AvailablePayout(a, p) >= p.MinimumPayout
