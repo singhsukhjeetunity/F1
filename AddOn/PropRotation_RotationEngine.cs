@@ -561,8 +561,7 @@ namespace PropRotation.Core
                     a.Status!=AccountStatus.Closed &&
                     a.LastObservedLocalSimCash>0m &&
                     Math.Abs(snap.Cash-a.LastObservedLocalSimCash)>0.01m &&
-                    noUnsettled && flat && !a.WithdrawalReviewRequired &&
-                    !a.PostWithdrawalRiskReviewRequired)
+                    noUnsettled && flat && !a.WithdrawalReviewRequired)
                 {
                     a.WithdrawalReviewRequired=true;
                     a.WithdrawalCashBefore=a.LastObservedLocalSimCash;
