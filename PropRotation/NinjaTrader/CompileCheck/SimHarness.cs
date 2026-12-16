@@ -887,7 +887,7 @@ namespace PropRotation.CompileCheck
                 {
                     var tabs=(window.Content as DockPanel).Children
                         .OfType<TabControl>().Single();
-                    tabs.SelectedIndex=1;
+                    tabs.SelectedIndex=2;
                     var flags=BindingFlags.Instance|BindingFlags.NonPublic;
                     var available=(DataGrid)typeof(PropRotationManagerWindow)
                         .GetField("availableAccountsGrid",flags).GetValue(window);
@@ -1121,7 +1121,7 @@ namespace PropRotation.CompileCheck
                 {
                     var tabs=(window.Content as DockPanel).Children
                         .OfType<TabControl>().Single();
-                    tabs.SelectedIndex=1;
+                    tabs.SelectedIndex=2;
                     var flags=BindingFlags.Instance|BindingFlags.NonPublic;
                     var grid=(DataGrid)typeof(PropRotationManagerWindow)
                         .GetField("availableAccountsGrid",flags)
