@@ -9,7 +9,12 @@
 - Same account display name on separate connections remains separate; renaming a non-SIM connection is not presumed to be the same provider account without explicit evidence. Persisted identity survives ordinary reconnect/restart if the NT8 connection/account key remains unchanged.
 - Test fixtures cover two accounts on one connection and two accounts on another, bulk stage selection, disabled-by-default registration, duplicate discovery prevention, no external orders, and state-store reopen. This test suite uses NT8 API shims and **is not live broker acceptance**.
 
-**VPS check:** Connect two NinjaTrader logins, open **Add Accounts**, choose each connection in the filter, select its accounts, assign firm/plan/stage, and click **Add Selected (Disabled)**. Restart NinjaTrader and confirm all accounts remain tracked/Paused with no new orders in Control Center → Orders.
+**Read-only VPS acceptance**
+
+1. With F1 stopped and exposure resolved, back up state and sources. Compile the matching installer with F5. Record the commit, NT8 version and compile result. Keep trading and both strategies off.
+2. Connect two logins and filter **Add Accounts** by each. Add two untracked accounts per login via **Add Selected (Disabled)**. Use the intended firm, plan and stage. Include a shared display name across connections if available, otherwise record that case as untested.
+3. Restart NT8 and reconnect in reverse order. Check all four mappings, Paused status, no duplicates, no automatic start and no new F1 orders in Control Center → Orders.
+4. At 1060 and 1440 px visit all eight destinations. Check scrolling, selection, numeric sorting and column layout across refresh and restart. Confirm missing telemetry stays unverified. Record sanitized results and keep routing off on any failure.
 
 ## TradeHopper-inspired F1 interface (2026-12-16)
 
@@ -23,7 +28,7 @@ Design reference: only TradeHopper's publicly illustrated marketing interface; t
 
 # AddOn — NinjaTrader 8
 
-Copy the **12 `.cs` files** into:
+Copy **all AddOn `.cs` files** from the same build into:
 
 `Documents\NinjaTrader 8\bin\Custom\AddOns\`
 

@@ -71,6 +71,47 @@ namespace PropRotation.Simulation
             };
         }
 
+        private static void TestDiscoveryXmlRestart()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "f1-discovery-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, "state.xml");
+            string[] keys = { "A :: 101", "A :: 102", "B :: 101", "B :: 102" };
+            string eval = DefaultProfiles.LucidFlex25K().Id;
+            string funded = DefaultProfiles.Lucid25KCheckout(true, false).Id;
+            try
+            {
+                var rows = AccountDiscovery.Discover(keys, new AccountRecord[0]);
+                using (var engine = new RotationEngine(new AtomicXmlStore(file)))
+                {
+                    foreach (var account in AccountDiscovery.PrepareDisabled(
+                        rows.Where(x => x.Connection == "A"), eval, AccountStage.Evaluation))
+                        engine.Register(account);
+                    foreach (var account in AccountDiscovery.PrepareDisabled(
+                        rows.Where(x => x.Connection == "B"), funded, AccountStage.Funded))
+                        engine.Register(account);
+                }
+                using (var reopened = new RotationEngine(new AtomicXmlStore(file)))
+                {
+                    var saved = reopened.Snapshot().Accounts;
+                    Assert(saved.Count == 4 && saved.All(a => a.Status == AccountStatus.Paused &&
+                        !a.ManuallyEnabled && !a.LocalSimApproved && !a.BrokerReconciled &&
+                        !a.BrokerDataAuthoritative && a.BrokerPermittedMicroContracts == 0),
+                        "XML restart keeps all four external accounts disabled");
+                    var again = AccountDiscovery.Discover(keys.Reverse().Concat(keys), saved);
+                    Assert(again.Count == 4 && again.All(x => x.Tracked && (x.Connection == "A"
+                        ? x.ProfileId == eval && x.Stage == AccountStage.Evaluation
+                        : x.Connection == "B" && x.ProfileId == funded && x.Stage == AccountStage.Funded)),
+                        "same account names retain independent connection mappings after XML restart");
+                    Assert(AccountDiscovery.PrepareDisabled(again, eval, AccountStage.Evaluation).Count == 0,
+                        "repeat bulk selection cannot reassign tracked accounts");
+                    Assert(!AccountDiscovery.Discover(new[] { "Renamed :: 101" }, saved).Single().Tracked,
+                        "renamed external connection requires separate review");
+                }
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+
         private static void TestReadOnlyMultiConnectionDiscovery()
         {
             string[] listed = {
@@ -1924,6 +1965,7 @@ namespace PropRotation.Simulation
         {
             count = 0;
             TestReadOnlyMultiConnectionDiscovery();
+            TestDiscoveryXmlRestart();
             TestDuplicateAndRotation();
             TestRiskAndContractCap();
             TestHedgingAndStaleness();
