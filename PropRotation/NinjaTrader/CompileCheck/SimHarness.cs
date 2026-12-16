@@ -280,9 +280,9 @@ namespace PropRotation.CompileCheck
                     Verify(container != null,
                         "manager uses a standard WPF root container");
                     var tabs = container.Children.OfType<TabControl>().Single();
-                    string[] labels = { "Accounts", "Add Accounts",
-                        "Strategy", "Activity", "ROI Tracker", "Risk",
-                        "Templates" };
+                    string[] labels = { "Dashboard", "Accounts", "Add Accounts",
+                        "Strategies", "Trades & Activity", "Performance",
+                        "Risk & Sizing", "Firm Templates" };
                     Verify(tabs.Items.Count == labels.Length,
                         "managed and available accounts have separate named tabs");
                     for (int i=0; i<labels.Length; i++)
@@ -290,9 +290,8 @@ namespace PropRotation.CompileCheck
                         var page = tabs.Items[i] as TabItem;
                         Verify(page != null &&
                             (page.Header as TextBlock)!=null &&
-                            ((TextBlock)page.Header).Text == labels[i] &&
-                            ((TextBlock)page.Header).Foreground==Brushes.White,
-                            "all selected/unselected tab labels remain explicit white text");
+                            ((TextBlock)page.Header).Text == labels[i],
+                            "all sidebar navigation destinations exist");
                         var scroll = page.Content as ScrollViewer;
                         Verify(scroll != null &&
                             scroll.VerticalScrollBarVisibility ==
@@ -323,7 +322,7 @@ namespace PropRotation.CompileCheck
                         available.Columns.Any(c=>
                             Convert.ToString(c.Header)=="Details / Next step"),
                         "directory exposes added, broker connection and eligibility details");
-                    tabs.SelectedIndex=1;
+                    tabs.SelectedIndex=2;
                     Verify(available.Items.OfType<
                         PropRotationManagerWindow.AvailableAccountRow>()
                         .Any(row=>row.AccountName=="Sim101" &&
@@ -341,11 +340,11 @@ namespace PropRotation.CompileCheck
                         PropRotationManagerWindow.AvailableAccountRow>()
                         .Any(row=>row.AccountName=="Sim101"),
                         "clearing search restores the available accounts");
-                    tabs.SelectedIndex=0;
+                    tabs.SelectedIndex=1;
                     var managedPage=(StackPanel)((ScrollViewer)
-                        ((TabItem)tabs.Items[0]).Content).Content;
-                    var addPage=(StackPanel)((ScrollViewer)
                         ((TabItem)tabs.Items[1]).Content).Content;
+                    var addPage=(StackPanel)((ScrollViewer)
+                        ((TabItem)tabs.Items[2]).Content).Content;
                     Func<StackPanel,string,bool> hasAction=(page,label)=>
                         page.Children.OfType<WrapPanel>()
                             .SelectMany(panel=>panel.Children.OfType<Button>())
