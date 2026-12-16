@@ -685,6 +685,73 @@ namespace PropRotation.Simulation
             }
         }
 
+        private static void TestWithdrawalRolloverAndPortfolioIsolation()
+        {
+            DateTime now=DateTime.UtcNow;
+            var state=DefaultProfiles.CreateSimulationDefaults();
+            var a=FundedWithdrawalTestAccount("PAYOUT-NEXT-DAY",now);
+            state.Accounts.Add(a);
+            using(var engine=new RotationEngine(new MemoryStore(state)))
+            {
+                engine.ReconcileLocalSim(FundedCashSnapshot(a,26000m,
+                    DateTime.UtcNow));
+                var pending=engine.Snapshot().Accounts.Single();
+                Assert(pending.WithdrawalReviewRequired &&
+                    pending.WatchdogIsolated &&
+                    AccountRules.GloballySafe(engine.Snapshot(),new TradeSignal {
+                        ExposureGroup="NQ",Direction=TradeSide.Long
+                    },true),
+                    "flat withdrawal review isolates one funded SIM without globally blocking healthy accounts");
+                engine.BeginLocalSimulationDay("2099-12-31",DateTime.UtcNow);
+                var rolled=engine.Snapshot().Accounts.Single();
+                Assert(rolled.WithdrawalReviewRequired &&
+                    rolled.Status==AccountStatus.Paused &&
+                    rolled.WatchdogIsolated && rolled.DailyPnl==0m &&
+                    rolled.LocalSimDayOpeningCash==26000m,
+                    "unresolved payout crossing midnight neither fabricates failure nor carries cash drop into new day PnL");
+                engine.ConfirmObservedSimWithdrawal(a.Id,
+                    FundedCashSnapshot(a,26000m,DateTime.UtcNow),
+                    DateTime.UtcNow);
+                var confirmed=engine.Snapshot().Accounts.Single();
+                Assert(!confirmed.WithdrawalReviewRequired &&
+                    confirmed.DailyPnl==0m &&
+                    confirmed.LocalSimDayOpeningCash==26000m &&
+                    confirmed.RealizedPnl==2000m,
+                    "next-day operator confirmation offsets historical realized PnL without manufacturing current-day profit");
+            }
+
+            var withOrders=DefaultProfiles.CreateSimulationDefaults();
+            var trading=FundedWithdrawalTestAccount("ACTIVE-TRADE",now);
+            trading.Status=AccountStatus.Active;
+            withOrders.Accounts.Add(trading);
+            withOrders.Reservations.Add(new Reservation {
+                Id="still-open-trade",AccountId=trading.Id,
+                TradingDay=trading.TradingDay,
+                State=ReservationState.Uncertain
+            });
+            using(var engine=new RotationEngine(new MemoryStore(withOrders)))
+            {
+                engine.ReconcileLocalSim(FundedCashSnapshot(trading,
+                    26900m,DateTime.UtcNow));
+                Assert(!engine.Snapshot().Accounts.Single()
+                    .WithdrawalReviewRequired,
+                    "unsettled F1 trade forbids attributing account cash movement to a payout");
+            }
+            var failedState=DefaultProfiles.CreateSimulationDefaults();
+            var failed=FundedWithdrawalTestAccount("FAILED-CASH",now);
+            failed.Status=AccountStatus.Failed;
+            failedState.Accounts.Add(failed);
+            using(var engine=new RotationEngine(new MemoryStore(failedState)))
+            {
+                engine.ReconcileLocalSim(FundedCashSnapshot(failed,
+                    26000m,DateTime.UtcNow));
+                Assert(engine.Snapshot().Accounts.Single().Status==
+                    AccountStatus.Failed &&
+                    !engine.Snapshot().Accounts.Single().WithdrawalReviewRequired,
+                    "cash-drop detection never converts an existing failed account into paused");
+            }
+        }
+
         private static void TestSimulationAndLimits()
         {
             var scenario = new Scenario { Accounts = 5, Days = 8,
@@ -1453,6 +1520,7 @@ namespace PropRotation.Simulation
             TestFundedPayout();
             TestBrokerCashWithdrawalReview();
             TestUnreviewedBrokerCashAndRiskFloor();
+            TestWithdrawalRolloverAndPortfolioIsolation();
             TestSimulationAndLimits();
             TestHistoricalCsvReplay();
             TestAccountRegistrationAndArchive();
