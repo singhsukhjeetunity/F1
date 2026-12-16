@@ -2211,12 +2211,12 @@ namespace PropRotation.CompileCheck
                 Verify(Object.ReferenceEquals(label.Foreground, Brushes.White),
                     "label uses explicit white foreground");
                 var bg = button.Background as SolidColorBrush;
-                string expected=danger ? "#51565C" : "#555B63";
+                string expected=danger ? "#753F48" : "#38584B";
                 var color=(System.Windows.Media.Color)
                     System.Windows.Media.ColorConverter.ConvertFromString(expected);
                 Verify(bg!=null && bg.Color==color &&
                     button.MinHeight>=40,
-                    "buttons use graphite greys with explicit readable white text");
+                    "buttons use distinct safety/action colors with readable white text");
                 var rounded = button.Template.LoadContent() as Border;
                 Verify(rounded!=null && rounded.CornerRadius.TopLeft>=10,
                     "buttons have true rounded WPF corners");
