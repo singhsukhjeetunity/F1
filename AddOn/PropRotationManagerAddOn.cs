@@ -3257,6 +3257,8 @@ namespace NinjaTrader.NinjaScript.AddOns
                             Palette("#B8C2CC")
             };
             row.CanAddOrResume=listed && brokerFlat && local &&
+                !(removed && (archived.WithdrawalReviewRequired ||
+                    archived.PostWithdrawalRiskReviewRequired)) &&
                 (!added || managed.Status==AccountStatus.Paused);
             if (!listed)
                 row.Detail="Not listed by NinjaTrader. Reconnect this "
@@ -3286,6 +3288,12 @@ namespace NinjaTrader.NinjaScript.AddOns
             else if (!local)
                 row.Detail="Not a connected LOCAL SIM. May be tracked, "
                     +"but cannot automatically trade via F1 SIM executor.";
+            else if (removed &&
+                (archived.WithdrawalReviewRequired ||
+                 archived.PostWithdrawalRiskReviewRequired))
+                row.Detail="REMOVED with unresolved cash/payout risk review. "
+                    +"Do not reuse this Sim### identity; create a new "
+                    +"local simulator account before registering.";
             else if (removed)
                 row.Detail="Previously removed from F1. Select to create "
                     +"a new tracking record; old history remains.";
