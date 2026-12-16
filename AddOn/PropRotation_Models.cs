@@ -178,6 +178,9 @@ namespace PropRotation.Core
         public DateTime RegisteredUtc { get; set; }
         public DateTime PassedUtc { get; set; }
         public bool BeganAsEvaluation { get; set; }
+        // Distinct funded SIM broker identity linked to the evaluated SIM.
+        // The source remains a PASSED evaluation for history/ROI.
+        public string OriginEvaluationAccountId { get; set; }
         public bool EverPassedEvaluation { get; set; }
         public decimal AssumedEvaluationFeeAtRegistration { get; set; }
         public bool ManuallyEnabled { get; set; }
