@@ -546,23 +546,23 @@ namespace PropRotation.Core
                     throw new InvalidOperationException("Begin SIM trading day before reconciliation");
                 if (a.LastBrokerUpdateUtc == default(DateTime))
                     a.LocalSimDayOpeningCash = snap.Cash;
-                // Funded accounts can have cash taken OUTSIDE F1. Broker
-                // CashValue alone cannot distinguish a payout from a manual
-                // trade or account adjustment. Quarantine any unexplained
-                // broker cash reduction while flat and free of F1 reservations.
-                // Never infer a payout, a loss, or a qualifying winning day.
+                // Both evaluation and funded accounts can receive cash
+                // transfers, resets, fees or credits outside F1. Broker
+                // CashValue alone cannot identify them. Quarantine BOTH
+                // signs when flat and no entry/exit is unsettled; an active
+                // trade is separately cross-checked against executions.
                 bool noUnsettled = !draft.Reservations.Any(r=>
                     r.AccountId==a.Id &&
                     r.State!=ReservationState.Completed &&
                     r.State!=ReservationState.Cancelled &&
                     r.State!=ReservationState.RecoveredFlat);
                 bool flat = snap.Positions==0 && snap.WorkingOrders==0;
-                if (a.Stage==AccountStage.Funded &&
-                    a.Status!=AccountStatus.Failed &&
+                if (a.Status!=AccountStatus.Failed &&
                     a.Status!=AccountStatus.Closed &&
                     a.LastObservedLocalSimCash>0m &&
-                    snap.Cash<a.LastObservedLocalSimCash-0.01m &&
-                    noUnsettled && flat && !a.WithdrawalReviewRequired)
+                    Math.Abs(snap.Cash-a.LastObservedLocalSimCash)>0.01m &&
+                    noUnsettled && flat && !a.WithdrawalReviewRequired &&
+                    !a.PostWithdrawalRiskReviewRequired)
                 {
                     a.WithdrawalReviewRequired=true;
                     a.WithdrawalCashBefore=a.LastObservedLocalSimCash;
@@ -570,10 +570,12 @@ namespace PropRotation.Core
                     a.WithdrawalDetectedUtc=snap.AsOfUtc;
                     a.WithdrawalDetectedDay=a.TradingDay;
                     a.StatusBeforeWithdrawalReview=a.Status;
-                    a.WithdrawalReviewNote="Unexplained flat-account cash "
-                        +"reduction. Verify the processed payout in the "
-                        +"provider's records, then use Reconcile Withdrawal "
-                        +"in F1 Manager. Do not treat it as trade P&L.";
+                    a.WithdrawalReviewNote="Unexplained flat-account broker "
+                        +"CASH MOVEMENT (credit, debit, payout or fee). "
+                        +"Verify the provider transaction outside F1, then "
+                        +"choose Reconcile Adjustment or Reconcile Withdrawal "
+                        +"for an eligible funded payout. Do not classify "
+                        +"unknown cash as trading P&L.";
                     a.Status=AccountStatus.Paused;
                     a.ManuallyEnabled=false;
                 }
@@ -591,7 +593,8 @@ namespace PropRotation.Core
                 // when calculating trading performance.
                 if (!a.WithdrawalReviewRequired)
                     a.RealizedPnl=snap.Cash-a.InitialBalance+
-                        a.ConfirmedBrokerWithdrawals;
+                        a.ConfirmedBrokerWithdrawals-
+                        a.ConfirmedNonTradingCashMovement;
                 a.UnrealizedPnl = snap.Equity - snap.Cash;
                 a.PeakIntradayEquity = Math.Max(a.PeakIntradayEquity, snap.Equity);
                 if (profile.Drawdown == DrawdownKind.IntradayTrailing)
@@ -753,7 +756,8 @@ namespace PropRotation.Core
                 a.Equity = verifiedCash;
                 a.LastObservedLocalSimCash = verifiedCash;
                 a.RealizedPnl = verifiedCash-a.InitialBalance+
-                    a.ConfirmedBrokerWithdrawals;
+                    a.ConfirmedBrokerWithdrawals-
+                    a.ConfirmedNonTradingCashMovement;
                 a.UnrealizedPnl = 0m;
                 a.DailyPnl = verifiedCash-a.LocalSimDayOpeningCash;
                 a.DayNetProfit += netCashPnl;
@@ -1451,6 +1455,7 @@ namespace PropRotation.Core
                 a.BrokerReconciled = false; // new funded account identity
                 a.LastObservedLocalSimCash=0m;
                 a.ConfirmedBrokerWithdrawals=0m;
+                a.ConfirmedNonTradingCashMovement=0m;
                 a.WithdrawalReviewRequired=false;
                 a.PostWithdrawalRiskReviewRequired=false;
                 a.FrozenScalingMicroContracts = p.FundedStartingMicro;
@@ -1608,7 +1613,8 @@ namespace PropRotation.Core
                 if (a.WithdrawalDetectedDay==a.TradingDay)
                     a.LocalSimDayOpeningCash-=gross;
                 a.RealizedPnl=broker.Cash-a.InitialBalance+
-                    a.ConfirmedBrokerWithdrawals;
+                    a.ConfirmedBrokerWithdrawals-
+                    a.ConfirmedNonTradingCashMovement;
                 a.DailyPnl=broker.Equity-a.LocalSimDayOpeningCash;
                 a.PayoutCycleProfit=0m;
                 a.WithdrawableProfit=0m;
@@ -1642,6 +1648,113 @@ namespace PropRotation.Core
                 a.ManuallyEnabled=false;
                 Commit(draft);
                 return gross;
+            }
+        }
+
+        // Explicitly label a non-payout cash credit/debit only after the
+        // operator has checked its provider/source transaction. A generic
+        // CashValue change can NEVER prove that classification by itself.
+        // Preserve the economic broker balance and keep the account PAUSED.
+        public decimal ConfirmNonTradingCashAdjustment(string accountId,
+            LocalSimulationSnapshot broker, DateTime nowUtc)
+        {
+            if(broker==null || nowUtc.Kind!=DateTimeKind.Utc ||
+                broker.AsOfUtc.Kind!=DateTimeKind.Utc ||
+                broker.AsOfUtc>nowUtc.AddSeconds(5) ||
+                (nowUtc-broker.AsOfUtc).TotalSeconds>10)
+                throw new InvalidOperationException(
+                    "Fresh broker cash and UTC clock required.");
+            lock(sync)
+            {
+                if(state.Mode!=ExecutionMode.Simulation)
+                    throw new InvalidOperationException(
+                        "LOCAL SIM adjustment review only.");
+                var draft=StateCodec.Copy(state);
+                AccountRecord a=Find(draft,accountId);
+                if(!a.WithdrawalReviewRequired ||
+                    a.Status!=AccountStatus.Paused ||
+                    !broker.LocalSimulatorVerified || !broker.Connected ||
+                    !broker.Complete || broker.UnknownOrders!=0 ||
+                    broker.AccountId!=a.BrokerAccountId ||
+                    broker.Positions!=0 || broker.WorkingOrders!=0 ||
+                    broker.Cash!=a.WithdrawalCashAfter ||
+                    a.Balance!=broker.Cash || broker.Cash<=0m ||
+                    draft.Reservations.Any(z=>z.AccountId==a.Id &&
+                        z.State!=ReservationState.Completed &&
+                        z.State!=ReservationState.Cancelled &&
+                        z.State!=ReservationState.RecoveredFlat))
+                    throw new InvalidOperationException(
+                        "Cash evidence changed or account is not flat. "
+                        +"Reconcile NinjaTrader and retry.");
+                decimal delta=broker.Cash-a.WithdrawalCashBefore;
+                if(delta==0m) throw new InvalidOperationException(
+                    "No external cash adjustment remains.");
+                a.ConfirmedNonTradingCashMovement+=delta;
+                a.ReviewedNonTradingAdjustments++;
+                if(a.WithdrawalDetectedDay==a.TradingDay)
+                    a.LocalSimDayOpeningCash+=delta;
+                a.Balance=broker.Cash;
+                a.Equity=broker.Equity;
+                a.LastObservedLocalSimCash=broker.Cash;
+                a.RealizedPnl=broker.Cash-a.InitialBalance+
+                    a.ConfirmedBrokerWithdrawals-
+                    a.ConfirmedNonTradingCashMovement;
+                a.DailyPnl=broker.Equity-a.LocalSimDayOpeningCash;
+                a.UnrealizedPnl=broker.Equity-broker.Cash;
+                a.WithdrawalReviewRequired=false;
+                a.PostWithdrawalRiskReviewRequired=
+                    Math.Min(broker.Cash,broker.Equity)<=a.DrawdownFloor;
+                a.WithdrawalReviewNote=
+                    "Non-trading broker cash movement manually classified "
+                    +"without adding a payout or verified trade. "
+                    +"Firm reset/fee rules still require external review.";
+                a.LastBrokerUpdateUtc=broker.AsOfUtc;
+                a.BrokerConnected=true;
+                a.BrokerDataAuthoritative=true;
+                a.BrokerReconciled=!a.PostWithdrawalRiskReviewRequired;
+                a.WatchdogIsolated=a.PostWithdrawalRiskReviewRequired;
+                a.ManuallyEnabled=false;
+                a.Status=AccountStatus.Paused;
+                Commit(draft);
+                return delta;
+            }
+        }
+
+        public void ResolvePostPayoutRiskReview(string accountId,
+            LocalSimulationSnapshot broker,DateTime nowUtc)
+        {
+            if(broker==null || nowUtc.Kind!=DateTimeKind.Utc ||
+                broker.AsOfUtc.Kind!=DateTimeKind.Utc ||
+                (nowUtc-broker.AsOfUtc).TotalSeconds>10)
+                throw new InvalidOperationException("Fresh UTC broker snapshot required.");
+            lock(sync)
+            {
+                var draft=StateCodec.Copy(state);
+                AccountRecord a=Find(draft,accountId);
+                if(draft.Mode!=ExecutionMode.Simulation ||
+                    a.Stage!=AccountStage.Funded ||
+                    !a.PostWithdrawalRiskReviewRequired ||
+                    a.WithdrawalReviewRequired ||
+                    broker.AccountId!=a.BrokerAccountId ||
+                    !broker.LocalSimulatorVerified || !broker.Connected ||
+                    !broker.Complete || broker.Positions!=0 ||
+                    broker.WorkingOrders!=0 || broker.UnknownOrders!=0 ||
+                    broker.Cash!=a.Balance ||
+                    Math.Min(broker.Cash,broker.Equity)<=a.DrawdownFloor)
+                    throw new InvalidOperationException(
+                        "Still at/below conservative drawdown floor or "
+                        +"unverified broker state. Remain paused; "
+                        +"a new funded account or provider review may be required.");
+                a.PostWithdrawalRiskReviewRequired=false;
+                a.WithdrawalReviewNote=
+                    "Verified broker equity recovered ABOVE the unchanged "
+                    +"model drawdown floor. Manual resume still required.";
+                a.LastBrokerUpdateUtc=broker.AsOfUtc;
+                a.BrokerReconciled=true;
+                a.WatchdogIsolated=false;
+                a.ManuallyEnabled=false;
+                a.Status=AccountStatus.Paused;
+                Commit(draft);
             }
         }
 
