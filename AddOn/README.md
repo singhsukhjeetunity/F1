@@ -1,5 +1,14 @@
 ## Milestone: read-only NT8 account discovery and bulk setup (2026-12-16)
 
+**External account observation:** Add Accounts now labels each NT8-listed
+non-SIM account as data unavailable, flat, open position, working order or
+unknown order. The summary counts observed external accounts and those with
+position/order exposure. These labels come only from the connected NinjaTrader
+account snapshot; they do not identify a prop firm, verify its rules, confirm
+protective brackets, register an account or permit external execution. Accounts
+appear automatically after their NT8 connection is added; there is no separate
+F1 credential form or provider API integration in this phase.
+
 **Operator path:** Log in to your trading connections inside NinjaTrader. Open **F1 Manager → Add Accounts**. The account directory discovers NinjaTrader-listed accounts without separate eval credentials or an API picker. Select **Connection** (or All connections), choose a firm, saved plan and Evaluation/Funded stage, select any number of untracked accounts, and press **Add Selected (Disabled)**.
 
 - Connections only identify the account source. Each tracked account stores its own broker account key, firm/plan profile ID and stage in the existing durable engine state; firm rules do not come from connection names.

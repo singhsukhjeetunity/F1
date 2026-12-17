@@ -2257,6 +2257,8 @@ namespace NinjaTrader.NinjaScript.AddOns
             AddAvailableColumn(availableAccountsGrid,
                 "Provider","ProviderLabel",110);
             AddAvailableColumn(availableAccountsGrid,
+                "NT8 observation","ObservationLabel",190);
+            AddAvailableColumn(availableAccountsGrid,
                 "Cash","CashLabel",100);
             AddAvailableColumn(availableAccountsGrid,
                 "Equity","EquityLabel",100);
@@ -3364,6 +3366,7 @@ namespace NinjaTrader.NinjaScript.AddOns
             public string TemplateLabel { get; set; }
             public string ConnectionLabel { get; set; }
             public string ProviderLabel { get; set; }
+            public string ObservationLabel { get; set; }
             public string CashLabel { get; set; }
             public string EquityLabel { get; set; }
             public decimal? CashSort { get; set; }
@@ -3381,6 +3384,18 @@ namespace NinjaTrader.NinjaScript.AddOns
         // Broker availability is deliberately different from F1 registration.
         // Offline managed accounts remain visible; archived broker accounts
         // show as removed, not falsely listed as new.
+        private static string ReadOnlyObservation(ObservedAccount broker,
+            bool listed)
+        {
+            if (!listed) return "NOT LISTED";
+            if (broker == null || !broker.SnapshotRead) return "DATA UNAVAILABLE";
+            if (broker.CandidateLocalSim) return "LOCAL SIM";
+            if (broker.UnknownOrders != 0) return "EXTERNAL · UNKNOWN ORDER";
+            if (broker.Positions != 0) return "EXTERNAL · OPEN POSITION";
+            if (broker.WorkingOrders != 0) return "EXTERNAL · WORKING ORDER";
+            return "EXTERNAL · FLAT (NT8)";
+        }
+
         private static AvailableAccountRow DescribeAvailableAccount(
             string key, AccountRecord managed, AccountRecord archived,
             FirmProfile profile, ObservedAccount broker, bool listed)
@@ -3412,6 +3427,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                     broker.SnapshotRead ? "CONNECTED" : "DISCONNECTED",
                 ProviderLabel=!listed ? "UNKNOWN" :
                     local ? "LOCAL SIM" : "TRACK ONLY",
+                ObservationLabel=ReadOnlyObservation(broker,listed),
                 CashLabel=broker!=null && broker.SnapshotRead ?
                     broker.Cash.ToString("C0") : "—",
                 EquityLabel=broker!=null && broker.SnapshotRead ?
@@ -3549,6 +3565,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 .OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray();
             var rows=new List<AvailableAccountRow>(keys.Length);
             int addedCount=0,archivedCount=0,availableCount=0;
+            int externalObserved=0,externalExposure=0;
             foreach(string key in keys)
             {
                 AccountRecord managed=snapshot.Accounts.FirstOrDefault(a=>
@@ -3566,6 +3583,13 @@ namespace NinjaTrader.NinjaScript.AddOns
                     : new ObservedAccount {
                         Key=key, Error="Account not listed by NinjaTrader"
                     };
+                if (listed.Contains(key) && broker.SnapshotRead &&
+                    !broker.CandidateLocalSim)
+                {
+                    externalObserved++;
+                    if (broker.Positions!=0 || broker.WorkingOrders!=0 ||
+                        broker.UnknownOrders!=0) externalExposure++;
+                }
                 AvailableAccountRow row=DescribeAvailableAccount(
                     key,managed,archived,p,broker,listed.Contains(key));
                 if (managed!=null) addedCount++;
@@ -3594,11 +3618,15 @@ namespace NinjaTrader.NinjaScript.AddOns
                 "  •  Added to F1: "+addedCount+
                 "  •  Not added: "+availableCount+
                 "  •  Previously removed: "+archivedCount+
-                "  •  Displaying: "+rows.Count;
+                "  •  Displaying: "+rows.Count+
+                "\nExternal NT8 read-only: "+externalObserved+
+                " observed  •  "+externalExposure+
+                " with position/order exposure  •  firm rules unverified";
             string signature=String.Join("\n",rows.Select(r=>
                 r.Key+"|"+r.ConnectionGroup+"|"+r.AddedLabel+"|"+r.StatusLabel+"|"+
                 r.StageLabel+"|"+r.TemplateLabel+"|"+
                 r.ConnectionLabel+"|"+r.ProviderLabel+"|"+r.CashLabel+"|"+
+                r.ObservationLabel+"|"+
                 r.EquityLabel+"|"+r.PositionLabel+"|"+r.OrderLabel+"|"+
                 r.Detail));
             if (signature==availableRowsSignature &&
