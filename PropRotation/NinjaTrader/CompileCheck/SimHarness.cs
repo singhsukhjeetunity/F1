@@ -420,8 +420,10 @@ namespace PropRotation.CompileCheck
                         available.Columns.Any(c=>
                             Convert.ToString(c.Header)=="Connection") &&
                         available.Columns.Any(c=>
+                            Convert.ToString(c.Header)=="NT8 observation") &&
+                        available.Columns.Any(c=>
                             Convert.ToString(c.Header)=="Details / Next step"),
-                        "directory exposes added, broker connection and eligibility details");
+                        "directory exposes broker observation and eligibility details");
                     tabs.SelectedIndex=2;
                     Verify(available.Items.OfType<
                         PropRotationManagerWindow.AvailableAccountRow>()
@@ -522,6 +524,31 @@ namespace PropRotation.CompileCheck
                     Verify(notice!=null &&
                         notice.Visibility==System.Windows.Visibility.Collapsed,
                         "routine refused-action notices are inline and non-modal");
+                    var signedCurrency=windowType.GetMethod(
+                        "FormatSignedCurrency",BindingFlags.NonPublic|
+                        BindingFlags.Static);
+                    Verify(signedCurrency!=null &&
+                        (string)signedCurrency.Invoke(null,new object[]{0m})==
+                            0m.ToString("C2") &&
+                        (string)signedCurrency.Invoke(null,new object[]{2m})==
+                            "+"+2m.ToString("C2") &&
+                        (string)signedCurrency.Invoke(null,new object[]{-2m})==
+                            (-2m).ToString("C2"),
+                        "dashboard P&L formats zero, positive and negative cash values");
+                    var pnl=(TextBlock)windowType.GetField(
+                        "dashboardPnl",flags).GetValue(window);
+                    Verify(pnl.Text==0m.ToString("C2"),
+                        "empty trading day displays zero currency, not literal C2");
+                    tabs.SelectedIndex=0;
+                    windowType.GetMethod("ShowRefusal",flags).Invoke(
+                        window,new object[]{"Select an account showing CASH REVIEW."});
+                    Verify(notice.Visibility==Visibility.Visible &&
+                        notice.Text.Contains("CASH REVIEW"),
+                        "a refusal remains visible on its originating page");
+                    tabs.SelectedIndex=1;
+                    Verify(notice.Visibility==Visibility.Collapsed &&
+                        String.IsNullOrEmpty(notice.Text),
+                        "navigating to another page clears a stale refusal");
                     var roi=windowType.GetField("roiValues",flags)
                         .GetValue(window) as TextBlock[];
                     Verify(roi!=null && roi.Length==16 &&
@@ -1233,6 +1260,34 @@ namespace PropRotation.CompileCheck
             Verify(absent.AddedLabel=="YES" &&
                 absent.ConnectionLabel=="NOT LISTED",
                 "previously added account remains visible when missing from NT8 list");
+            var external=new ObservedAccount {
+                SnapshotRead=true,OrderFeedConnected=true,
+                PriceFeedConnected=true,CandidateLocalSim=false
+            };
+            var observed=classifyRow(null,null,external,true);
+            Verify(observed.ObservationLabel=="EXTERNAL · FLAT (NT8)" &&
+                observed.ProviderLabel=="TRACK ONLY" &&
+                !observed.CanAddOrResume,
+                "flat external NT8 account is observed without SIM approval");
+            external.Positions=1;
+            observed=classifyRow(null,null,external,true);
+            Verify(observed.ObservationLabel=="EXTERNAL · OPEN POSITION" &&
+                !observed.CanAddOrResume,
+                "external position is visible but cannot enter SIM rotation");
+            external.Positions=0;
+            external.WorkingOrders=1;
+            observed=classifyRow(null,null,external,true);
+            Verify(observed.ObservationLabel=="EXTERNAL · WORKING ORDER",
+                "external working order is not mistaken for a flat account");
+            external.UnknownOrders=1;
+            observed=classifyRow(null,null,external,true);
+            Verify(observed.ObservationLabel=="EXTERNAL · UNKNOWN ORDER",
+                "unknown external order takes precedence over other states");
+            external.SnapshotRead=false;
+            observed=classifyRow(null,null,external,true);
+            Verify(observed.ObservationLabel=="DATA UNAVAILABLE" &&
+                !observed.CanAddOrResume,
+                "disconnected external data is never inferred flat");
         }
 
         private static void TestManagerOwnedChartlessSource()
