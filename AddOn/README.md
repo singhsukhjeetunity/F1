@@ -23,7 +23,7 @@ Design reference: only TradeHopper's publicly illustrated marketing interface; t
 
 # AddOn — NinjaTrader 8
 
-Copy the **12 `.cs` files** into:
+Copy **all `.cs` files** from `AddOn` into:
 
 `Documents\NinjaTrader 8\bin\Custom\AddOns\`
 
@@ -34,9 +34,12 @@ Copy the files themselves, not the folder. Remove old duplicate
 
 1. Open **New → F1 Manager → Add Accounts**.
 2. Choose a **Firm**, a **Saved template**, and **Evaluation/Funded**.
-3. Search the scrollable directory or click **Select eligible SIMs**. Use
-   **Ctrl/Shift** for multiple accounts, then **Add / Resume Selected**.
-4. Use the **Accounts** tab to manage registered accounts. Open **Strategy**
+3. Choose **Connection** (or All connections), search the scrollable directory
+   or click **Select untracked (view)**, and use **Ctrl/Shift** to select
+   accounts. Click **Add Selected (Disabled)**. New accounts remain paused
+   and cannot submit orders.
+4. Use the **Accounts** tab to review and, only after broker-flat verification,
+   explicitly resume eligible LOCAL SIM accounts. Open **Strategies**
    and choose **MNQ Four-Model (1-minute)**.
    The manager displays the active contract automatically, using
    NinjaTrader's `GetNextExpiry` rollover calendar.
@@ -65,12 +68,12 @@ to start; never delete the saved state file to bypass this check.
 Keep the old `MNQFourModelSignalOnly` chart publisher DISABLED when
 using managed mode. The manager blocks external chart signals while
 its own source is active. Existing trades continue to have their
-stop/target orders managed after **STOP NEW ENTRIES**. A restart does
-**not** auto-start or auto-arm.
+stop/target orders managed after **STOP NEW ENTRIES**. See the watchdog
+section for current restart and hard-stop behavior.
 
 New registrations keep their chosen saved template. Reuse the same
-template for any number of accounts within the manager's configured
-capacity. No copying rules for every account, command prompt, or
+template for any number of accounts within the firm template's limits.
+No copying rules for every account, command prompt, or
 source-code editing. **Arming remains an explicit safety step.**
 
 The catalog includes **Lucid** (Flex and Pro), **Apex** (EOD and
@@ -105,11 +108,12 @@ Summary counts distinguish added, not added and previously removed accounts.
 
 The table has a **fixed-height vertical scrollbar**, horizontal scrolling,
 row virtualization, and preserved scroll/selection across routine five-second
-broker refreshes. Use **Search** and **Not added only** to reduce large lists.
-**Select eligible SIMs** selects only the currently visible broker-flat LOCAL
-SIM accounts that can be safely registered or resumed. A PASSED/FAILED
-account is not reopened as an evaluation. New registrations use the chosen
-firm template and stage; existing accounts retain their saved settings.
+broker refreshes. Use **Connection**, **Search** and **Not added only** to
+reduce large lists. **Select untracked (view)** selects only visible accounts
+that have not been registered. **Add Selected (Disabled)** registers them as
+paused, without approving a SIM executor. A PASSED/FAILED account is not
+reopened as an evaluation. New registrations use the chosen firm template
+and stage; existing accounts retain their saved settings.
 No entry, exit, order, risk or strategy logic changes.
 
 **Native NT8 acceptance:** create many Sim### accounts, scroll the directory

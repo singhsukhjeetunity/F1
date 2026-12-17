@@ -522,6 +522,31 @@ namespace PropRotation.CompileCheck
                     Verify(notice!=null &&
                         notice.Visibility==System.Windows.Visibility.Collapsed,
                         "routine refused-action notices are inline and non-modal");
+                    var signedCurrency=windowType.GetMethod(
+                        "FormatSignedCurrency",BindingFlags.NonPublic|
+                        BindingFlags.Static);
+                    Verify(signedCurrency!=null &&
+                        (string)signedCurrency.Invoke(null,new object[]{0m})==
+                            0m.ToString("C2") &&
+                        (string)signedCurrency.Invoke(null,new object[]{2m})==
+                            "+"+2m.ToString("C2") &&
+                        (string)signedCurrency.Invoke(null,new object[]{-2m})==
+                            (-2m).ToString("C2"),
+                        "dashboard P&L formats zero, positive and negative cash values");
+                    var pnl=(TextBlock)windowType.GetField(
+                        "dashboardPnl",flags).GetValue(window);
+                    Verify(pnl.Text==0m.ToString("C2"),
+                        "empty trading day displays zero currency, not literal C2");
+                    tabs.SelectedIndex=0;
+                    windowType.GetMethod("ShowRefusal",flags).Invoke(
+                        window,new object[]{"Select an account showing CASH REVIEW."});
+                    Verify(notice.Visibility==Visibility.Visible &&
+                        notice.Text.Contains("CASH REVIEW"),
+                        "a refusal remains visible on its originating page");
+                    tabs.SelectedIndex=1;
+                    Verify(notice.Visibility==Visibility.Collapsed &&
+                        String.IsNullOrEmpty(notice.Text),
+                        "navigating to another page clears a stale refusal");
                     var roi=windowType.GetField("roiValues",flags)
                         .GetValue(window) as TextBlock[];
                     Verify(roi!=null && roi.Length==16 &&

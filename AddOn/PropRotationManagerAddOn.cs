@@ -941,8 +941,11 @@ namespace NinjaTrader.NinjaScript.AddOns
             StyleCombo(accountStage);
             StyleCombo(managedStrategyChoice);
             tabs.SelectionChanged += (sender,args) => {
-                if (args.Source == tabs && tabs.SelectedIndex == 2)
-                    RefreshAvailableAccounts();
+                if (args.Source != tabs) return;
+                // An action refusal belongs to the page where it occurred.
+                // Keep safety state in the engine; only dismiss stale UI text.
+                ClearActionNotice();
+                if (tabs.SelectedIndex == 2) RefreshAvailableAccounts();
             };
             timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             timer.Tick += (sender, args) => {
@@ -1517,6 +1520,12 @@ namespace NinjaTrader.NinjaScript.AddOns
         {
             actionNotice.Visibility = Visibility.Collapsed;
             actionNotice.Text = "";
+        }
+
+        private static string FormatSignedCurrency(decimal amount)
+        {
+            string currency = amount.ToString("C2");
+            return amount > 0m ? "+" + currency : currency;
         }
 
         private static void Add(Panel panel, string label, UIElement control)
@@ -3967,7 +3976,7 @@ namespace NinjaTrader.NinjaScript.AddOns
                 + liveAccounts.Count(a => a.Status == AccountStatus.Failed)
                 + " failed";
             decimal verifiedDayPnl = liveAccounts.Sum(a => a.DayNetProfit);
-            dashboardPnl.Text = verifiedDayPnl.ToString("+C2;-C2;C2");
+            dashboardPnl.Text = FormatSignedCurrency(verifiedDayPnl);
             dashboardPnl.Foreground = verifiedDayPnl >= 0m
                 ? Palette("#8AD8AB") : Palette("#F19C9C");
             dashboardPnlBreakdown.Text = "Verified settled SIM cash P&L only  •  "
